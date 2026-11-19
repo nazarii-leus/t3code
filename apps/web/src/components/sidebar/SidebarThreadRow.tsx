@@ -93,6 +93,8 @@ import {
   hasUnseenCompletion,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
+  resolveSidebarAsk,
+  resolveSidebarAttentionClass,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
@@ -102,6 +104,7 @@ import {
   useSidebarRowSubscriptionLease,
   setFileDragActive,
 } from "../Sidebar.logic";
+import { SidebarStateMark } from "./SidebarStateMark";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   ThreadPullRequestBadgeControl,
@@ -847,6 +850,21 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         }
                       : null;
   const isWokeStatus = topStatus?.icon === "woke";
+  // Folder rows show state as one mark at the left, and words only for what the user is asked.
+  const attentionClass = resolveSidebarAttentionClass({ ...thread, lastVisitedAt });
+  const ask = resolveSidebarAsk({ ...thread, lastVisitedAt });
+  const askLabel =
+    ask === "approval"
+      ? gt("Approval", { $context: "thread status: needs approval" })
+      : ask === "question"
+        ? gt("Question", { $context: "thread status: asks the user a question" })
+        : ask === "plan"
+          ? gt("Plan", { $context: "thread status: a plan to accept" })
+          : ask === "request"
+            ? gt("Request", { $context: "thread status: guest request" })
+            : ask === "limited"
+              ? gt("Limited", { $context: "thread status: usage limited" })
+              : null;
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -1285,6 +1303,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
+          inFolder && !multiline && "[contain-intrinsic-size:auto_--spacing(7)]",
           "rounded-(--control-radius) data-sidebar-drop-over:bg-sidebar-row-hover",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
@@ -1307,7 +1326,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   rowSurfaceClassName,
                   multiline
                     ? "flex flex-col justify-center px-2.5 py-1.5"
-                    : "flex h-9 items-center gap-2.5 px-2.5",
+                    : inFolder
+                      ? "flex h-7 items-center gap-2 px-2.5"
+                      : "flex h-9 items-center gap-2.5 px-2.5",
                   // Lines titles up with the folder name, past its chevron and icon.
                   inFolder && (props.depth === 3 ? "ps-19" : props.depth === 2 ? "ps-14" : "ps-9"),
                 )}
@@ -1334,6 +1355,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               )}
               {relationIndicator}
+              {inFolder ? (
+                <span className="flex size-3 shrink-0 items-center justify-center">
+                  <SidebarStateMark cls={attentionClass} />
+                </span>
+              ) : null}
               {draftIndicator}
               {title}
               {multiline ? titleLineIcons : null}
@@ -1387,16 +1413,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <T>Dismiss Woke notification</T>
                         </TooltipPopup>
                       </Tooltip>
-                    ) : inFolder && topStatus ? (
-                      // Folder rows have no status line, so the status takes the time slot.
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 text-xs font-medium",
-                          topStatus.className,
-                        )}
-                      >
-                        <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                        {topStatus.label}
+                    ) : inFolder && askLabel !== null ? (
+                      // The mark says the state; the time slot says what the user is asked.
+                      <span className="text-xs font-medium text-warning-foreground">
+                        {askLabel}
                       </span>
                     ) : (
                       <span className="text-xs">

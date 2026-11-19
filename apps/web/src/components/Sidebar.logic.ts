@@ -1016,6 +1016,26 @@ export function resolveSidebarAttentionClass(
   return hasUnseenCompletion(thread) ? "done" : "idle";
 }
 
+export type SidebarAsk = "approval" | "question" | "plan" | "request" | "limited";
+
+/** What a thread that needs the user asks of them; null when it does not need them. */
+export function resolveSidebarAsk(
+  thread: ThreadStatusInput & SidebarThreadStatusInput,
+): SidebarAsk | null {
+  switch (resolveSidebarRowStatus(thread)) {
+    case "approval":
+      return "approval";
+    case "input":
+      return "question";
+    case "request":
+      return "request";
+    case "limited":
+      return "limited";
+    default:
+      return resolveSidebarAttentionClass(thread) === "needsYou" ? "plan" : null;
+  }
+}
+
 /**
  * The dot on a closed boring-sidebar folder: the most urgent state among its
  * hidden threads. Waiting threads stay quiet, like their rows.

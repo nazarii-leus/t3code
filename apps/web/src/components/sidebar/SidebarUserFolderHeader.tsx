@@ -10,6 +10,7 @@ import {
   BugIcon,
   Building2Icon,
   ChevronDownIcon,
+  EllipsisIcon,
   FlagIcon,
   FolderIcon,
   InboxIcon,
@@ -326,6 +327,24 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
               </T>
             </TooltipPopup>
           </Tooltip>
+          {props.onContextMenu ? (
+            <Button
+              data-sidebar-action-for={props.rowId}
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt("Actions for {folder}", { folder: name })}
+              onClick={(event) => {
+                const bounds = event.currentTarget.getBoundingClientRect();
+                props.onContextMenu?.(
+                  path,
+                  { x: bounds.left, y: bounds.bottom },
+                  contextMenuSourceOf(event),
+                );
+              }}
+            >
+              <EllipsisIcon aria-hidden />
+            </Button>
+          ) : null}
         </span>
       ) : null}
     </li>

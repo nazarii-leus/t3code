@@ -35,6 +35,7 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
+  resolveSidebarAsk,
   resolveSidebarAttentionClass,
   sidebarFolderExpansionKeys,
 } from "./Sidebar.logic";
@@ -1724,6 +1725,18 @@ describe("resolveSidebarAttentionClass", () => {
     expect(
       resolveSidebarAttentionClass({ ...idle, lastVisitedAt: "2026-03-09T10:04:00.000Z" }),
     ).toBe("done");
+    // What a row that needs the user says it waits for.
+    expect(resolveSidebarAsk(idle)).toBeNull();
+    expect(resolveSidebarAsk({ ...idle, hasPendingApprovals: true })).toBe("approval");
+    expect(resolveSidebarAsk({ ...idle, hasPendingUserInput: true })).toBe("question");
+    expect(
+      resolveSidebarAsk({
+        ...idle,
+        interactionMode: "plan" as const,
+        hasActionableProposedPlan: true,
+      }),
+    ).toBe("plan");
+    expect(resolveSidebarAsk({ ...idle, runtime })).toBeNull();
   });
 });
 

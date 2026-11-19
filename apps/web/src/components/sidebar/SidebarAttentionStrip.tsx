@@ -4,6 +4,7 @@ import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import type { SidebarAttentionClass, SidebarFolderCounts } from "../../sidebarUserFolders";
 import { Button } from "../ui/button";
+import { SidebarStateMark } from "./SidebarStateMark";
 
 export type SidebarAttentionFilterClass = Extract<
   SidebarAttentionClass,
@@ -11,10 +12,10 @@ export type SidebarAttentionFilterClass = Extract<
 >;
 
 const COUNTERS = [
-  { cls: "needsYou", dot: "bg-warning", name: msg("Needs you") },
-  { cls: "failed", dot: "bg-error", name: msg("Failed") },
-  { cls: "done", dot: "bg-success", name: msg("Unread") },
-  { cls: "working", dot: "bg-info", name: msg("Running") },
+  { cls: "needsYou", name: msg("Needs you") },
+  { cls: "failed", name: msg("Failed") },
+  { cls: "done", name: msg("Unread") },
+  { cls: "working", name: msg("Running") },
 ] as const;
 
 /** The name a counter's filter is shown with. */
@@ -56,7 +57,7 @@ export function SidebarAttentionStrip(props: {
               props.active === counter.cls && "bg-sidebar-row-hover text-sidebar-foreground",
             )}
           >
-            <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", counter.dot)} />
+            <SidebarStateMark cls={counter.cls} />
             <span className="sr-only @[22rem]:not-sr-only">{m(counter.name)}</span>
             <span>{count}</span>
           </button>
