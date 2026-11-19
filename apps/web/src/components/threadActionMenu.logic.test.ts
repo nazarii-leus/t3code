@@ -5,7 +5,6 @@ import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./thread
 const baseState: ThreadActionMenuState = {
   canOperate: true,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -55,33 +54,56 @@ describe("buildThreadActionMenuItems", () => {
         isSnoozed: reversed,
       });
       const expected = reversed
-        ? [
-            "unpin",
-            "unsettle",
-            "unsnooze",
-            "rename",
-            "regenerate-title",
-            "auto-settle",
-            "archive",
-            "delete",
-          ]
-        : [
-            "pin",
-            "settle",
-            "snooze",
-            "rename",
-            "regenerate-title",
-            "auto-settle",
-            "archive",
-            "delete",
-          ];
+        ? ["unpin", "unsnooze", "unsettle", "rename", "regenerate-title", "archive", "delete"]
+        : ["pin", "snooze", "settle", "rename", "regenerate-title", "archive", "delete"];
       expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
       expect(
         items.find((item) => item.id === "snooze")?.children?.every((child) => child.disabled) ??
           true,
       ).toBe(true);
+      expect(
+        items
+          .find((item) => item.id === "more")
+          ?.children?.filter((child) => child.disabled)
+          .map((child) => child.id),
+      ).toEqual(["auto-settle"]);
     },
   );
+
+  it("orders the menu by use, with the rare actions under More", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      branch: "main",
+      canShareWithGuest: true,
+      canTurnIntoProject: true,
+      folders: { paths: ["Tasks"], current: "Tasks" },
+      shortcuts: { newSubSession: "Ctrl+Alt+C", moveToFolder: "Alt+M", pin: null },
+    });
+    expect(items.map((item) => item.id)).toEqual([
+      "new-sub-session",
+      "move-to-folder",
+      "pin",
+      "snooze",
+      "settle",
+      "mark-unread",
+      "rename",
+      "regenerate-title",
+      "copy",
+      "more",
+      "archive",
+      "delete",
+    ]);
+    expect(items.find((item) => item.id === "more")?.children?.map((child) => child.id)).toEqual([
+      "new-thread-on-branch",
+      "share-guest",
+      "auto-settle",
+      "turn-into-project",
+      "project-settings",
+    ]);
+    expect(items[0]?.children?.[0]?.detail).toBe("Ctrl+Alt+C");
+    expect(items[1]?.detail).toBe("Alt+M");
+    expect(items[2]?.detail).toBeUndefined();
+  });
 
   it("disables archive and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({
@@ -90,6 +112,10 @@ describe("buildThreadActionMenuItems", () => {
       canTurnIntoProject: true,
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
-    expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+    expect(
+      items
+        .find((item) => item.id === "more")
+        ?.children?.find((child) => child.id === "turn-into-project")?.disabled,
+    ).toBe(true);
   });
 });

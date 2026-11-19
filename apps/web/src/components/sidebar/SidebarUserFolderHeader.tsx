@@ -184,6 +184,8 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  /** `F2` renames, `Alt+Up` and `Alt+Down` move the folder among its siblings. */
+  onFolderKey?: (path: string, action: "rename" | "move-up" | "move-down") => void;
   /** Where a dragged thread lands; a user folder files it there. */
   dropTarget?: string;
 }) {
@@ -194,6 +196,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     const onFolderDrop = props.onFolderDrop;
     if (!onFolderDrop || event.button !== 0 || event.pointerType === "touch") return;
     const source = event.currentTarget.closest<HTMLElement>("[data-user-folder]");
+    const list = source?.parentElement ?? null;
     const start = { x: event.clientX, y: event.clientY };
     let dragging = false;
     let target: HTMLElement | null = null;
@@ -228,6 +231,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       dragLabel?.remove();
       dragLabel = null;
       if (source) delete source.dataset.folderDragging;
+      if (list) delete list.dataset.folderDrag;
       document.removeEventListener("pointermove", move, true);
       document.removeEventListener("pointerup", end, true);
       document.removeEventListener("pointercancel", stop, true);
@@ -239,6 +243,8 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
         if (distance < FOLDER_DRAG_DISTANCE) return;
         dragging = true;
         if (source) source.dataset.folderDragging = "";
+        // Thread rows hide, so every gap between headings is a place.
+        if (list) list.dataset.folderDrag = "";
         dragLabel = createDragLabel(name);
       }
       const hit =
@@ -330,6 +336,20 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
           data-sidebar-parent={props.parentRowId ?? undefined}
           aria-expanded={!collapsed}
           onClick={() => props.onToggle(path)}
+          onKeyDown={(event) => {
+            const action =
+              event.key === "F2"
+                ? "rename"
+                : event.altKey && event.key === "ArrowUp"
+                  ? "move-up"
+                  : event.altKey && event.key === "ArrowDown"
+                    ? "move-down"
+                    : null;
+            if (action === null || !props.onFolderKey) return;
+            event.preventDefault();
+            event.stopPropagation();
+            props.onFolderKey(path, action);
+          }}
           onContextMenu={(event) => {
             event.preventDefault();
             props.onContextMenu?.(

@@ -327,6 +327,18 @@ export function countSidebarThreadsByClass<T>(
 
 /** Fold state lives beside the project folders' in the UI state store, per device. */
 export const sidebarUserFolderExpansionKey = (path: string) => `ufolder:${path}`;
+export const sidebarChildrenFoldKey = (threadKey: string) => `children:${threadKey}`;
+
+/** The class that asks most of the user among several, for one mark that stands for them. */
+export function mostUrgentSidebarClass(
+  classes: ReadonlyArray<SidebarAttentionClass>,
+): SidebarAttentionClass {
+  return classes.reduce<SidebarAttentionClass>(
+    (best, cls) =>
+      STATE_RANK[cls] < STATE_RANK[best] || (best === "idle" && cls !== "idle") ? cls : best,
+    "idle",
+  );
+}
 
 const ATTENTION_TIERS = ["needsYou", "failed", "done"] as const;
 
@@ -418,6 +430,60 @@ export function planSidebarFolderDrop(input: {
   };
 }
 
+export type SidebarSessionDrop =
+  | { readonly kind: "file"; readonly path: string }
+  | {
+      readonly kind: "place";
+      readonly path: string;
+      readonly anchorId: string;
+      readonly side: "before" | "after";
+    }
+  | { readonly kind: "unfile" }
+  | {
+      readonly kind: "refuse";
+      readonly reason: "same-folder" | "sorted" | "child";
+      readonly path: string | null;
+    };
+
+/**
+ * What dropping sessions on a sidebar target does. `target` is the `data-sidebar-drop` under the
+ * pointer ("project" for no folder, `folder:<path>`), `anchorId` the row there, if any. A single
+ * session dropped on a row of a folder in My order goes beside it; anything else is filed.
+ */
+export function resolveSidebarSessionDrop(input: {
+  readonly target: string;
+  readonly anchorId: string | null;
+  readonly side: "before" | "after";
+  readonly dragged: ReadonlyArray<{
+    readonly id: string;
+    readonly folder: string | null;
+    /** A child whose parent is not dragged along. */
+    readonly strayChild: boolean;
+  }>;
+  readonly sortOf: (path: string) => SidebarFolderSort;
+  readonly placesOf: (path: string) => ReadonlyArray<string>;
+}): SidebarSessionDrop | null {
+  if (input.dragged.length === 0) return null;
+  if (input.dragged.some((session) => session.strayChild)) {
+    return { kind: "refuse", reason: "child", path: null };
+  }
+  if (input.target === "project") {
+    return input.dragged.every((session) => session.folder === null) ? null : { kind: "unfile" };
+  }
+  if (!input.target.startsWith("folder:")) return null;
+  const path = input.target.slice("folder:".length);
+  const sameFolder = input.dragged.every((session) => session.folder === path);
+  const only = input.dragged.length === 1 ? input.dragged[0]! : null;
+  if (input.anchorId !== null && input.anchorId !== only?.id) {
+    if (input.sortOf(path) !== "manual") {
+      if (sameFolder) return { kind: "refuse", reason: "sorted", path };
+    } else if (only !== null && input.placesOf(path).includes(input.anchorId)) {
+      return { kind: "place", path, anchorId: input.anchorId, side: input.side };
+    }
+  }
+  return sameFolder ? { kind: "refuse", reason: "same-folder", path } : { kind: "file", path };
+}
+
 const sidebarUserFolderRowId = (path: string) => `ufolder:${path}`;
 
 export type SidebarFolderListRow<T> =
@@ -430,6 +496,8 @@ export type SidebarFolderListRow<T> =
       readonly sort: SidebarFolderSort;
       readonly collapsed: boolean;
       readonly counts: SidebarFolderCounts;
+      /** Nothing inside, not even a subfolder. */
+      readonly empty: boolean;
       readonly rowId: string;
       readonly parentRowId: string | null;
     }
@@ -441,9 +509,17 @@ export type SidebarFolderListRow<T> =
       readonly relation: "fork" | "sub" | null;
       /** The folder the row is drawn in: its own for a root, its parent's for a child. */
       readonly folderPath: string | null;
+      /** On a parent: whether its children are folded, and those hidden by it. */
+      readonly childFold?: { readonly folded: boolean; readonly hidden: ReadonlyArray<T> };
     };
 
 type ThreadRow<T> = Extract<SidebarFolderListRow<T>, { kind: "thread" }>;
+
+/** How children fold: a folded parent keeps only the open child under it. */
+export interface SidebarChildFold {
+  readonly isChildrenFolded: (threadKey: string) => boolean;
+  readonly routeKey: string | null;
+}
 
 /** A session row and its children one level deeper. */
 export function sidebarSessionRows<T extends SidebarFolderThread>(
@@ -451,11 +527,31 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
   depth: 1 | 2,
   parentRowId: string,
   folderPath: string | null,
+  fold?: SidebarChildFold,
 ): ThreadRow<T>[] {
   const rowId = threadKeyOf(node.thread);
+  const folded = fold !== undefined && node.children.length > 0 && fold.isChildrenFolded(rowId);
+  const shown = folded
+    ? node.children.filter((child) => threadKeyOf(child) === fold.routeKey)
+    : node.children;
   return [
-    { kind: "thread", thread: node.thread, depth, parentRowId, relation: null, folderPath },
-    ...node.children.map((child): ThreadRow<T> => ({
+    {
+      kind: "thread",
+      thread: node.thread,
+      depth,
+      parentRowId,
+      relation: null,
+      folderPath,
+      ...(fold !== undefined && node.children.length > 0
+        ? {
+            childFold: {
+              folded,
+              hidden: folded ? node.children.filter((child) => !shown.includes(child)) : [],
+            },
+          }
+        : {}),
+    },
+    ...shown.map((child): ThreadRow<T> => ({
       kind: "thread",
       thread: child,
       depth: depth === 1 ? 2 : 3,
@@ -523,7 +619,11 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
   readonly folders: ReadonlyArray<SidebarUserFolder<T>>;
   readonly isCollapsed: (path: string) => boolean;
   readonly routeKey: string | null;
+  readonly isChildrenFolded?: (threadKey: string) => boolean;
 }): SidebarFolderListRow<T>[] {
+  const fold = input.isChildrenFolded
+    ? { isChildrenFolded: input.isChildrenFolded, routeKey: input.routeKey }
+    : undefined;
   const keepRoute = (rows: ThreadRow<T>[], collapsed: boolean) =>
     collapsed ? rows.filter((row) => threadKeyOf(row.thread) === input.routeKey) : rows;
   return input.folders.flatMap((folder) => {
@@ -538,17 +638,18 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
       sort: folder.sort,
       collapsed,
       counts: folder.counts,
+      empty: folder.units.length === 0,
       rowId,
       parentRowId: null,
     };
     const body = folder.units.flatMap((unit): SidebarFolderListRow<T>[] => {
       if (unit.kind === "session") {
-        return keepRoute(sidebarSessionRows(unit.session, 1, rowId, folder.path), collapsed);
+        return keepRoute(sidebarSessionRows(unit.session, 1, rowId, folder.path, fold), collapsed);
       }
       const subCollapsed = input.isCollapsed(unit.path);
       const subRowId = sidebarUserFolderRowId(unit.path);
       const rows = keepRoute(
-        unit.sessions.flatMap((node) => sidebarSessionRows(node, 2, subRowId, unit.path)),
+        unit.sessions.flatMap((node) => sidebarSessionRows(node, 2, subRowId, unit.path, fold)),
         collapsed || subCollapsed,
       );
       if (collapsed && rows.length === 0) return [];
@@ -562,6 +663,7 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
           sort: folder.sort,
           collapsed: subCollapsed,
           counts: unit.counts,
+          empty: unit.sessions.length === 0,
           rowId: subRowId,
           parentRowId: rowId,
         },

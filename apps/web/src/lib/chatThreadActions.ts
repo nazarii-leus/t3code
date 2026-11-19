@@ -1,10 +1,12 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
-  ScopedProjectRef,
+import {
+  threadFolderOf,
+  threadFolderTag,
+  type EnvironmentId,
+  type ModelSelection,
+  type ProjectId,
+  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
@@ -18,6 +20,10 @@ interface ThreadContextLike {
   projectId: ProjectId;
 }
 
+interface ActiveThreadLike extends ThreadContextLike {
+  source?: { readonly tags?: ReadonlyArray<string> | undefined };
+}
+
 interface NewThreadHandler {
   (
     projectRef: ScopedProjectRef,
@@ -26,13 +32,14 @@ interface NewThreadHandler {
       worktreePath?: string | null;
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
+      tags?: ReadonlyArray<string>;
     },
   ): Promise<unknown>;
 }
 
 export interface ChatThreadActionContext {
   readonly activeDraftThread: ThreadContextLike | null;
-  readonly activeThread: ThreadContextLike | undefined;
+  readonly activeThread: ActiveThreadLike | undefined;
   readonly defaultProjectRef: ScopedProjectRef | null;
   readonly handleNewThread: NewThreadHandler;
 }
@@ -109,6 +116,10 @@ export async function startNewThreadFromContext(
     return false;
   }
 
-  await context.handleNewThread(projectRef);
+  // It starts in the open thread's project, so it also joins that thread's folder.
+  const folder = context.activeThread ? threadFolderOf(context.activeThread.source?.tags) : null;
+  await (folder === null
+    ? context.handleNewThread(projectRef)
+    : context.handleNewThread(projectRef, { tags: [threadFolderTag(folder.path)] }));
   return true;
 }

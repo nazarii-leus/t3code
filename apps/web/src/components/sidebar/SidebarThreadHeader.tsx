@@ -1,6 +1,13 @@
 import { useGT } from "gt-react";
 import type { ContextMenuSource } from "@t3tools/contracts";
-import { HistoryIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  HistoryIcon,
+  PlusIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -31,6 +38,8 @@ export interface SidebarThreadHeaderProps {
   isSearching: boolean;
   recentActive: boolean;
   onToggleRecent: () => void;
+  /** Present while there are folders: folds them all, or opens them all when all are folded. */
+  foldAll: { readonly allFolded: boolean; readonly onToggle: () => void } | null;
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
@@ -52,6 +61,7 @@ export function SidebarThreadHeader({
   isSearching,
   recentActive,
   onToggleRecent,
+  foldAll,
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
@@ -103,6 +113,7 @@ export function SidebarThreadHeader({
             <XIcon className="size-3" />
           </Button>
         ) : null}
+        {hasProjects ? <span className="-me-1.5 flex shrink-0">{projectScope}</span> : null}
       </div>
       <Button
         type="button"
@@ -119,7 +130,14 @@ export function SidebarThreadHeader({
         <span className="hidden @[22rem]/sidebar-header:inline">{gt("Recent")}</span>
       </Button>
       <div className="flex shrink-0 items-center">
-        {hasProjects ? projectScope : null}
+        {foldAll ? (
+          <SidebarHeaderIconButton
+            label={foldAll.allFolded ? gt("Unfold all folders") : gt("Fold all folders")}
+            onClick={foldAll.onToggle}
+          >
+            {foldAll.allFolded ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
+          </SidebarHeaderIconButton>
+        ) : null}
         <SidebarHeaderIconButton
           label={gt("New")}
           tooltip={

@@ -130,6 +130,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "f8", command: "thread.nextAttention", when: "!terminalFocus" },
   { key: "shift+f8", command: "thread.previousAttention", when: "!terminalFocus" },
   { key: "alt+m", command: "thread.moveToFolder", when: "!terminalFocus && !editableFocus" },
+  { key: "mod+alt+c", command: "thread.newSubSession", when: "!terminalFocus" },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },

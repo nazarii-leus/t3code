@@ -235,6 +235,15 @@ export function placeSidebarFolderUnit(
   );
 }
 
+/** Forgets the dragged order of a folder's subfolders, so they go back to A to Z. */
+export function clearSidebarSubfolderOrder(layout: Layout, path: string): Layout {
+  return updateEntry(layout, path, (entry) =>
+    entry.order === undefined
+      ? entry
+      : { ...entry, order: entry.order.filter((key) => !key.startsWith("/")) },
+  );
+}
+
 export function setSidebarFolderIcon(layout: Layout, path: string, icon: string | null): Layout {
   return updateEntry(layout, path, ({ icon: _icon, ...entry }) =>
     icon === null ? entry : { ...entry, icon },

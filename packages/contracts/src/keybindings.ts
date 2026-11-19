@@ -48,6 +48,7 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.nextAttention",
   "thread.previousAttention",
   "thread.moveToFolder",
+  "thread.newSubSession",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ] as const;
 

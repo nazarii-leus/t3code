@@ -1,9 +1,7 @@
-import { msg, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { msg, useMessages } from "gt-react";
 
 import { cn } from "~/lib/utils";
 import type { SidebarAttentionClass, SidebarFolderCounts } from "../../sidebarUserFolders";
-import { Button } from "../ui/button";
 import { SidebarStateMark } from "./SidebarStateMark";
 
 export type SidebarAttentionFilterClass = Extract<
@@ -30,11 +28,8 @@ export const SIDEBAR_ATTENTION_FILTER_NAMES = Object.fromEntries(
 export function SidebarAttentionStrip(props: {
   counts: SidebarFolderCounts;
   active: SidebarAttentionFilterClass | null;
-  allFolded: boolean;
   onSelect: (cls: SidebarAttentionFilterClass) => void;
-  onToggleFoldAll: () => void;
 }) {
-  const gt = useGT();
   const m = useMessages();
   return (
     <div
@@ -63,20 +58,6 @@ export function SidebarAttentionStrip(props: {
           </button>
         );
       })}
-      <span className="ml-auto">
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          aria-label={props.allFolded ? gt("Unfold all folders") : gt("Fold all folders")}
-          onClick={props.onToggleFoldAll}
-        >
-          {props.allFolded ? (
-            <ChevronsUpDownIcon aria-hidden />
-          ) : (
-            <ChevronsDownUpIcon aria-hidden />
-          )}
-        </Button>
-      </span>
     </div>
   );
 }

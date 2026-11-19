@@ -12,8 +12,8 @@ link points at its T3 Connect address. The machine must stay online while the gu
 While the setting is off, every guest link on that machine stops working; links that have not
 expired work again when you turn it back on.
 
-1. Right-click the thread in the sidebar and choose **Share with guest**. It is also in the thread
-   menu and the command palette.
+1. Right-click the thread in the sidebar and choose **More** > **Share with guest**. It is also in
+   the thread menu and the command palette.
 2. Copy the link and send it to one person. It works in one browser and expires after 24 hours.
    Opening it again in that browser takes them back to the thread.
 3. When they send a message, it appears at the end of the thread and the sidebar shows **Request**.

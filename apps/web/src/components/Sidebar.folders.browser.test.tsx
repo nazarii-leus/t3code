@@ -24,6 +24,7 @@ import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project } from "../types";
 import { useUiStateStore } from "../uiStateStore";
+import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -41,6 +42,7 @@ vi.mock(import("../state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "f8", command: "thread.nextAttention", when: "!terminalFocus" },
     { key: "alt+m", command: "thread.moveToFolder", when: "!terminalFocus && !editableFocus" },
+    { key: "mod+alt+c", command: "thread.newSubSession", when: "!terminalFocus" },
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -155,6 +157,7 @@ const renderSidebar = () =>
   render(
     <SidebarProvider>
       <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      <ThreadContextDragGhost />
     </SidebarProvider>,
   );
 
@@ -268,7 +271,7 @@ describe("sidebar folders", () => {
     expect(customers.element().textContent?.replace(/[^\w ]/gu, "")).toBe("Customers11 need you4");
   });
 
-  it("jumps to the thread that needs you with F8 and opens the folder menu with Alt+M", async () => {
+  it("jumps with F8, opens Move to folder with Alt+M and the sub-session choice with Ctrl+Alt+C", async () => {
     const { stack, show } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
     await using screen = await renderSidebar();
@@ -292,6 +295,13 @@ describe("sidebar folders", () => {
         ["move-to-folder:none", undefined],
       ],
     );
+    row.element().closest<HTMLElement>("[data-sidebar-row]")!.focus();
+    await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+    expect(show.mock.lastCall![0].map((item: { id: string }) => item.id)).toEqual([
+      "fresh",
+      "fork",
+    ]);
   });
 
   it("filters the tree by a counter, keeps answered rows, and shows all again on Esc", async () => {
@@ -447,6 +457,24 @@ describe("sidebar folders", () => {
       { environmentId: ENV, threadId: ThreadId.make("thread-1") },
       null,
     );
+    moveThreadToFolder.mockClear();
+    // Brummer sorts by state, so a drop on its own folder's row is refused with the reason.
+    const row = screen.getByText("Brummer camera", { exact: true }).element();
+    const target = screen.getByText("Brummer update", { exact: true }).element();
+    const from = row.getBoundingClientRect();
+    const to = target.getBoundingClientRect();
+    await act(() => {
+      row.dispatchEvent(pointer("pointerdown", from.x + 20, from.y + 5));
+      document.dispatchEvent(pointer("pointermove", from.x + 20, from.y + 20));
+      document.dispatchEvent(pointer("pointermove", to.x + 30, to.y + to.height / 2));
+    });
+    await expect
+      .element(page.getByTestId("thread-drag-note"))
+      .toHaveTextContent("Customers is sorted by state. Choose My order to arrange by hand");
+    await act(() => {
+      document.dispatchEvent(pointer("pointerup", to.x + 30, to.y + to.height / 2));
+    });
+    expect(moveThreadToFolder).not.toHaveBeenCalled();
   });
 
   it("keeps Unfiled as a drop target even when every thread is filed", async () => {

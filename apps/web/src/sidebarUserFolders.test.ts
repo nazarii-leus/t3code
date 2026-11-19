@@ -7,6 +7,7 @@ import {
   flattenSidebarUserFolders,
   planSidebarFolderDrop,
   resolveAdjacentAttentionKey,
+  resolveSidebarSessionDrop,
   type SidebarAttentionClass,
   sidebarUserFolderSessionKeys,
   type SidebarFolderUnit,
@@ -275,15 +276,20 @@ describe("flattenSidebarUserFolders", () => {
     thread("b", 3, { tags: ["in:Tasks/Two"] }),
     thread("fork", 4, { forkOf: "a" }),
   ];
-  const rows = (collapsed: ReadonlyArray<string>, routeKey: string | null = null) =>
+  const rows = (
+    collapsed: ReadonlyArray<string>,
+    routeKey: string | null = null,
+    foldedParents?: ReadonlyArray<string>,
+  ) =>
     flattenSidebarUserFolders({
       folders: build(threads).folders,
       isCollapsed: (path) => collapsed.includes(path),
       routeKey,
+      ...(foldedParents ? { isChildrenFolded: (key: string) => foldedParents.includes(key) } : {}),
     }).map((row) =>
       row.kind === "heading"
         ? `${"  ".repeat(row.depth)}[${row.name}] <${row.parentRowId ?? "-"}>`
-        : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
+        : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>${row.childFold?.hidden.length ? ` +${row.childFold.hidden.length}` : ""}`,
     );
 
   it("draws every subfolder with its heading and nests children under their parent", () => {
@@ -312,6 +318,18 @@ describe("flattenSidebarUserFolders", () => {
       "    b <ufolder:Tasks/Two>",
     ]);
     expect(rows(["Tasks"])).toEqual(["[Tasks] <->"]);
+  });
+
+  it("hides the children of a folded parent, keeping the open child, and counts the rest", () => {
+    expect(rows([], null, ["local:a"]).slice(3)).toEqual([
+      "  [Two] <ufolder:Tasks>",
+      "    a <ufolder:Tasks/Two> +1",
+      "    b <ufolder:Tasks/Two>",
+    ]);
+    expect(rows([], "local:fork", ["local:a"]).slice(4, 6)).toEqual([
+      "    a <ufolder:Tasks/Two>",
+      "      fork (fork) <local:a>",
+    ]);
   });
 });
 
@@ -430,5 +448,91 @@ describe("planSidebarFolderDrop", () => {
         zone: "into",
       }),
     ).toBeNull();
+  });
+});
+
+describe("resolveSidebarSessionDrop", () => {
+  const drop = (
+    target: string,
+    anchorId: string | null,
+    dragged: ReadonlyArray<{ id: string; folder: string | null; strayChild?: boolean }>,
+  ) =>
+    resolveSidebarSessionDrop({
+      target,
+      anchorId,
+      side: "after",
+      dragged: dragged.map((session) => ({ strayChild: false, ...session })),
+      sortOf: (path) => (path.startsWith("Mine") ? "manual" : "state"),
+      placesOf: (path) => (path === "Mine" ? ["a", "b"] : ["c"]),
+    });
+
+  it.each([
+    ["files onto a heading", "folder:Tasks", null, [{ id: "x", folder: null }], "file Tasks"],
+    [
+      "files onto a row of a sorted folder",
+      "folder:Tasks",
+      "c",
+      [{ id: "x", folder: "Mine" }],
+      "file Tasks",
+    ],
+    [
+      "places beside a row in My order",
+      "folder:Mine",
+      "b",
+      [{ id: "x", folder: null }],
+      "place Mine b after",
+    ],
+    [
+      "files a selection, never places it",
+      "folder:Mine",
+      "b",
+      [
+        { id: "x", folder: null },
+        { id: "y", folder: null },
+      ],
+      "file Mine",
+    ],
+    ["takes a session out of its folder", "project", "z", [{ id: "x", folder: "Tasks" }], "unfile"],
+    [
+      "does nothing for unfiled sessions on Unfiled",
+      "project",
+      null,
+      [{ id: "x", folder: null }],
+      "null",
+    ],
+    [
+      "refuses its own folder",
+      "folder:Tasks",
+      null,
+      [{ id: "x", folder: "Tasks" }],
+      "refuse same-folder Tasks",
+    ],
+    [
+      "refuses arranging a sorted folder by hand",
+      "folder:Tasks",
+      "c",
+      [{ id: "x", folder: "Tasks" }],
+      "refuse sorted Tasks",
+    ],
+    [
+      "refuses a sub-session without its parent",
+      "folder:Mine",
+      null,
+      [{ id: "x", folder: "Tasks", strayChild: true }],
+      "refuse child null",
+    ],
+  ] as const)("%s", (_name, target, anchorId, dragged, expected) => {
+    const result = drop(target, anchorId, dragged);
+    expect(
+      result === null
+        ? "null"
+        : result.kind === "file"
+          ? `file ${result.path}`
+          : result.kind === "place"
+            ? `place ${result.path} ${result.anchorId} ${result.side}`
+            : result.kind === "unfile"
+              ? "unfile"
+              : `refuse ${result.reason} ${result.path}`,
+    ).toBe(expected);
   });
 });
