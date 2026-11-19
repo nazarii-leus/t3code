@@ -305,7 +305,10 @@ export function useSidebarFolderActions(input: {
       };
     }
     const fromName = from.split("/").at(-1) ?? from;
-    if (zone === "into" && knownPaths.some((path) => path.startsWith(`${from}/`))) {
+    if (
+      zone === "into" &&
+      (to.includes("/") || knownPaths.some((path) => path.startsWith(`${from}/`)))
+    ) {
       return { ok: false, label: gt("Folders go two levels deep") };
     }
     if (zone === "into" && knownPaths.includes(`${to}/${fromName}`)) {

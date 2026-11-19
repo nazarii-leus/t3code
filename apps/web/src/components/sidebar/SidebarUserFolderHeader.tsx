@@ -62,10 +62,14 @@ const swallowClick = (event: MouseEvent) => {
   event.stopPropagation();
 };
 
+const dropRatio = (target: HTMLElement, clientY: number) => {
+  const bounds = target.getBoundingClientRect();
+  return (clientY - bounds.top) / bounds.height;
+};
+
 /** Top quarter places before, bottom quarter after, the middle nests; with no nesting, halves. */
 function folderDropZone(target: HTMLElement, clientY: number, canNest: boolean): FolderDropZone {
-  const bounds = target.getBoundingClientRect();
-  const ratio = (clientY - bounds.top) / bounds.height;
+  const ratio = dropRatio(target, clientY);
   if (!canNest) return ratio < 0.5 ? "before" : "after";
   if (ratio < 0.25) return "before";
   if (ratio > 0.75) return "after";
@@ -81,13 +85,18 @@ function createDragLabel(name: string) {
   title.className = "truncate font-medium";
   title.textContent = name;
   const action = document.createElement("span");
-  label.append(title, action);
+  const note = document.createElement("span");
+  note.className = "truncate text-muted-foreground";
+  label.append(title, action, note);
   document.body.append(label);
   return {
-    update(x: number, y: number, text: string, refused: boolean) {
+    /** `why` says why the middle of the heading does not nest. */
+    update(x: number, y: number, text: string, refused: boolean, why = "") {
       label.style.left = `${x + 14}px`;
       label.style.top = `${y + 14}px`;
       action.textContent = text;
+      note.textContent = why;
+      note.hidden = why === "";
       action.className = refused
         ? "truncate text-destructive-foreground"
         : "truncate text-muted-foreground";
@@ -201,9 +210,12 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
         dragLabel?.update(x, y, "", false);
         return;
       }
-      const at = folderDropZone(next, y, preview(to, "into").ok);
+      const into = preview(to, "into");
+      const at = folderDropZone(next, y, into.ok);
       const result = preview(to, at);
-      dragLabel?.update(x, y, result.label, !result.ok);
+      const ratio = dropRatio(next, y);
+      const inMiddle = ratio >= 0.25 && ratio <= 0.75;
+      dragLabel?.update(x, y, result.label, !result.ok, !into.ok && inMiddle ? into.label : "");
       if (result.ok) {
         zone = at;
         next.dataset.folderDropZone = at;

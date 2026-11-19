@@ -3551,8 +3551,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (picked === "new") handleNewThreadClick();
       else if (picked.startsWith("new-in:")) startThreadInUserFolder(picked.slice(7));
       else if (picked === "sub:fresh" && openThread !== null) startSubSessionUnder(openThread);
-      else if (picked === "sub:fork" && openThread !== null) forkThreadUnder(openThread);
-      else if (picked === "new-folder") folderActions.startNewFolder([]);
+      else if (picked === "sub:fork" && openThread !== null) {
+        if (checkThreadOperations([openThread])) forkThreadUnder(openThread);
+      } else if (picked === "new-folder") folderActions.startNewFolder([]);
       else if (picked === "add-project") openAddProjectCommandPalette();
     })();
   };
@@ -4253,12 +4254,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : unfiled.allRows.filter((row) =>
                                     attentionFilterKeys.has(threadShellKey(row.thread)),
                                   );
-                            // Shown while it holds a thread, and during a drag as the way out of a folder.
-                            if (
-                              unfiledRows.length > 0 ||
-                              (attentionFilterKeys === null && unfiled.allRows.length > 0) ||
-                              from !== null
-                            ) {
+                            // Always there as the way out of a folder; a filter shows it only with a match.
+                            if (unfiledRows.length > 0 || attentionFilterKeys === null) {
                               items.push(
                                 <SidebarUserFolderHeader
                                   key="user-folder:unfiled"

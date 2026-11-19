@@ -449,6 +449,18 @@ describe("sidebar folders", () => {
     );
   });
 
+  it("keeps Unfiled as a drop target even when every thread is filed", async () => {
+    const { stack } = setup({ threads: THREADS.slice(0, 5), layout: [], routeThread: 1 });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Daily plan")).toBeInTheDocument();
+    expect(treeRows(screen.container).at(-1)).toBe("ufolder:/unfiled <null>");
+    expect(
+      screen.container.querySelector('[data-sidebar-row="ufolder:/unfiled"]')?.closest("li")
+        ?.dataset.sidebarDrop,
+    ).toBe("project");
+  });
+
   it("says at the pointer what a folder drop will do, and refuses a third level", async () => {
     const { stack, save } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
@@ -472,6 +484,7 @@ describe("sidebar folders", () => {
     document.dispatchEvent(at("pointermove", from.x + 20, from.y + 20));
     document.dispatchEvent(at("pointermove", team.x + 30, team.y + team.height * 0.6));
     await expect.element(page.getByText("Place after Team")).toBeInTheDocument();
+    await expect.element(page.getByText("Folders go two levels deep")).toBeInTheDocument();
     document.dispatchEvent(at("pointerup", team.x + 30, team.y + team.height * 0.6));
     expect(save).toHaveBeenCalledExactlyOnceWith([{ path: "Team" }, { path: "Customers" }]);
     await expect.element(page.getByText("Place after Team")).not.toBeInTheDocument();
