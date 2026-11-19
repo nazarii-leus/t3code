@@ -329,6 +329,39 @@ describe("sidebar folders", () => {
     expect(treeRows(screen.container).length).toBeGreaterThan(3);
   });
 
+  it("lists the threads used last under Recent, without the open one, with their folder", async () => {
+    const used = (index: number, at: string | null) => ({
+      ...THREADS[index - 1]!,
+      latestUserMessageAt: at,
+    });
+    const { stack } = setup({
+      threads: [
+        used(1, "2026-11-19T13:00:00.000Z"),
+        used(2, "2026-11-19T11:00:00.000Z"),
+        used(3, "2026-11-19T12:00:00.000Z"),
+        ...THREADS.slice(3),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    screen.getByRole("button", { name: "Recent threads" }).element().focus();
+    await userEvent.keyboard("{Enter}");
+    const results = screen.getByRole("listbox", { name: "Thread search results" });
+    await expect.element(results).toBeInTheDocument();
+    const titles = Array.from(results.element().querySelectorAll("li")).map(
+      (row) => row.textContent,
+    );
+    expect(titles[0]).toContain("Brummer camera");
+    expect(titles[0]).toContain("Customers / Brummer");
+    expect(titles[1]).toContain("PuL incident");
+    expect(titles.join("|")).not.toContain("Daily plan");
+    screen.getByRole("button", { name: "Recent threads" }).element().focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(results).not.toBeInTheDocument();
+  });
+
   it("shows the strip only with folders or 13 threads", async () => {
     const plain = (count: number) =>
       Array.from({ length: count }, (_, index) => thread(index + 1, `Plain ${index + 1}`));

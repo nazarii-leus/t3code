@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { FolderPlusIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { FolderPlusIcon, HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -27,6 +27,8 @@ export interface SidebarThreadHeaderProps {
   onSearchQueryChange: (value: string) => void;
   onSearchKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   isSearching: boolean;
+  recentActive: boolean;
+  onToggleRecent: () => void;
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
@@ -46,6 +48,8 @@ export function SidebarThreadHeader({
   onSearchQueryChange,
   onSearchKeyDown,
   isSearching,
+  recentActive,
+  onToggleRecent,
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
@@ -59,7 +63,7 @@ export function SidebarThreadHeader({
     : gt("New thread");
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="@container/sidebar-header flex items-center gap-1">
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput
@@ -98,6 +102,20 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost-muted"
+        aria-pressed={recentActive}
+        data-pressed={recentActive ? "" : undefined}
+        data-sidebar-view
+        aria-label={gt("Recent threads")}
+        className="shrink-0"
+        onClick={onToggleRecent}
+      >
+        <HistoryIcon aria-hidden />
+        <span className="hidden @[22rem]/sidebar-header:inline">{gt("Recent")}</span>
+      </Button>
       <div className="flex shrink-0 items-center">
         {hasProjects ? (
           <>

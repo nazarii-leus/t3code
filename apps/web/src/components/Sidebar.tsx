@@ -55,7 +55,11 @@ import {
   threadSearchSubject,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  rankMessageMatches,
+  threadRecentUse,
+} from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
@@ -371,6 +375,10 @@ const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Ma
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_USER_FOLDERS: ReadonlyArray<SidebarUserFolder<EnvironmentThreadShell>> = [];
 const EMPTY_CHILDREN = new Map<string, ReadonlyArray<EnvironmentThreadShell>>();
+const RECENT_THREAD_COUNT = 15;
+/** Where a filed thread sits, as a row caption says it: "Customers / PuL". */
+const threadPlaceOf = (thread: EnvironmentThreadShell) =>
+  threadFolderOf(thread.source.tags)?.path.replace("/", " / ") ?? null;
 const NO_FOLDER_COUNTS = { needsYou: 0, failed: 0, done: 0, working: 0, total: 0 };
 const SIDEBAR_DROP_EDGE_PX = 28;
 const SIDEBAR_DROP_SCROLL_STEP_PX = 12;
@@ -1541,6 +1549,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderLayout: sidebarFolderLayout.layout,
     holdOrder: orderHeld,
   });
+  const [recentOpen, setRecentOpen] = useState(false);
   // A counter's list keeps the threads it had when clicked, so answering one does not move it.
   const [attentionFilter, setAttentionFilter] = useState<{
     readonly cls: SidebarAttentionFilterClass;
@@ -1571,12 +1580,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const attentionCounts = countSidebarThreadsByClass([...classByKey.values()], (cls) => cls);
   const showAttentionStrip =
     projectFolders !== null && (userFolderRows.length > 0 || classByKey.size >= 13);
-  const selectAttentionClass = (cls: SidebarAttentionFilterClass) =>
+  const selectAttentionClass = (cls: SidebarAttentionFilterClass) => {
+    setRecentOpen(false);
     setAttentionFilter((current) =>
       current?.cls === cls
         ? null
         : { cls, keys: attentionOrderedKeys.filter((key) => classByKey.get(key) === cls) },
     );
+  };
+  const toggleRecent = () => {
+    setAttentionFilter(null);
+    setRecentOpen((open) => !open);
+  };
   // A thread that enters the class while its filter is on joins it; one that leaves stays.
   if (attentionFilter !== null) {
     const shown = new Set(attentionFilter.keys);
@@ -1629,10 +1644,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
+    searchSidebarThreads(
+      searchableThreads,
+      threadSearchQuery,
+      new Set(messageOrder.keys),
+      undefined,
+      threadPlaceOf,
+    );
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
-  // Search results replace the folders while shown.
-  const flatListThreads = isSearchingThreads ? threadSearchResults : null;
+  // The sessions used last, newest first, without the open one.
+  const recentThreads =
+    !recentOpen || isSearchingThreads
+      ? null
+      : searchableThreads
+          .filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+          .map((thread) => ({ thread, use: threadRecentUse(threadSearchSubject(thread, null)) }))
+          .toSorted((left, right) => right.use - left.use)
+          .slice(0, RECENT_THREAD_COUNT)
+          .map(({ thread }) => thread);
+  // Search results, or Recent, replace the folders while shown.
+  const flatListThreads = isSearchingThreads ? threadSearchResults : recentThreads;
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -1738,6 +1769,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
     const query = threadSearch.query;
     clearThreadSearch();
+    setRecentOpen(false);
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   };
@@ -3287,14 +3319,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       if (
         event.key === "Escape" &&
-        attentionFilter !== null &&
+        (attentionFilter !== null || recentOpen) &&
         event.target instanceof Element &&
-        (event.target.closest('[data-workspace-area="sidebar"], [data-sidebar-attention-strip]') !==
-          null ||
+        (event.target.closest(
+          '[data-workspace-area="sidebar"], [data-sidebar-attention-strip], [data-sidebar-view]',
+        ) !== null ||
           sidebarContentRef.current?.contains(event.target) === true)
       ) {
         event.preventDefault();
         setAttentionFilter(null);
+        setRecentOpen(false);
         return;
       }
       const command = resolveShortcutCommand(event, keybindings, {
@@ -3374,6 +3408,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attentionOrderedKeys,
     classByKey,
     folderActions,
+    recentOpen,
     keybindings,
     navigateToThread,
     orderedThreadKeys,
@@ -3654,6 +3689,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               }}
               onSearchKeyDown={handleThreadSearchKeyDown}
               isSearching={isSearchingThreads}
+              recentActive={recentOpen}
+              onToggleRecent={toggleRecent}
               searchResultCount={threadSearchResults.length}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
@@ -3686,8 +3723,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     contextDragKeyRef.current = String(event.active.id);
                   }}
                 >
+                  {recentThreads !== null && !isSearchingThreads ? (
+                    <div className="flex items-center gap-2 px-(--sidebar-row-content-inset) pb-1 text-xs text-sidebar-muted-foreground">
+                      <span className="min-w-0 flex-1 truncate">
+                        {gt("Recent · last {count}", { count: recentThreads.length })}
+                      </span>
+                      <InlineButton onClick={() => setRecentOpen(false)}>
+                        {gt("Show all")}
+                      </InlineButton>
+                      <span aria-hidden>Esc</span>
+                    </div>
+                  ) : null}
                   <ul
                     ref={searchResultsListRef}
+                    data-sidebar-view
                     id="sidebar-thread-search-results"
                     role="listbox"
                     aria-label={gt("Thread search results")}
@@ -3705,6 +3754,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           project={
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
+                          caption={threadPlaceOf(thread)}
                           projectDisplayName={
                             projectDisplayNameByKey.get(
                               `${thread.environmentId}:${thread.projectId}`,

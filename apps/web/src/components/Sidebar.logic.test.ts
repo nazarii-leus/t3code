@@ -366,6 +366,15 @@ describe("searchSidebarThreads", () => {
       },
     );
   });
+
+  it("matches the place a thread is filed in", () => {
+    const weekly = searchThread("thread-5", "Weekly pings", "2026-10-22T00:00:00.000Z");
+    const placeOf = (thread: { readonly id: string }) =>
+      thread.id === weekly.id ? "Customers / PuL" : null;
+    expect(
+      searchSidebarThreads([...threads, weekly], "pul", undefined, now, placeOf).titleMatches,
+    ).toEqual([weekly]);
+  });
 });
 
 describe("resolveWorkingStartedAt", () => {
