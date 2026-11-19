@@ -319,6 +319,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       data-testid="sidebar-user-folder"
       data-sidebar-drop={props.edit ? undefined : (props.dropTarget ?? `folder:${path}`)}
       data-user-folder={props.edit || !props.onFolderDrop ? undefined : path}
+      data-folder-path={props.edit ? undefined : path}
       className={cn(
         "group/user-folder relative flex list-none items-center gap-0.5 rounded-(--control-radius) select-none data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
         props.depth === 0 && "mt-2 first:mt-0",

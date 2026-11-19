@@ -384,6 +384,23 @@ const EMPTY_USER_FOLDERS: ReadonlyArray<SidebarUserFolder<EnvironmentThreadShell
 const EMPTY_CHILDREN = new Map<string, ReadonlyArray<EnvironmentThreadShell>>();
 const RECENT_THREAD_COUNT = 15;
 const SIDEBAR_FOLDER_OPEN_DELAY_MS = 700;
+// A drag asks on every pointer move; the tree changes far less often.
+const parentKeysCache = new WeakMap<
+  ReadonlyMap<string, ReadonlyArray<EnvironmentThreadShell>>,
+  ReadonlyMap<string, string>
+>();
+function parentKeysByChild(
+  childrenByParentKey: ReadonlyMap<string, ReadonlyArray<EnvironmentThreadShell>>,
+): ReadonlyMap<string, string> {
+  const cached = parentKeysCache.get(childrenByParentKey);
+  if (cached) return cached;
+  const parentByKey = new Map<string, string>();
+  for (const [parentKey, children] of childrenByParentKey) {
+    for (const child of children) parentByKey.set(threadShellKey(child), parentKey);
+  }
+  parentKeysCache.set(childrenByParentKey, parentByKey);
+  return parentByKey;
+}
 // Not a valid folder path, so the Unfiled section's fold state cannot collide with a folder's.
 const SIDEBAR_UNFILED_PATH = "/unfiled";
 /** Where a filed thread sits, as a row caption says it: "Customers / PuL". */
@@ -2177,7 +2194,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (folderOpenTimerRef.current?.target === target) return;
     if (folderOpenTimerRef.current !== null) clearTimeout(folderOpenTimerRef.current.timer);
     folderOpenTimerRef.current = null;
-    const path = target?.dataset.userFolder;
+    const path = target?.dataset.folderPath;
     if (!target || path === undefined || !target.querySelector('[aria-expanded="false"]')) return;
     folderOpenTimerRef.current = {
       target,
@@ -2253,10 +2270,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const resolveSessionDropAt = (target: HTMLElement, point: { x: number; y: number }) => {
     const refs = contextDragThreads();
     const draggedKeys = new Set(refs.map((ref) => scopedThreadKey(ref)));
-    const parentByKey = new Map<string, string>();
-    for (const [parentKey, children] of folderTree?.childrenByParentKey ?? []) {
-      for (const child of children) parentByKey.set(threadShellKey(child), parentKey);
-    }
+    const parentByKey = parentKeysByChild(folderTree?.childrenByParentKey ?? EMPTY_CHILDREN);
     const anchorKey = target.dataset.threadItem;
     const anchorRef = anchorKey === undefined ? null : parseScopedThreadKey(anchorKey);
     const bounds = target.getBoundingClientRect();
