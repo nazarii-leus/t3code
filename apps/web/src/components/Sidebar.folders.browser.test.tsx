@@ -184,15 +184,41 @@ describe("sidebar folders", () => {
       "ufolder:Team <null>",
       "local:thread-1 <ufolder:Team>",
       "ufolder:Customers <null>",
-      "ufolder:Customers/PuL <ufolder:Customers>",
-      "local:thread-2 <ufolder:Customers/PuL>",
       "ufolder:Customers/Brummer <ufolder:Customers>",
+      "local:thread-4 <ufolder:Customers/Brummer>",
       "local:thread-3 <ufolder:Customers/Brummer>",
       "local:thread-5 <local:thread-3>",
-      "local:thread-4 <ufolder:Customers/Brummer>",
+      "ufolder:Customers/PuL <ufolder:Customers>",
+      "local:thread-2 <ufolder:Customers/PuL>",
       "folder:project <null>",
       "local:thread-6 <folder:project>",
     ]);
+  });
+
+  it("shows a folder's order on its heading and changes it from there", async () => {
+    const { stack, show, save } = setup({
+      threads: THREADS,
+      layout: [{ path: "Team" }, { path: "Customers" }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using _screen = await renderSidebar();
+    show.mockResolvedValueOnce("sort:title");
+    await userEvent.click(page.getByRole("button", { name: "Order: State" }).first());
+    const items = show.mock.calls[0]![0] as ReadonlyArray<{ id: string; checked?: boolean }>;
+    expect(items.map((item) => [item.id, item.checked])).toEqual([
+      ["sort:state", true],
+      ["sort:activity", false],
+      ["sort:created", false],
+      ["sort:title", false],
+      ["sort:manual", false],
+    ]);
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledExactlyOnceWith([
+        { path: "Team", sort: "title" },
+        { path: "Customers" },
+      ]),
+    );
   });
 
   it("folds a folder to its counts and keeps the open thread", async () => {
@@ -228,8 +254,8 @@ describe("sidebar folders", () => {
     expect(items.map((item: { id: string; checked?: boolean }) => [item.id, item.checked])).toEqual(
       [
         ["move-to-folder:path:Customers", false],
-        ["move-to-folder:path:Customers/PuL", true],
         ["move-to-folder:path:Customers/Brummer", false],
+        ["move-to-folder:path:Customers/PuL", true],
         ["move-to-folder:path:Team", false],
         ["move-to-folder:new", undefined],
         ["move-to-folder:none", undefined],

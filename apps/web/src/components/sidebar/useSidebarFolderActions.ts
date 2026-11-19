@@ -71,6 +71,21 @@ export function useSidebarFolderActions(input: {
   readonly onShowOnly: (path: string) => void;
 }) {
   const gt = useGT();
+  const sortChoices = (sort: SidebarFolderSort): ContextMenuItem<`sort:${SidebarFolderSort}`>[] =>
+    (
+      [
+        ["state", gt("State"), gt("needs you first")],
+        ["activity", gt("Last activity"), gt("latest first")],
+        ["created", gt("Created"), gt("newest first")],
+        ["title", gt("Title"), gt("A to Z")],
+        ["manual", gt("My order"), gt("drag to arrange")],
+      ] as const
+    ).map(([value, label, detail]) => ({
+      id: `sort:${value}` as const,
+      label,
+      detail,
+      checked: sort === value,
+    }));
   const [editTarget, setEditTarget] = useState<SidebarFolderEditTarget | null>(null);
   const [editValue, setEditValue] = useState("");
 
@@ -271,7 +286,7 @@ export function useSidebarFolderActions(input: {
         if (!api || parsed === null) return;
         const isTop = parsed.sub === null;
         const entry = input.layout.find((candidate) => candidate.path === path);
-        const sort = entry?.sort ?? "created";
+        const sort = entry?.sort ?? "state";
         const hasSubfolders = knownPaths.some((known) => known.startsWith(`${path}/`));
         const topIndex = topPaths.indexOf(path);
         const writable = input.layoutWritable;
@@ -283,24 +298,16 @@ export function useSidebarFolderActions(input: {
             ? [{ id: "new-subfolder" as const, label: gt("New subfolder…"), disabled: !writable }]
             : []),
           { id: "rename", label: gt("Rename…"), separatorBefore: true },
-          {
-            id: `sort:${sort}`,
-            label: gt("Sort by"),
-            disabled: !writable,
-            children: (
-              [
-                ["state", gt("State")],
-                ["activity", gt("Last activity")],
-                ["created", gt("Created")],
-                ["title", gt("Title")],
-                ["manual", gt("My order")],
-              ] as const
-            ).map(([value, label]) => ({
-              id: `sort:${value}` as const,
-              label,
-              checked: sort === value,
-            })),
-          },
+          ...(isTop
+            ? [
+                {
+                  id: `sort:${sort}` as const,
+                  label: gt("Sort by"),
+                  disabled: !writable,
+                  children: sortChoices(sort),
+                },
+              ]
+            : []),
           ...(isTop
             ? [
                 {
@@ -423,6 +430,23 @@ export function useSidebarFolderActions(input: {
     },
   );
 
+  const openSortMenu = useStableCallback(
+    (path: string, position: { x: number; y: number }, source: ContextMenuSource) => {
+      void (async () => {
+        const api = readLocalApi();
+        if (!api || !input.layoutWritable) return;
+        const sort = input.layout.find((candidate) => candidate.path === path)?.sort ?? "state";
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(sortChoices(sort), position, source),
+        );
+        if (clicked._tag === "Failure" || clicked.value === null) return;
+        input.saveLayout(
+          setSidebarFolderSort(input.layout, path, clicked.value.slice(5) as SidebarFolderSort),
+        );
+      })();
+    },
+  );
+
   return {
     knownPaths,
     editTarget,
@@ -434,6 +458,7 @@ export function useSidebarFolderActions(input: {
     startNewFolder: (threads: ReadonlyArray<ScopedThreadRef>) =>
       startEdit({ kind: "new", parent: null, threads }, ""),
     openFolderMenu,
+    openSortMenu,
     applyDrop,
   };
 }

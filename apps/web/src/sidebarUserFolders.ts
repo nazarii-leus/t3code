@@ -9,6 +9,7 @@ import {
   threadParentTagOf,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { keepOrder } from "./hooks/useOrderWhileOpen";
 
 export type SidebarAttentionClass = "needsYou" | "failed" | "done" | "working" | "waiting" | "idle";
 
@@ -47,7 +48,7 @@ export interface SidebarUserFolder<T> {
 
 export type SidebarFolderThread = Pick<
   EnvironmentThreadShell,
-  "environmentId" | "id" | "title" | "createdAt" | "updatedAt" | "lineage"
+  "environmentId" | "id" | "title" | "createdAt" | "lineage"
 > & { readonly source: { readonly tags?: ReadonlyArray<string> | undefined } };
 
 const MAX_PARENT_HOPS = 8;
@@ -93,61 +94,88 @@ const STATE_RANK: Record<SidebarAttentionClass, number> = {
   idle: 4,
 };
 
-function sortItems<I, T extends SidebarFolderThread>(
-  items: ReadonlyArray<I>,
-  entry: SidebarFolderEntry | undefined,
-  keyOf: (item: I) => string,
-  titleOf: (item: I) => string,
-  createdOf: (item: I) => string | null,
-  threadsOf: (item: I) => ReadonlyArray<T>,
+const timeOf = (value: string | null) => {
+  const parsed = value === null ? Number.NaN : Date.parse(value);
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+};
+
+/** Sessions of a folder, and of its subfolders, in the folder's order. */
+function sortSessionNodes<T extends SidebarFolderThread>(
+  nodes: ReadonlyArray<SidebarSessionNode<T>>,
+  sort: SidebarFolderSort,
+  order: ReadonlyArray<string> | undefined,
   classOf: (thread: T) => SidebarAttentionClass,
-): I[] {
-  const byCreation = (left: I, right: I) => {
-    const leftCreated = createdOf(left);
-    const rightCreated = createdOf(right);
-    if (leftCreated !== rightCreated) {
-      if (leftCreated === null) return 1;
-      if (rightCreated === null) return -1;
-      return leftCreated < rightCreated ? -1 : 1;
-    }
-    return keyOf(left) < keyOf(right) ? -1 : keyOf(left) > keyOf(right) ? 1 : 0;
-  };
-  const sort = entry?.sort ?? "created";
-  if (sort === "title") {
-    return items.toSorted(
-      (left, right) => compareNames(titleOf(left), titleOf(right)) || byCreation(left, right),
-    );
-  }
-  if (sort === "state") {
-    const rankOf = (item: I) =>
-      Math.min(...threadsOf(item).map((thread) => STATE_RANK[classOf(thread)]));
-    return items.toSorted((left, right) => rankOf(left) - rankOf(right) || byCreation(left, right));
-  }
-  if (sort === "activity") {
-    const latestOf = (item: I) =>
-      threadsOf(item).reduce(
-        (latest, thread) => (thread.updatedAt > latest ? thread.updatedAt : latest),
-        "",
+  activityOf: (thread: T) => string | null,
+): SidebarSessionNode<T>[] {
+  const threadsOf = (node: SidebarSessionNode<T>) => [node.thread, ...node.children];
+  const byId = (left: SidebarSessionNode<T>, right: SidebarSessionNode<T>) =>
+    left.thread.id < right.thread.id ? -1 : left.thread.id > right.thread.id ? 1 : 0;
+  const oldestFirst = (left: SidebarSessionNode<T>, right: SidebarSessionNode<T>) =>
+    left.thread.createdAt < right.thread.createdAt
+      ? -1
+      : left.thread.createdAt > right.thread.createdAt
+        ? 1
+        : byId(left, right);
+  const byTitle = (left: SidebarSessionNode<T>, right: SidebarSessionNode<T>) =>
+    compareNames(left.thread.title, right.thread.title) || oldestFirst(right, left);
+  switch (sort) {
+    case "state": {
+      // A parent takes the most urgent state of itself and its children.
+      const rank = new Map(
+        nodes.map((node) => [
+          node,
+          Math.min(...threadsOf(node).map((thread) => STATE_RANK[classOf(thread)])),
+        ]),
       );
-    return items.toSorted((left, right) => {
-      const leftLatest = latestOf(left);
-      const rightLatest = latestOf(right);
-      return leftLatest !== rightLatest
-        ? leftLatest > rightLatest
-          ? -1
-          : 1
-        : byCreation(left, right);
-    });
+      return nodes.toSorted(
+        (left, right) => rank.get(left)! - rank.get(right)! || byTitle(left, right),
+      );
+    }
+    case "activity": {
+      const latest = new Map(
+        nodes.map((node) => [
+          node,
+          Math.max(...threadsOf(node).map((thread) => timeOf(activityOf(thread)))),
+        ]),
+      );
+      return nodes.toSorted((left, right) => {
+        const leftLatest = latest.get(left)!;
+        const rightLatest = latest.get(right)!;
+        return leftLatest !== rightLatest
+          ? leftLatest > rightLatest
+            ? -1
+            : 1
+          : byTitle(left, right);
+      });
+    }
+    case "title":
+      return nodes.toSorted(byTitle);
+    case "manual": {
+      const index = new Map((order ?? []).map((key, position) => [key, position] as const));
+      return nodes.toSorted((left, right) => {
+        const leftIndex = index.get(left.thread.id) ?? Number.POSITIVE_INFINITY;
+        const rightIndex = index.get(right.thread.id) ?? Number.POSITIVE_INFINITY;
+        return leftIndex !== rightIndex ? leftIndex - rightIndex : oldestFirst(left, right);
+      });
+    }
+    case "created":
+      return nodes.toSorted((left, right) => oldestFirst(right, left));
   }
-  if (sort === "manual") {
-    const index = new Map((entry?.order ?? []).map((key, position) => [key, position] as const));
-    return items.toSorted((left, right) => {
-      const leftIndex = index.get(keyOf(left)) ?? Number.POSITIVE_INFINITY;
-      const rightIndex = index.get(keyOf(right)) ?? Number.POSITIVE_INFINITY;
-      return leftIndex !== rightIndex ? leftIndex - rightIndex : byCreation(left, right);
-    });
-  }
-  return items.toSorted(byCreation);
+}
+
+/** Subfolders in the order he dragged them, the rest after them by name. */
+function orderSubfolderNames(
+  names: ReadonlySet<string>,
+  order: ReadonlyArray<string> | undefined,
+): string[] {
+  const placed = [
+    ...new Set(
+      (order ?? [])
+        .filter((key) => key.startsWith("/") && names.has(key.slice(1)))
+        .map((key) => key.slice(1)),
+    ),
+  ];
+  return [...placed, ...[...names].filter((name) => !placed.includes(name)).toSorted(compareNames)];
 }
 
 /**
@@ -159,6 +187,9 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   readonly threads: ReadonlyArray<T>;
   readonly layout: ReadonlyArray<SidebarFolderEntry>;
   readonly classOf: (thread: T) => SidebarAttentionClass;
+  readonly activityOf: (thread: T) => string | null;
+  /** While set, sessions keep these thread keys' order; sessions not in it follow. */
+  readonly heldOrder?: ReadonlyArray<string> | null;
 }): {
   readonly folders: ReadonlyArray<SidebarUserFolder<T>>;
   readonly unfiledRoots: ReadonlyArray<T>;
@@ -236,56 +267,43 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
     ...[...new Set(taggedTops)].filter((top) => !layoutTops.includes(top)).toSorted(compareNames),
   ];
 
+  const heldOrder = input.heldOrder ?? null;
   const folders = tops.map((top): SidebarUserFolder<T> => {
     const topEntry = entryByPath.get(top);
-    const sessionUnits: SidebarFolderUnit<T>[] = (rootsByPath.get(top) ?? []).map((thread) => ({
-      kind: "session",
-      key: thread.id,
-      session: nodeOf(thread),
-    }));
-    const subfolderUnits = [...(subfolderNamesByTop.get(top) ?? [])].map(
-      (name): SidebarFolderUnit<T> => {
-        const path = `${top}/${name}`;
-        const sessions = sortItems(
-          (rootsByPath.get(path) ?? []).map(nodeOf),
-          entryByPath.get(path),
-          (node) => node.thread.id,
-          (node) => node.thread.title,
-          (node) => node.thread.createdAt,
-          (node) => [node.thread, ...node.children],
-          input.classOf,
-        );
-        return {
-          kind: "subfolder",
-          key: `/${name}`,
-          path,
-          name,
-          sessions,
-          counts: countNodes(sessions),
-        };
-      },
+    const sort = topEntry?.sort ?? "state";
+    const ordered = (nodes: ReadonlyArray<SidebarSessionNode<T>>, order?: ReadonlyArray<string>) =>
+      keepOrder(
+        sortSessionNodes(nodes, sort, order, input.classOf, input.activityOf),
+        heldOrder,
+        (node) => threadKeyOf(node.thread),
+      );
+    const subfolderUnits = orderSubfolderNames(
+      subfolderNamesByTop.get(top) ?? new Set(),
+      topEntry?.order,
+    ).map((name): SidebarFolderUnit<T> => {
+      const path = `${top}/${name}`;
+      const sessions = ordered(
+        (rootsByPath.get(path) ?? []).map(nodeOf),
+        entryByPath.get(path)?.order,
+      );
+      return {
+        kind: "subfolder",
+        key: `/${name}`,
+        path,
+        name,
+        sessions,
+        counts: countNodes(sessions),
+      };
+    });
+    const sessionUnits = ordered((rootsByPath.get(top) ?? []).map(nodeOf), topEntry?.order).map(
+      (session): SidebarFolderUnit<T> => ({ kind: "session", key: session.thread.id, session }),
     );
-    const units = sortItems(
-      [...sessionUnits, ...subfolderUnits],
-      topEntry,
-      (unit) => unit.key,
-      (unit) => (unit.kind === "session" ? unit.session.thread.title : unit.name),
-      (unit) =>
-        unit.kind === "session"
-          ? unit.session.thread.createdAt
-          : (unit.sessions.map((node) => node.thread.createdAt).toSorted()[0] ?? null),
-      (unit) =>
-        (unit.kind === "session" ? [unit.session] : unit.sessions).flatMap((node) => [
-          node.thread,
-          ...node.children,
-        ]),
-      input.classOf,
-    );
+    const units = [...subfolderUnits, ...sessionUnits];
     return {
       path: top,
       name: top,
       icon: topEntry?.icon ?? null,
-      sort: topEntry?.sort ?? "created",
+      sort,
       units,
       counts: countNodes(
         units.flatMap((unit) => (unit.kind === "session" ? [unit.session] : unit.sessions)),
@@ -447,6 +465,19 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
       folderPath,
     })),
   ];
+}
+
+/** Thread keys of every filed session, in drawing order: what a held order starts from. */
+export function sidebarUserFolderSessionKeys(
+  folders: ReadonlyArray<SidebarUserFolder<SidebarFolderThread>>,
+): string[] {
+  return folders.flatMap((folder) =>
+    folder.units.flatMap((unit) =>
+      (unit.kind === "session" ? [unit.session] : unit.sessions).map((node) =>
+        threadKeyOf(node.thread),
+      ),
+    ),
+  );
 }
 
 /** Rows in drawing order. A folded folder keeps only the open thread's row under its heading. */

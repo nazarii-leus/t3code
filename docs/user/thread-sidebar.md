@@ -168,11 +168,16 @@ drag it onto a folder, or right-click it and choose **Move to folder** (`Alt+M` 
 thread); **New folder…** names a new one in place. Drag a thread onto a project folder, or choose
 **No folder**, to put it back. Moves show an Undo in the sidebar footer.
 
-Right-click a folder to start a thread in it, add a subfolder, rename, sort its threads by
-creation, title or your own order, pick an icon, show only that folder, move it, or remove it.
-Removing a folder puts its threads back under their projects. You can also drag a folder onto
-the top or bottom edge of another to reorder, or onto its middle to nest it. A subfolder with
-one thread shows as that thread's row.
+An open folder shows its order on its heading, **State** unless you choose another: threads that
+need you first, then failed, done and working ones. Click it to sort by last activity, creation
+(newest first), title, or your own order; subfolders follow their folder and come first. While
+the pointer moves over the list or a row has keyboard focus, threads keep their places, and the
+list sorts again two seconds after you leave it. Folders themselves never move on their own.
+
+Right-click a folder to start a thread in it, add a subfolder, rename, sort, pick an icon, show
+only that folder, move it, or remove it. Removing a folder puts its threads back under their
+projects. You can also drag a folder onto the top or bottom edge of another to reorder, or onto
+its middle to nest it.
 
 A fork, and a thread started with **New sub-session**, is listed under the thread it came
 from. The counters under the search field list the threads that need you, failed, are done or

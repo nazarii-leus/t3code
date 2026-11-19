@@ -1,5 +1,10 @@
-import type { ContextMenuSource, SidebarFolderIconName } from "@t3tools/contracts";
+import type {
+  ContextMenuSource,
+  SidebarFolderIconName,
+  SidebarFolderSort,
+} from "@t3tools/contracts";
 import {
+  ArrowDownUpIcon,
   BookOpenIcon,
   BriefcaseIcon,
   BugIcon,
@@ -123,6 +128,13 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
   onToggle: (path: string) => void;
   onNewThread: ((path: string) => void) | null;
   onFolderDrop?: (from: string, to: string, zone: FolderDropZone) => boolean;
+  /** The session order of a top folder, shown and changed on its open heading. */
+  sort?: SidebarFolderSort;
+  onSortMenu?: (
+    path: string,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ) => void;
   onContextMenu: (
     path: string,
     position: { x: number; y: number },
@@ -190,8 +202,27 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     props.depth === 0
       ? (SIDEBAR_FOLDER_ICONS[(props.icon ?? "folder") as SidebarFolderIconName] ?? FolderIcon)
       : null;
+  const sortLabel =
+    props.sort === undefined
+      ? null
+      : {
+          state: gt("State"),
+          activity: gt("Last activity"),
+          created: gt("Created"),
+          title: gt("Title"),
+          manual: gt("My order"),
+        }[props.sort];
+  const showSort =
+    props.depth === 0 && !collapsed && !props.edit && props.onSortMenu && sortLabel !== null;
   const content = (
     <>
+      <ChevronDownIcon
+        aria-hidden
+        className={cn(
+          "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+          collapsed && "-rotate-90",
+        )}
+      />
       {Icon ? <Icon aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" /> : null}
       {props.edit ? (
         <FolderNameInput {...props.edit} label={gt("Folder name")} />
@@ -205,18 +236,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
           {name}
         </span>
       )}
-      <SidebarFolderCounts
-        counts={props.counts}
-        showClasses={collapsed}
-        className="group-hover/user-folder:invisible group-has-[[data-sidebar-action-for]:focus]/user-folder:invisible pointer-coarse:invisible"
-      />
-      <ChevronDownIcon
-        aria-hidden
-        className={cn(
-          "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
-          collapsed && "-rotate-90",
-        )}
-      />
+      <SidebarFolderCounts counts={props.counts} showClasses={collapsed} />
     </>
   );
   return (
@@ -225,12 +245,12 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       data-sidebar-drop={props.edit ? undefined : `folder:${path}`}
       data-user-folder={props.edit || !props.onFolderDrop ? undefined : path}
       className={cn(
-        "group/user-folder relative list-none rounded-(--control-radius) select-none data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
+        "group/user-folder relative flex list-none items-center gap-0.5 rounded-(--control-radius) select-none data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
         props.depth === 0 && "mt-2 first:mt-0",
       )}
     >
       {props.edit ? (
-        <div className="flex h-8 w-full items-center gap-2.5 px-(--sidebar-row-content-inset)">
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-2.5 px-(--sidebar-row-content-inset)">
           {content}
         </div>
       ) : (
@@ -250,15 +270,40 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
             );
           }}
           className={cn(
-            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             props.depth === 1 && "ps-9",
           )}
         >
           {content}
         </button>
       )}
+      {showSort ? (
+        <button
+          type="button"
+          data-sidebar-action-for={props.rowId}
+          aria-label={gt("Order: {order}", { order: sortLabel })}
+          className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={(event) => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            props.onSortMenu?.(
+              path,
+              { x: bounds.left, y: bounds.bottom },
+              contextMenuSourceOf(event),
+            );
+          }}
+        >
+          <ArrowDownUpIcon aria-hidden className="size-3" />
+          {sortLabel}
+        </button>
+      ) : null}
       {props.onNewThread && !props.edit ? (
-        <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/user-folder:opacity-100 pointer-coarse:opacity-100">
+        <span
+          className={cn(
+            "flex shrink-0 items-center pe-1",
+            !showSort &&
+              "opacity-0 focus-within:opacity-100 group-hover/user-folder:opacity-100 pointer-coarse:opacity-100",
+          )}
+        >
           <Tooltip>
             <TooltipTrigger
               render={

@@ -7,6 +7,7 @@ import {
   planSidebarFolderDrop,
   resolveAdjacentAttentionKey,
   type SidebarAttentionClass,
+  sidebarUserFolderSessionKeys,
   type SidebarFolderUnit,
 } from "./sidebarUserFolders";
 
@@ -17,7 +18,7 @@ interface TestThread {
   readonly id: ThreadId;
   readonly title: string;
   readonly createdAt: string;
-  readonly updatedAt: string;
+  readonly activeAt: string;
   readonly lineage: {
     readonly parentThreadId: ThreadId | null;
     readonly relationshipToParent: "fork" | "subagent" | null;
@@ -44,7 +45,7 @@ function thread(
     id: ThreadId.make(id),
     title: options.title ?? id,
     createdAt: at(minute),
-    updatedAt: at(options.activeMinute ?? minute),
+    activeAt: at(options.activeMinute ?? minute),
     lineage: {
       parentThreadId: options.forkOf === undefined ? null : ThreadId.make(options.forkOf),
       relationshipToParent: options.forkOf === undefined ? null : "fork",
@@ -55,8 +56,18 @@ function thread(
   };
 }
 
-function build(threads: ReadonlyArray<TestThread>, layout: ReadonlyArray<SidebarFolderEntry> = []) {
-  return buildSidebarUserFolders({ threads, layout, classOf: (entry) => entry.cls });
+function build(
+  threads: ReadonlyArray<TestThread>,
+  layout: ReadonlyArray<SidebarFolderEntry> = [],
+  heldOrder: ReadonlyArray<string> | null = null,
+) {
+  return buildSidebarUserFolders({
+    threads,
+    layout,
+    classOf: (entry) => entry.cls,
+    activityOf: (entry) => entry.activeAt,
+    heldOrder,
+  });
 }
 
 function describeUnit(unit: SidebarFolderUnit<TestThread>): string {
@@ -87,7 +98,7 @@ describe("buildSidebarUserFolders", () => {
       thread("d", 4),
     ]);
     expect(summarize(result)).toEqual({
-      folders: ["Tasks: a TASK-1[b]"],
+      folders: ["Tasks: TASK-1[b] a"],
       unfiled: ["c", "d"],
     });
   });
@@ -124,48 +135,74 @@ describe("buildSidebarUserFolders", () => {
     expect(summarize(result).unfiled).toEqual(["a", "b"]);
   });
 
-  it("orders units by creation, a subfolder by its oldest session, an empty one last", () => {
-    const result = build(
-      [
-        thread("late", 9, { tags: ["in:Tasks"] }),
-        thread("sub-new", 8, { tags: ["in:Tasks/Sub"] }),
-        thread("sub-old", 2, { tags: ["in:Tasks/Sub"] }),
-        thread("early", 1, { tags: ["in:Tasks"] }),
-      ],
-      [{ path: "Tasks/Empty" }],
+  it("lists subfolders first, as dragged then by name, and sessions by state unless told", () => {
+    const threads = [
+      thread("idle-b", 1, { tags: ["in:Tasks"], title: "Beta" }),
+      thread("idle-a", 2, { tags: ["in:Tasks"], title: "Alpha" }),
+      thread("asks", 3, { tags: ["in:Tasks"], cls: "needsYou", title: "Zulu" }),
+      thread("pul", 4, { tags: ["in:Tasks/PuL"], cls: "needsYou" }),
+      thread("brummer", 5, { tags: ["in:Tasks/Brummer"] }),
+    ];
+    expect(summarize(build(threads, [{ path: "Tasks/Empty" }])).folders).toEqual([
+      "Tasks: Brummer[brummer] Empty[] PuL[pul] asks idle-a idle-b",
+    ]);
+    expect(summarize(build(threads, [{ path: "Tasks", order: ["/PuL", "gone"] }])).folders).toEqual(
+      ["Tasks: PuL[pul] Brummer[brummer] asks idle-a idle-b"],
     );
-    expect(summarize(result).folders).toEqual(["Tasks: early Sub[sub-old,sub-new] late Empty[]"]);
   });
 
-  it("sorts by title or by the saved order when the folder asks for it", () => {
+  it("sorts by title, creation (newest first) or the saved order, in subfolders too", () => {
     const threads = [
       thread("t1", 1, { tags: ["in:Tasks"], title: "Task 10" }),
       thread("t2", 2, { tags: ["in:Tasks"], title: "task 9" }),
-      thread("t3", 3, { tags: ["in:Tasks/Zed"] }),
+      thread("s1", 3, { tags: ["in:Tasks/Sub"], title: "B" }),
+      thread("s2", 4, { tags: ["in:Tasks/Sub"], title: "A" }),
     ];
     expect(summarize(build(threads, [{ path: "Tasks", sort: "title" }])).folders).toEqual([
-      "Tasks: t2 t1 Zed[t3]",
+      "Tasks: Sub[s2,s1] t2 t1",
+    ]);
+    expect(summarize(build(threads, [{ path: "Tasks", sort: "created" }])).folders).toEqual([
+      "Tasks: Sub[s2,s1] t2 t1",
     ]);
     expect(
-      summarize(build(threads, [{ path: "Tasks", sort: "manual", order: ["/Zed", "t2", "gone"] }]))
-        .folders,
-    ).toEqual(["Tasks: Zed[t3] t2 t1"]);
+      summarize(
+        build(threads, [
+          { path: "Tasks", sort: "manual", order: ["t1", "t2"] },
+          { path: "Tasks/Sub", sort: "title", order: ["s1"] },
+        ]),
+      ).folders,
+    ).toEqual(["Tasks: Sub[s1,s2] t1 t2"]);
   });
 
-  it("sorts by state, most urgent first, or by latest activity, a subfolder by its sessions", () => {
+  it("ranks by the most urgent or latest session with its children, ties by title", () => {
     const threads = [
-      thread("idle", 1, { tags: ["in:Tasks"], activeMinute: 50 }),
-      thread("asks", 2, { tags: ["in:Tasks"], cls: "needsYou", activeMinute: 3 }),
+      thread("idle", 1, { tags: ["in:Tasks"], title: "B", activeMinute: 50 }),
+      thread("quiet", 2, { tags: ["in:Tasks"], title: "A", activeMinute: 50 }),
       thread("runs", 3, { tags: ["in:Tasks"], cls: "working", activeMinute: 40 }),
-      thread("sub-a", 4, { tags: ["in:Tasks/Sub"], activeMinute: 5 }),
-      thread("sub-b", 5, { tags: ["in:Tasks/Sub"], cls: "failed", activeMinute: 59 }),
+      thread("parent", 4, { tags: ["in:Tasks"], activeMinute: 5 }),
+      thread("child", 5, { forkOf: "parent", cls: "failed", activeMinute: 59 }),
     ];
     expect(summarize(build(threads, [{ path: "Tasks", sort: "state" }])).folders).toEqual([
-      "Tasks: asks Sub[sub-a,sub-b] runs idle",
+      "Tasks: parent(child) runs quiet idle",
     ]);
     expect(summarize(build(threads, [{ path: "Tasks", sort: "activity" }])).folders).toEqual([
-      "Tasks: Sub[sub-a,sub-b] idle runs asks",
+      "Tasks: parent(child) quiet idle runs",
     ]);
+  });
+
+  it("keeps a held order: a changed state moves nothing and a new session comes last", () => {
+    const before = [
+      thread("a", 1, { tags: ["in:Tasks"], title: "A" }),
+      thread("b", 2, { tags: ["in:Tasks"], title: "B" }),
+    ];
+    const held = sidebarUserFolderSessionKeys(build(before).folders);
+    const after = [
+      before[0]!,
+      { ...before[1]!, cls: "needsYou" as const },
+      thread("new", 3, { tags: ["in:Tasks"], cls: "needsYou", title: "0" }),
+    ];
+    expect(summarize(build(after)).folders).toEqual(["Tasks: new b a"]);
+    expect(summarize(build(after, [], held)).folders).toEqual(["Tasks: a b new"]);
   });
 
   it("orders folders as saved, then the unsaved ones by name, and keeps saved empty ones", () => {

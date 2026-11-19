@@ -45,7 +45,10 @@ import {
   createInboxReturnTracker,
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  resolveThreadActivityTimestamp,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
   threadSearchMatchKey,
@@ -138,7 +141,7 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
+import { useOrderWhileOpen, withArrivedKeys } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
@@ -232,6 +235,7 @@ import {
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
 } from "./Sidebar.drag";
+import { createSidebarOrderHold } from "./Sidebar.orderHold";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
@@ -290,6 +294,7 @@ import {
 import { SidebarUserFolderHeader } from "./sidebar/SidebarUserFolderHeader";
 import {
   buildSidebarUserFolders,
+  sidebarUserFolderSessionKeys,
   countSidebarThreadsByClass,
   flattenSidebarUserFolders,
   sidebarSessionRows,
@@ -469,6 +474,8 @@ function useSidebarThreads(input: {
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   // The user's folder order, icons and sort, drawn above the project folders in boring mode.
   readonly folderLayout: ReadonlyArray<SidebarFolderEntry>;
+  // While the user is at the list, sessions in folders keep their places.
+  readonly holdOrder: boolean;
 }) {
   const {
     projectScopeKey,
@@ -482,6 +489,7 @@ function useSidebarThreads(input: {
     folderGroups,
     keepEmptyFolders: keepEmpty,
     folderLayout,
+    holdOrder,
   } = input;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
@@ -585,10 +593,26 @@ function useSidebarThreads(input: {
   );
   const classOf = (thread: EnvironmentThreadShell) =>
     classByKey.get(threadShellKey(thread)) ?? "idle";
+  const [heldOrder, setHeldOrder] = useState<ReadonlyArray<string> | null>(null);
   const folderTree =
     folderGroups === null
       ? null
-      : buildSidebarUserFolders({ threads: activeThreads, layout: folderLayout, classOf });
+      : buildSidebarUserFolders({
+          threads: activeThreads,
+          layout: folderLayout,
+          classOf,
+          activityOf: resolveThreadActivityTimestamp,
+          heldOrder: holdOrder ? heldOrder : null,
+        });
+  if (!holdOrder || folderTree === null) {
+    if (heldOrder !== null) setHeldOrder(null);
+  } else {
+    const nextHeldOrder = withArrivedKeys(
+      heldOrder,
+      sidebarUserFolderSessionKeys(folderTree.folders),
+    );
+    if (nextHeldOrder !== heldOrder) setHeldOrder(nextHeldOrder);
+  }
   const isFolderCollapsed = (path: string) =>
     !resolveProjectExpanded(projectExpandedById, [sidebarUserFolderExpansionKey(path)]);
   const userFolderRows =
@@ -1184,6 +1208,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
   const threadListRef = useRef<HTMLUListElement | null>(null);
+  const [orderHeld, setOrderHeld] = useState(false);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
   const dragLabelOffsetRef = useRef(0);
@@ -1508,6 +1533,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     folderLayout: sidebarFolderLayout.layout,
+    holdOrder: orderHeld,
   });
   // A counter's list keeps the threads it had when clicked, so answering one does not move it.
   const [attentionFilter, setAttentionFilter] = useState<{
@@ -1911,7 +1937,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     motion.update(false);
     const shiftGuard = createSidebarShiftGuard(node);
     shiftGuardRef.current = shiftGuard;
+    const orderHold = createSidebarOrderHold(node, setOrderHeld);
     return () => {
+      orderHold.dispose();
+      setOrderHeld(false);
       // Search replaces this list while the Sidebar stays mounted, and a drag
       // whose rows are gone can never drop. The compiler memoizes this callback
       // with no deps (it reads only refs), so the cleanup runs only on unmount.
@@ -4051,6 +4080,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   onToggle={toggleUserFolder}
                                   onNewThread={startThreadInUserFolder}
                                   onFolderDrop={folderActions.applyDrop}
+                                  sort={row.sort}
+                                  onSortMenu={folderActions.openSortMenu}
                                   onContextMenu={folderActions.openFolderMenu}
                                 />,
                               );
