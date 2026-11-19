@@ -409,10 +409,7 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
   ];
 }
 
-/**
- * Rows in drawing order. A subfolder with one session is that session's row; a
- * folded folder keeps only the open thread's row under its heading.
- */
+/** Rows in drawing order. A folded folder keeps only the open thread's row under its heading. */
 export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: {
   readonly folders: ReadonlyArray<SidebarUserFolder<T>>;
   readonly isCollapsed: (path: string) => boolean;
@@ -438,9 +435,6 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
     const body = folder.units.flatMap((unit): SidebarFolderListRow<T>[] => {
       if (unit.kind === "session") {
         return keepRoute(sidebarSessionRows(unit.session, 1, rowId, folder.path), collapsed);
-      }
-      if (unit.sessions.length === 1) {
-        return keepRoute(sidebarSessionRows(unit.sessions[0]!, 1, rowId, unit.path), collapsed);
       }
       const subCollapsed = input.isCollapsed(unit.path);
       const subRowId = sidebarUserFolderRowId(unit.path);

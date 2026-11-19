@@ -197,10 +197,11 @@ describe("flattenSidebarUserFolders", () => {
         : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
     );
 
-  it("draws a one-session subfolder as its row and nests children under their parent", () => {
+  it("draws every subfolder with its heading and nests children under their parent", () => {
     expect(rows([])).toEqual([
       "[Tasks] <->",
-      "  solo <ufolder:Tasks>",
+      "  [One] <ufolder:Tasks>",
+      "    solo <ufolder:Tasks/One>",
       "  [Two] <ufolder:Tasks>",
       "    a <ufolder:Tasks/Two>",
       "      fork (fork) <local:a>",
@@ -211,7 +212,8 @@ describe("flattenSidebarUserFolders", () => {
   it("keeps only the open thread under a folded heading", () => {
     expect(rows(["Tasks/Two"], "local:fork")).toEqual([
       "[Tasks] <->",
-      "  solo <ufolder:Tasks>",
+      "  [One] <ufolder:Tasks>",
+      "    solo <ufolder:Tasks/One>",
       "  [Two] <ufolder:Tasks>",
       "      fork (fork) <local:a>",
     ]);
