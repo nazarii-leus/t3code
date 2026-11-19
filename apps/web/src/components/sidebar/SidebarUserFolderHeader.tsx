@@ -135,11 +135,13 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
-  onContextMenu: (
+  onContextMenu?: (
     path: string,
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  /** Where a dragged thread lands; a user folder files it there. */
+  dropTarget?: string;
 }) {
   const gt = useGT();
   const { path, name, collapsed } = props;
@@ -242,7 +244,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
   return (
     <li
       data-testid="sidebar-user-folder"
-      data-sidebar-drop={props.edit ? undefined : `folder:${path}`}
+      data-sidebar-drop={props.edit ? undefined : (props.dropTarget ?? `folder:${path}`)}
       data-user-folder={props.edit || !props.onFolderDrop ? undefined : path}
       className={cn(
         "group/user-folder relative flex list-none items-center gap-0.5 rounded-(--control-radius) select-none data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
@@ -263,7 +265,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
           onClick={() => props.onToggle(path)}
           onContextMenu={(event) => {
             event.preventDefault();
-            props.onContextMenu(
+            props.onContextMenu?.(
               path,
               { x: event.clientX, y: event.clientY },
               contextMenuSourceOf(event),

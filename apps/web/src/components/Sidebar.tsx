@@ -376,6 +376,8 @@ const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_USER_FOLDERS: ReadonlyArray<SidebarUserFolder<EnvironmentThreadShell>> = [];
 const EMPTY_CHILDREN = new Map<string, ReadonlyArray<EnvironmentThreadShell>>();
 const RECENT_THREAD_COUNT = 15;
+// Not a valid folder path, so the Unfiled section's fold state cannot collide with a folder's.
+const SIDEBAR_UNFILED_PATH = "/unfiled";
 /** Where a filed thread sits, as a row caption says it: "Customers / PuL". */
 const threadPlaceOf = (thread: EnvironmentThreadShell) =>
   threadFolderOf(thread.source.tags)?.path.replace("/", " / ") ?? null;
@@ -637,45 +639,81 @@ function useSidebarThreads(input: {
           isCollapsed: isFolderCollapsed,
           routeKey: routeRowThreadKey,
         });
-  const projectFolders =
-    folderGroups === null || folderTree === null
+  // Once the user has folders, the sessions without one form a single Unfiled section, newest first.
+  const unfiled =
+    folderGroups === null || folderTree === null || folderTree.folders.length === 0
       ? null
-      : groupSidebarThreadsByProject(folderGroups, folderTree.unfiledRoots, keepEmpty).map(
-          (folder) => {
-            const collapsed = !resolveProjectExpanded(
-              projectExpandedById,
-              sidebarFolderExpansionKeys(folder.group),
-            );
-            const allRows = folder.threads.flatMap((thread) =>
+      : (() => {
+          const collapsed = isFolderCollapsed(SIDEBAR_UNFILED_PATH);
+          const allRows = folderTree.unfiledRoots
+            .toSorted((left, right) =>
+              left.createdAt < right.createdAt ? 1 : left.createdAt > right.createdAt ? -1 : 0,
+            )
+            .flatMap((thread) =>
               sidebarSessionRows(
                 {
                   thread,
                   children: folderTree.childrenByParentKey.get(threadShellKey(thread)) ?? [],
                 },
                 1,
-                sidebarFolderRowId(folder.group.projectKey),
+                sidebarUserFolderExpansionKey(SIDEBAR_UNFILED_PATH),
                 null,
               ),
             );
-            // A closed folder still shows the open thread, and counts the rest.
-            const rows = collapsed
-              ? allRows.filter((row) => threadShellKey(row.thread) === routeRowThreadKey)
-              : allRows;
-            const hiddenThreads = collapsed
-              ? allRows
-                  .map((row) => row.thread)
-                  .filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-              : EMPTY_THREADS;
-            return {
-              group: folder.group,
-              collapsed,
-              rows,
-              allRows,
-              threads: rows.map((row) => row.thread),
-              hiddenCounts: countSidebarThreadsByClass(hiddenThreads, classOf),
-            };
-          },
-        );
+          const rows = collapsed
+            ? allRows.filter((row) => threadShellKey(row.thread) === routeRowThreadKey)
+            : allRows;
+          return {
+            collapsed,
+            rows,
+            allRows,
+            counts: countSidebarThreadsByClass(
+              allRows.map((row) => row.thread),
+              classOf,
+            ),
+          };
+        })();
+  const projectFolders =
+    folderGroups === null || folderTree === null
+      ? null
+      : unfiled !== null
+        ? []
+        : groupSidebarThreadsByProject(folderGroups, folderTree.unfiledRoots, keepEmpty).map(
+            (folder) => {
+              const collapsed = !resolveProjectExpanded(
+                projectExpandedById,
+                sidebarFolderExpansionKeys(folder.group),
+              );
+              const allRows = folder.threads.flatMap((thread) =>
+                sidebarSessionRows(
+                  {
+                    thread,
+                    children: folderTree.childrenByParentKey.get(threadShellKey(thread)) ?? [],
+                  },
+                  1,
+                  sidebarFolderRowId(folder.group.projectKey),
+                  null,
+                ),
+              );
+              // A closed folder still shows the open thread, and counts the rest.
+              const rows = collapsed
+                ? allRows.filter((row) => threadShellKey(row.thread) === routeRowThreadKey)
+                : allRows;
+              const hiddenThreads = collapsed
+                ? allRows
+                    .map((row) => row.thread)
+                    .filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+                : EMPTY_THREADS;
+              return {
+                group: folder.group,
+                collapsed,
+                rows,
+                allRows,
+                threads: rows.map((row) => row.thread),
+                hiddenCounts: countSidebarThreadsByClass(hiddenThreads, classOf),
+              };
+            },
+          );
   const folderRowThreads = (rows: ReadonlyArray<SidebarFolderListRow<EnvironmentThreadShell>>) =>
     rows.flatMap((row) => (row.kind === "thread" ? [row.thread] : []));
   const orderedThreads = [
@@ -684,6 +722,7 @@ function useSidebarThreads(input: {
       ? activeThreads
       : [
           ...folderRowThreads(userFolderRows),
+          ...(unfiled?.rows.map((row) => row.thread) ?? []),
           ...projectFolders.flatMap((folder) => folder.threads),
         ]),
     ...visibleWorkingThreads,
@@ -697,6 +736,7 @@ function useSidebarThreads(input: {
         unit.kind === "subfolder" ? [[sidebarUserFolderExpansionKey(unit.path)]] : [],
       ),
     ]) ?? []),
+    ...(unfiled === null ? [] : [[sidebarUserFolderExpansionKey(SIDEBAR_UNFILED_PATH)]]),
     ...(projectFolders ?? []).map((folder) => sidebarFolderExpansionKeys(folder.group)),
   ];
   const allFoldersFolded =
@@ -715,6 +755,7 @@ function useSidebarThreads(input: {
               routeKey: null,
             }),
           ),
+          ...(unfiled?.allRows.map((row) => row.thread) ?? []),
           ...projectFolders.flatMap((folder) => folderRowThreads(folder.allRows)),
         ]),
   ].map(threadShellKey);
@@ -755,6 +796,7 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
+    unfiled,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1509,6 +1551,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    unfiled,
     toggleProjectFolder,
     folderTree,
     userFolderRows,
@@ -4132,16 +4175,46 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }),
                             );
                           }
-                          if (userFolderRows.length > 0 && attentionFilterKeys === null) {
-                            items.push(
-                              <li
-                                key="user-folders-end"
-                                aria-hidden
-                                className="mx-(--sidebar-row-content-inset) mt-3 mb-1 list-none border-t border-sidebar-border pt-2 text-xs text-sidebar-muted-foreground"
-                              >
-                                {gt("Not filed · by project")}
-                              </li>,
-                            );
+                          if (unfiled !== null) {
+                            const unfiledRows =
+                              attentionFilterKeys === null
+                                ? unfiled.rows
+                                : unfiled.allRows.filter((row) =>
+                                    attentionFilterKeys.has(threadShellKey(row.thread)),
+                                  );
+                            // Shown while it holds a thread, and during a drag as the way out of a folder.
+                            if (
+                              unfiledRows.length > 0 ||
+                              (attentionFilterKeys === null && unfiled.allRows.length > 0) ||
+                              from !== null
+                            ) {
+                              items.push(
+                                <SidebarUserFolderHeader
+                                  key="user-folder:unfiled"
+                                  path={SIDEBAR_UNFILED_PATH}
+                                  name={gt("Unfiled")}
+                                  depth={0}
+                                  icon="inbox"
+                                  collapsed={unfiled.collapsed && attentionFilterKeys === null}
+                                  counts={unfiled.counts}
+                                  rowId={sidebarUserFolderExpansionKey(SIDEBAR_UNFILED_PATH)}
+                                  parentRowId={null}
+                                  edit={null}
+                                  onToggle={toggleUserFolder}
+                                  onNewThread={null}
+                                  dropTarget="project"
+                                />,
+                              );
+                              for (const row of unfiledRows) {
+                                items.push(
+                                  renderThreadRow(row.thread, "active", row.parentRowId, {
+                                    depth: row.depth,
+                                    relation: row.relation,
+                                    dropTarget: "project",
+                                  }),
+                                );
+                              }
+                            }
                           }
                           for (const folder of projectFolders) {
                             // As in the user's folders, a parent stays for its matching child.

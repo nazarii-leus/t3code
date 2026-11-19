@@ -190,8 +190,8 @@ describe("sidebar folders", () => {
       "local:thread-5 <local:thread-3>",
       "ufolder:Customers/PuL <ufolder:Customers>",
       "local:thread-2 <ufolder:Customers/PuL>",
-      "folder:project <null>",
-      "local:thread-6 <folder:project>",
+      "ufolder:/unfiled <null>",
+      "local:thread-6 <ufolder:/unfiled>",
     ]);
   });
 
@@ -393,7 +393,7 @@ describe("sidebar folders", () => {
     );
   });
 
-  it("files a dragged row into the folder it is dropped on, and back under its project", async () => {
+  it("files a dragged row into the folder it is dropped on, and out again on Unfiled", async () => {
     const { stack, moveThreadToFolder } = setup({ threads: THREADS, layout: [], routeThread: 2 });
     using _stack = stack;
     // Rows drag only for a connected environment this client may change.
@@ -439,7 +439,10 @@ describe("sidebar folders", () => {
       "Team",
     );
     moveThreadToFolder.mockClear();
-    await drag("Daily plan", page.getByRole("button", { name: /^work/ }).element());
+    await drag(
+      "Daily plan",
+      page.getByRole("button", { name: /^Unfiled/, expanded: true }).element(),
+    );
     expect(moveThreadToFolder).toHaveBeenCalledExactlyOnceWith(
       { environmentId: ENV, threadId: ThreadId.make("thread-1") },
       null,

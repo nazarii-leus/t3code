@@ -165,8 +165,9 @@ section is off in this mode. Each device keeps its own choice.
 Folders of your own sit above the project folders and can hold threads from any project, for
 example Team, Customers and Tasks, with a subfolder such as Customers / PuL. To file a thread,
 drag it onto a folder, or right-click it and choose **Move to folder** (`Alt+M` on the selected
-thread); **New folder…** names a new one in place. Drag a thread onto a project folder, or choose
-**No folder**, to put it back. Moves show an Undo in the sidebar footer.
+thread); **New folder…** names a new one in place. Threads without a folder are listed under
+**Unfiled**, newest first, below your folders; drag a thread there, or choose **No folder**, to
+take it out of its folder. Moves show an Undo in the sidebar footer.
 
 An open folder shows its order on its heading, **State** unless you choose another: threads that
 need you first, then failed, done and working ones. Click it to sort by last activity, creation
