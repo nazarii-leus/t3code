@@ -221,6 +221,37 @@ describe("sidebar folders", () => {
     );
   });
 
+  it("re-sorts at once when the order changes while the pointer is over the list", async () => {
+    const layout = [{ path: "Team" }, { path: "Customers" }];
+    const { stack, show, save } = setup({ threads: THREADS, layout, routeThread: 1 });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const brummerRows = () =>
+      treeRows(screen.container).filter((row) => row.endsWith("<ufolder:Customers/Brummer>"));
+    expect(brummerRows()).toEqual([
+      "local:thread-4 <ufolder:Customers/Brummer>",
+      "local:thread-3 <ufolder:Customers/Brummer>",
+    ]);
+    show.mockResolvedValueOnce("sort:title");
+    // The click moves the pointer over the list, which holds the order.
+    await userEvent.click(page.getByRole("button", { name: "Order: State" }).nth(1));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    vi.mocked(useSidebarFolderLayout).mockReturnValue({
+      layout: save.mock.calls[0]![0],
+      available: true,
+      save,
+    });
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    expect(brummerRows()).toEqual([
+      "local:thread-3 <ufolder:Customers/Brummer>",
+      "local:thread-4 <ufolder:Customers/Brummer>",
+    ]);
+  });
+
   it("folds a folder to its counts and keeps the open thread", async () => {
     const { stack } = setup({ threads: THREADS, layout: [], routeThread: 2 });
     using _stack = stack;

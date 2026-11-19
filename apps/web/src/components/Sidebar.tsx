@@ -595,7 +595,12 @@ function useSidebarThreads(input: {
   );
   const classOf = (thread: EnvironmentThreadShell) =>
     classByKey.get(threadShellKey(thread)) ?? "idle";
-  const [heldOrder, setHeldOrder] = useState<ReadonlyArray<string> | null>(null);
+  // The held order belongs to the layout it was taken under: a new sort or order applies at once.
+  const [held, setHeld] = useState<{
+    readonly layout: ReadonlyArray<SidebarFolderEntry>;
+    readonly keys: ReadonlyArray<string> | null;
+  } | null>(null);
+  const heldOrder = holdOrder && held?.layout === folderLayout ? held.keys : null;
   const folderTree =
     folderGroups === null
       ? null
@@ -604,16 +609,15 @@ function useSidebarThreads(input: {
           layout: folderLayout,
           classOf,
           activityOf: resolveThreadActivityTimestamp,
-          heldOrder: holdOrder ? heldOrder : null,
+          heldOrder,
         });
   if (!holdOrder || folderTree === null) {
-    if (heldOrder !== null) setHeldOrder(null);
+    if (held !== null) setHeld(null);
   } else {
-    const nextHeldOrder = withArrivedKeys(
-      heldOrder,
-      sidebarUserFolderSessionKeys(folderTree.folders),
-    );
-    if (nextHeldOrder !== heldOrder) setHeldOrder(nextHeldOrder);
+    const nextKeys = withArrivedKeys(heldOrder, sidebarUserFolderSessionKeys(folderTree.folders));
+    if (held?.layout !== folderLayout || nextKeys !== heldOrder) {
+      setHeld({ layout: folderLayout, keys: nextKeys });
+    }
   }
   const isFolderCollapsed = (path: string) =>
     !resolveProjectExpanded(projectExpandedById, [sidebarUserFolderExpansionKey(path)]);
@@ -4033,7 +4037,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     filter: messages(
                                       SIDEBAR_ATTENTION_FILTER_NAMES[attentionFilter.cls],
                                     ),
-                                    count: attentionFilter.keys.length,
+                                    count: attentionFilter.keys.filter((key) => classByKey.has(key))
+                                      .length,
                                   })}
                                 </span>
                                 <InlineButton onClick={() => setAttentionFilter(null)}>
@@ -4089,12 +4094,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             );
                           }
                           for (const folder of projectFolders) {
-                            const rows =
-                              attentionFilterKeys === null
-                                ? folder.rows
-                                : folder.rows.filter((row) =>
-                                    attentionFilterKeys.has(threadShellKey(row.thread)),
-                                  );
+                            // As in the user's folders, a parent stays for its matching child.
+                            const rows = (() => {
+                              if (attentionFilterKeys === null) return folder.rows;
+                              const matches = folder.rows.filter((row) =>
+                                attentionFilterKeys.has(threadShellKey(row.thread)),
+                              );
+                              const parents = new Set(matches.map((row) => row.parentRowId));
+                              return folder.rows.filter(
+                                (row) =>
+                                  matches.includes(row) || parents.has(threadShellKey(row.thread)),
+                              );
+                            })();
                             if (attentionFilterKeys !== null && rows.length === 0) continue;
                             items.push(
                               <SidebarProjectFolderHeader
