@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSidebarUserFolders,
+  filterSidebarUserFolders,
   flattenSidebarUserFolders,
   planSidebarFolderDrop,
   resolveAdjacentAttentionKey,
@@ -233,6 +234,37 @@ describe("buildSidebarUserFolders", () => {
     });
     const sub = result.folders[0]!.units.find((unit) => unit.kind === "subfolder");
     expect(sub?.kind === "subfolder" ? sub.counts.total : null).toBe(2);
+  });
+});
+
+describe("filterSidebarUserFolders", () => {
+  it("keeps matching sessions in their places, a parent for its matching child, and drops the rest", () => {
+    const result = build([
+      thread("asks", 1, { tags: ["in:Tasks"], cls: "needsYou", title: "A" }),
+      thread("idle", 2, { tags: ["in:Tasks"], title: "B" }),
+      thread("parent", 3, { tags: ["in:Tasks"], title: "C" }),
+      thread("child", 4, { forkOf: "parent", cls: "needsYou" }),
+      thread("sibling", 5, { forkOf: "parent" }),
+      thread("pul", 6, { tags: ["in:Customers/PuL"], cls: "needsYou" }),
+      thread("quiet", 7, { tags: ["in:Customers/Miele"] }),
+      thread("team", 8, { tags: ["in:Team"] }),
+    ]);
+    const keys = new Set([`${ENV}:asks`, `${ENV}:child`, `${ENV}:pul`]);
+    const filtered = filterSidebarUserFolders(
+      result.folders,
+      (key) => keys.has(key),
+      (entry) => entry.cls,
+    );
+    expect(summarize({ ...result, folders: filtered }).folders).toEqual([
+      "Customers: PuL[pul]",
+      "Tasks: asks parent(child)",
+    ]);
+    expect(
+      filtered.map((folder) => [folder.path, folder.counts.needsYou, folder.counts.total]),
+    ).toEqual([
+      ["Customers", 1, 1],
+      ["Tasks", 2, 2],
+    ]);
   });
 });
 

@@ -263,18 +263,22 @@ describe("sidebar folders", () => {
     );
   });
 
-  it("freezes a counter's list until Esc", async () => {
+  it("filters the tree by a counter, keeps answered rows, and shows all again on Esc", async () => {
     const { stack } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
     await using screen = await renderSidebar();
-    const counter = screen.getByRole("button", { name: /^Need you/ });
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
     // The shift guard drops pointer presses on controls that just appeared; keys pass.
     counter.element().focus();
     await userEvent.keyboard("{Enter}");
-    const filtered = screen.getByRole("listbox", { name: "Filtered threads" });
-    await expect.element(filtered.getByText("Brummer update")).toBeInTheDocument();
-    expect(filtered.element().querySelectorAll("li")).toHaveLength(1);
-    // Answered: no longer needs you, but the list holds still.
+    await expect.element(screen.getByText("Needs you · 1 threads")).toBeInTheDocument();
+    // The same tree: the row sits under its folder heading, and nothing else is listed.
+    expect(treeRows(screen.container)).toEqual([
+      "ufolder:Customers <null>",
+      "ufolder:Customers/Brummer <ufolder:Customers>",
+      "local:thread-4 <ufolder:Customers/Brummer>",
+    ]);
+    // Answered: no longer needs you, but the row stays until the filter ends.
     vi.mocked(useQuietThreadShells).mockReturnValue(
       THREADS.map((entry) =>
         entry.id === ThreadId.make("thread-4") ? { ...entry, hasPendingApprovals: false } : entry,
@@ -285,14 +289,13 @@ describe("sidebar folders", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    await expect.element(filtered.getByText("Brummer update")).toBeInTheDocument();
-    expect(filtered.element().querySelectorAll("li")).toHaveLength(1);
+    await expect.element(screen.getByText("Brummer update")).toBeInTheDocument();
+    await expect.element(screen.getByText("Needs you · 1 threads")).toBeInTheDocument();
+    await vi.waitFor(() => expect(treeRows(screen.container)).toHaveLength(3));
     counter.element().focus();
     await userEvent.keyboard("{Escape}");
-    await expect.element(filtered).not.toBeInTheDocument();
-    await expect
-      .element(screen.getByTestId("sidebar-row-folder").filter({ hasText: "Daily plan" }))
-      .toBeInTheDocument();
+    await expect.element(screen.getByText("Daily plan")).toBeInTheDocument();
+    expect(treeRows(screen.container).length).toBeGreaterThan(3);
   });
 
   it("shows the strip only with folders or 13 threads", async () => {

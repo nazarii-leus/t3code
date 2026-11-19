@@ -174,14 +174,15 @@ need you first, then failed, done and working ones. Click it to sort by last act
 the pointer moves over the list or a row has keyboard focus, threads keep their places, and the
 list sorts again two seconds after you leave it. Folders themselves never move on their own.
 
-Right-click a folder to start a thread in it, add a subfolder, rename, sort, pick an icon, show
-only that folder, move it, or remove it. Removing a folder puts its threads back under their
+Right-click a folder to start a thread in it, add a subfolder, rename, sort, pick an icon, move
+it, or remove it. Removing a folder puts its threads back under their
 projects. You can also drag a folder onto the top or bottom edge of another to reorder, or onto
 its middle to nest it.
 
 A fork, and a thread started with **New sub-session**, is listed under the thread it came
-from. The counters under the search field list the threads that need you, failed, are done or
-are working; the list holds still until you press Escape. `F8` and `Shift+F8` go to the next
+from. The counters under the search field (Needs you, Failed, Unread, Running) are filters: a
+click shows the same folders with only those threads, and a thread you answer stays until you
+press Escape or **Show all**. `F8` and `Shift+F8` go to the next
 and previous thread that needs you. Folder order and icons are saved with the environment, so
 agents see them too: they can file the threads they start, and manage folders with `t3_folder`.
 

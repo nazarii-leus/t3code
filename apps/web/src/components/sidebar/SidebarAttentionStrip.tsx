@@ -11,15 +11,20 @@ export type SidebarAttentionFilterClass = Extract<
 >;
 
 const COUNTERS = [
-  { cls: "needsYou", dot: "bg-warning", label: msg("Need you: {count}") },
-  { cls: "failed", dot: "bg-error", label: msg("Failed: {count}") },
-  { cls: "done", dot: "bg-success", label: msg("Done: {count}") },
-  { cls: "working", dot: "bg-info", label: msg("Working: {count}") },
+  { cls: "needsYou", dot: "bg-warning", name: msg("Needs you") },
+  { cls: "failed", dot: "bg-error", name: msg("Failed") },
+  { cls: "done", dot: "bg-success", name: msg("Unread") },
+  { cls: "working", dot: "bg-info", name: msg("Running") },
 ] as const;
 
+/** The name a counter's filter is shown with. */
+export const SIDEBAR_ATTENTION_FILTER_NAMES = Object.fromEntries(
+  COUNTERS.map((counter) => [counter.cls, counter.name]),
+) as Record<SidebarAttentionFilterClass, (typeof COUNTERS)[number]["name"]>;
+
 /**
- * Four counters under the search field. A click lists that class only, frozen as
- * it was at the click, so a thread the user just answered does not jump away.
+ * Four counters under the search field, each a filter: a click shows the same tree with only
+ * that class, and a thread the user just answered stays until the filter ends.
  */
 export function SidebarAttentionStrip(props: {
   counts: SidebarFolderCounts;
@@ -34,7 +39,7 @@ export function SidebarAttentionStrip(props: {
     <div
       data-testid="sidebar-attention-strip"
       data-sidebar-attention-strip
-      className="flex items-center gap-1 px-(--sidebar-row-content-inset) pt-1"
+      className="@container flex items-center gap-1 px-(--sidebar-row-content-inset) pt-1"
     >
       {COUNTERS.map((counter) => {
         const count = props.counts[counter.cls];
@@ -43,16 +48,17 @@ export function SidebarAttentionStrip(props: {
             key={counter.cls}
             type="button"
             aria-pressed={props.active === counter.cls}
-            aria-label={m(counter.label, { count })}
             disabled={count === 0 && props.active !== counter.cls}
             onClick={() => props.onSelect(counter.cls)}
             className={cn(
               "flex h-6 items-center gap-1.5 rounded-(--control-radius) px-1.5 text-xs tabular-nums text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-40 disabled:hover:bg-transparent",
+              counter.cls === "needsYou" && count > 0 && "bg-warning/12 text-sidebar-foreground",
               props.active === counter.cls && "bg-sidebar-row-hover text-sidebar-foreground",
             )}
           >
-            <span aria-hidden className={cn("size-1.5 rounded-full", counter.dot)} />
-            {count}
+            <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", counter.dot)} />
+            <span className="sr-only @[22rem]:not-sr-only">{m(counter.name)}</span>
+            <span>{count}</span>
           </button>
         );
       })}

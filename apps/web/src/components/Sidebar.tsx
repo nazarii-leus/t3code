@@ -294,6 +294,7 @@ import {
 import { SidebarUserFolderHeader } from "./sidebar/SidebarUserFolderHeader";
 import {
   buildSidebarUserFolders,
+  filterSidebarUserFolders,
   sidebarUserFolderSessionKeys,
   countSidebarThreadsByClass,
   flattenSidebarUserFolders,
@@ -307,6 +308,7 @@ import {
 import { useSidebarFolderLayout } from "../hooks/useSidebarFolderLayout";
 import { useSidebarFolderActions } from "./sidebar/useSidebarFolderActions";
 import {
+  SIDEBAR_ATTENTION_FILTER_NAMES,
   SidebarAttentionStrip,
   type SidebarAttentionFilterClass,
 } from "./sidebar/SidebarAttentionStrip";
@@ -1540,7 +1542,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly cls: SidebarAttentionFilterClass;
     readonly keys: ReadonlyArray<string>;
   } | null>(null);
-  const [onlyFolder, setOnlyFolder] = useState<string | null>(null);
   // A new thread in a folder runs in the project of the folder's newest thread.
   const startThreadInUserFolder = useStableCallback((path: string) => {
     const newest = listedThreads
@@ -1562,7 +1563,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     saveLayout: sidebarFolderLayout.save,
     moveThreadToFolder,
     onNewThreadInFolder: startThreadInUserFolder,
-    onShowOnly: setOnlyFolder,
   });
   const attentionCounts = countSidebarThreadsByClass([...classByKey.values()], (cls) => cls);
   const showAttentionStrip =
@@ -1573,6 +1573,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? null
         : { cls, keys: attentionOrderedKeys.filter((key) => classByKey.get(key) === cls) },
     );
+  // A thread that enters the class while its filter is on joins it; one that leaves stays.
+  if (attentionFilter !== null) {
+    const shown = new Set(attentionFilter.keys);
+    const entered = attentionOrderedKeys.filter(
+      (key) => !shown.has(key) && classByKey.get(key) === attentionFilter.cls,
+    );
+    if (entered.length > 0) {
+      setAttentionFilter({ ...attentionFilter, keys: [...attentionFilter.keys, ...entered] });
+    }
+  }
+  const attentionFilterKeys =
+    attentionFilter === null || isSearchingThreads ? null : new Set(attentionFilter.keys);
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -1615,20 +1627,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
     searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
-  const attentionFilterThreads =
-    attentionFilter === null || isSearchingThreads
-      ? null
-      : (() => {
-          const byKey = new Map(
-            searchableThreads.map((thread) => [threadShellKey(thread), thread]),
-          );
-          return attentionFilter.keys.flatMap((key) => {
-            const thread = byKey.get(key);
-            return thread ? [thread] : [];
-          });
-        })();
-  // Search results, or a counter's frozen list, replace the folders while shown.
-  const flatListThreads = isSearchingThreads ? threadSearchResults : attentionFilterThreads;
+  // Search results replace the folders while shown.
+  const flatListThreads = isSearchingThreads ? threadSearchResults : null;
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -3283,7 +3283,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       if (
         event.key === "Escape" &&
-        (attentionFilter !== null || onlyFolder !== null) &&
+        attentionFilter !== null &&
         event.target instanceof Element &&
         (event.target.closest('[data-workspace-area="sidebar"], [data-sidebar-attention-strip]') !==
           null ||
@@ -3291,7 +3291,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ) {
         event.preventDefault();
         setAttentionFilter(null);
-        setOnlyFolder(null);
         return;
       }
       const command = resolveShortcutCommand(event, keybindings, {
@@ -3373,7 +3372,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderActions,
     keybindings,
     navigateToThread,
-    onlyFolder,
     orderedThreadKeys,
     projectFolders,
     routeRowThreadKey,
@@ -3684,28 +3682,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     contextDragKeyRef.current = String(event.active.id);
                   }}
                 >
-                  {attentionFilterThreads !== null ? (
-                    <div className="flex items-center gap-2 px-(--sidebar-row-content-inset) pb-1 text-xs text-sidebar-muted-foreground">
-                      <span className="min-w-0 flex-1 truncate">
-                        {gt("{shown} of {total} shown · Esc clears", {
-                          shown: attentionFilterThreads.length,
-                          total: classByKey.size,
-                        })}
-                      </span>
-                      <InlineButton onClick={() => setAttentionFilter(null)}>
-                        {gt("Show all")}
-                      </InlineButton>
-                    </div>
-                  ) : null}
                   <ul
                     ref={searchResultsListRef}
                     id="sidebar-thread-search-results"
                     role="listbox"
-                    aria-label={
-                      attentionFilterThreads !== null
-                        ? gt("Filtered threads")
-                        : gt("Thread search results")
-                    }
+                    aria-label={gt("Thread search results")}
                     className="flex flex-col gap-px"
                   >
                     {flatListThreads.map((thread, index) => {
@@ -3721,13 +3702,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
                           }
                           projectDisplayName={
-                            (attentionFilterThreads === null
-                              ? null
-                              : threadFolderOf(thread.source.tags)?.path.replace("/", " / ")) ??
                             projectDisplayNameByKey.get(
                               `${thread.environmentId}:${thread.projectId}`,
-                            ) ??
-                            null
+                            ) ?? null
                           }
                           environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
                           environmentMachine={
@@ -3737,9 +3714,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             providerEntriesByEnvironment.get(thread.environmentId) ??
                             EMPTY_PROVIDER_ENTRIES
                           }
-                          isHighlighted={
-                            attentionFilterThreads === null && activeSearchResultIndex === index
-                          }
+                          isHighlighted={activeSearchResultIndex === index}
                           isRouteActive={routeRowThreadKey === threadKey}
                           resultId={threadSearchResultId(index)}
                           searchMatch={
@@ -4005,6 +3980,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         if (item.kind === "thread") {
                           // Folders draw active rows in their own place below.
                           if (projectFolders !== null && item.section === "active") continue;
+                          if (attentionFilterKeys !== null && !attentionFilterKeys.has(item.key)) {
+                            continue;
+                          }
                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                           continue;
                         }
@@ -4031,34 +4009,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               />
                             );
                           };
-                          const shownOnlyFolder =
-                            onlyFolder !== null &&
-                            folderTree?.folders.some((folder) => folder.path === onlyFolder)
-                              ? onlyFolder
-                              : null;
+                          // A counter's filter draws the same tree, every folder open, with only its threads.
                           const shownFolderRows =
-                            shownOnlyFolder === null
+                            attentionFilterKeys === null || folderTree === null
                               ? userFolderRows
-                              : userFolderRows.filter((row) => {
-                                  const path =
-                                    row.kind === "heading" ? row.path : (row.folderPath ?? "");
-                                  return (
-                                    path === shownOnlyFolder ||
-                                    path.startsWith(`${shownOnlyFolder}/`)
-                                  );
+                              : flattenSidebarUserFolders({
+                                  folders: filterSidebarUserFolders(
+                                    folderTree.folders,
+                                    (key) => attentionFilterKeys.has(key),
+                                    (thread) => classByKey.get(threadShellKey(thread)) ?? "idle",
+                                  ),
+                                  isCollapsed: () => false,
+                                  routeKey: routeRowThreadKey,
                                 });
-                          if (shownOnlyFolder !== null) {
+                          if (attentionFilter !== null && attentionFilterKeys !== null) {
                             items.push(
                               <li
-                                key="user-folders-only"
+                                key="attention-filter-line"
                                 className="flex list-none items-center gap-2 px-(--sidebar-row-content-inset) pb-1 text-xs text-sidebar-muted-foreground"
                               >
                                 <span className="min-w-0 flex-1 truncate">
-                                  {gt("Only {folder} · Esc shows all", { folder: shownOnlyFolder })}
+                                  {gt("{filter} · {count} threads", {
+                                    filter: messages(
+                                      SIDEBAR_ATTENTION_FILTER_NAMES[attentionFilter.cls],
+                                    ),
+                                    count: attentionFilter.keys.length,
+                                  })}
                                 </span>
-                                <InlineButton onClick={() => setOnlyFolder(null)}>
+                                <InlineButton onClick={() => setAttentionFilter(null)}>
                                   {gt("Show all")}
                                 </InlineButton>
+                                <span aria-hidden>Esc</span>
                               </li>,
                             );
                           }
@@ -4096,8 +4077,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }),
                             );
                           }
-                          if (shownOnlyFolder !== null) continue;
-                          if (userFolderRows.length > 0) {
+                          if (userFolderRows.length > 0 && attentionFilterKeys === null) {
                             items.push(
                               <li
                                 key="user-folders-end"
@@ -4109,6 +4089,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             );
                           }
                           for (const folder of projectFolders) {
+                            const rows =
+                              attentionFilterKeys === null
+                                ? folder.rows
+                                : folder.rows.filter((row) =>
+                                    attentionFilterKeys.has(threadShellKey(row.thread)),
+                                  );
+                            if (attentionFilterKeys !== null && rows.length === 0) continue;
                             items.push(
                               <SidebarProjectFolderHeader
                                 key={`project-folder:${folder.group.projectKey}`}
@@ -4120,7 +4107,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onContextMenu={handleProjectFolderContextMenu}
                               />,
                             );
-                            for (const row of folder.rows) {
+                            for (const row of rows) {
                               items.push(
                                 renderThreadRow(row.thread, "active", row.parentRowId, {
                                   depth: row.depth,
@@ -4130,6 +4117,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               );
                             }
                           }
+                          continue;
+                        }
+                        // A filter shows live threads only.
+                        if (
+                          attentionFilterKeys !== null &&
+                          (item.marker === "snoozed-header" ||
+                            item.marker === "settled-header" ||
+                            item.marker === "settled-placeholder")
+                        ) {
                           continue;
                         }
                         switch (item.marker) {

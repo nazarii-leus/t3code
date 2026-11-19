@@ -45,7 +45,6 @@ type FolderMenuId =
   | "new-thread"
   | "new-subfolder"
   | "rename"
-  | "show-only"
   | "move-up"
   | "move-down"
   | "move-to-top"
@@ -68,7 +67,6 @@ export function useSidebarFolderActions(input: {
     options?: { readonly undoable?: boolean },
   ) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly onNewThreadInFolder: ((path: string) => void) | null;
-  readonly onShowOnly: (path: string) => void;
 }) {
   const gt = useGT();
   const sortChoices = (sort: SidebarFolderSort): ContextMenuItem<`sort:${SidebarFolderSort}`>[] =>
@@ -325,7 +323,6 @@ export function useSidebarFolderActions(input: {
                 },
               ]
             : []),
-          { id: "show-only", label: gt("Show only this folder") },
           ...(isTop
             ? [
                 {
@@ -388,9 +385,6 @@ export function useSidebarFolderActions(input: {
             return;
           case "rename":
             startEdit({ kind: "rename", path }, parsed.sub ?? parsed.top);
-            return;
-          case "show-only":
-            input.onShowOnly(parsed.top);
             return;
           case "move-up":
             input.saveLayout(

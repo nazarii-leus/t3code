@@ -467,6 +467,45 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
   ];
 }
 
+/**
+ * The same folders with only the sessions `keep` accepts. A session stays when it or one of its
+ * children matches, with only the matching children; folders left empty go; counts are the matches'.
+ */
+export function filterSidebarUserFolders<T extends SidebarFolderThread>(
+  folders: ReadonlyArray<SidebarUserFolder<T>>,
+  keep: (threadKey: string) => boolean,
+  classOf: (thread: T) => SidebarAttentionClass,
+): SidebarUserFolder<T>[] {
+  const keepNode = (node: SidebarSessionNode<T>): SidebarSessionNode<T>[] => {
+    const children = node.children.filter((child) => keep(threadKeyOf(child)));
+    return keep(threadKeyOf(node.thread)) || children.length > 0
+      ? [{ thread: node.thread, children }]
+      : [];
+  };
+  const countMatches = (nodes: ReadonlyArray<SidebarSessionNode<T>>) =>
+    addCounts(
+      EMPTY_COUNTS,
+      nodes
+        .flatMap((node) => [node.thread, ...node.children])
+        .filter((thread) => keep(threadKeyOf(thread))),
+      classOf,
+    );
+  return folders.flatMap((folder) => {
+    const units = folder.units.flatMap((unit): SidebarFolderUnit<T>[] => {
+      if (unit.kind === "session") {
+        return keepNode(unit.session).map((session) => ({ ...unit, session }));
+      }
+      const sessions = unit.sessions.flatMap(keepNode);
+      return sessions.length === 0 ? [] : [{ ...unit, sessions, counts: countMatches(sessions) }];
+    });
+    if (units.length === 0) return [];
+    const nodes = units.flatMap((unit) =>
+      unit.kind === "session" ? [unit.session] : unit.sessions,
+    );
+    return [{ ...folder, units, counts: countMatches(nodes) }];
+  });
+}
+
 /** Thread keys of every filed session, in drawing order: what a held order starts from. */
 export function sidebarUserFolderSessionKeys(
   folders: ReadonlyArray<SidebarUserFolder<SidebarFolderThread>>,
