@@ -357,24 +357,12 @@ describe("sidebar folders", () => {
     const { stack, save } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
     await using _screen = await renderSidebar();
-    const team = page.getByRole("button", { name: /^Team/ }).element();
-    const customers = page.getByRole("button", { name: /^Customers/ }).element();
-    const target = customers.closest("li")!;
-    const bounds = target.getBoundingClientRect();
-    const dataTransfer = new DataTransfer();
-    const dragEvent = (type: string) =>
-      new DragEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        dataTransfer,
-        clientX: bounds.x + 20,
-        clientY: bounds.y + 2,
-      });
-    await act(() => {
-      team.dispatchEvent(dragEvent("dragstart"));
-      target.dispatchEvent(dragEvent("dragover"));
-      target.dispatchEvent(dragEvent("drop"));
-    });
+    // A real mouse drag: the heading must move on pointer events, not on a synthetic DragEvent.
+    await userEvent.dragAndDrop(
+      page.getByRole("button", { name: /^Team/ }),
+      page.getByRole("button", { name: /^Customers/ }),
+      { targetPosition: { x: 20, y: 2 } },
+    );
     expect(save).toHaveBeenCalledExactlyOnceWith([{ path: "Team" }, { path: "Customers" }]);
   });
 });

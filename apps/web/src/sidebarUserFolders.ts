@@ -47,7 +47,7 @@ export interface SidebarUserFolder<T> {
 
 export type SidebarFolderThread = Pick<
   EnvironmentThreadShell,
-  "environmentId" | "id" | "title" | "createdAt" | "lineage"
+  "environmentId" | "id" | "title" | "createdAt" | "updatedAt" | "lineage"
 > & { readonly source: { readonly tags?: ReadonlyArray<string> | undefined } };
 
 const MAX_PARENT_HOPS = 8;
@@ -84,12 +84,23 @@ function addCounts<T>(
   return next;
 }
 
-function sortItems<I>(
+const STATE_RANK: Record<SidebarAttentionClass, number> = {
+  needsYou: 0,
+  failed: 1,
+  done: 2,
+  working: 3,
+  waiting: 4,
+  idle: 4,
+};
+
+function sortItems<I, T extends SidebarFolderThread>(
   items: ReadonlyArray<I>,
   entry: SidebarFolderEntry | undefined,
   keyOf: (item: I) => string,
   titleOf: (item: I) => string,
   createdOf: (item: I) => string | null,
+  threadsOf: (item: I) => ReadonlyArray<T>,
+  classOf: (thread: T) => SidebarAttentionClass,
 ): I[] {
   const byCreation = (left: I, right: I) => {
     const leftCreated = createdOf(left);
@@ -106,6 +117,27 @@ function sortItems<I>(
     return items.toSorted(
       (left, right) => compareNames(titleOf(left), titleOf(right)) || byCreation(left, right),
     );
+  }
+  if (sort === "state") {
+    const rankOf = (item: I) =>
+      Math.min(...threadsOf(item).map((thread) => STATE_RANK[classOf(thread)]));
+    return items.toSorted((left, right) => rankOf(left) - rankOf(right) || byCreation(left, right));
+  }
+  if (sort === "activity") {
+    const latestOf = (item: I) =>
+      threadsOf(item).reduce(
+        (latest, thread) => (thread.updatedAt > latest ? thread.updatedAt : latest),
+        "",
+      );
+    return items.toSorted((left, right) => {
+      const leftLatest = latestOf(left);
+      const rightLatest = latestOf(right);
+      return leftLatest !== rightLatest
+        ? leftLatest > rightLatest
+          ? -1
+          : 1
+        : byCreation(left, right);
+    });
   }
   if (sort === "manual") {
     const index = new Map((entry?.order ?? []).map((key, position) => [key, position] as const));
@@ -220,6 +252,8 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
           (node) => node.thread.id,
           (node) => node.thread.title,
           (node) => node.thread.createdAt,
+          (node) => [node.thread, ...node.children],
+          input.classOf,
         );
         return {
           kind: "subfolder",
@@ -240,6 +274,12 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
         unit.kind === "session"
           ? unit.session.thread.createdAt
           : (unit.sessions.map((node) => node.thread.createdAt).toSorted()[0] ?? null),
+      (unit) =>
+        (unit.kind === "session" ? [unit.session] : unit.sessions).flatMap((node) => [
+          node.thread,
+          ...node.children,
+        ]),
+      input.classOf,
     );
     return {
       path: top,

@@ -18,10 +18,10 @@ import {
 } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import {
-  type DragEvent as ReactDragEvent,
   memo,
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import { cn } from "~/lib/utils";
@@ -47,14 +47,19 @@ export const SIDEBAR_FOLDER_ICONS: Readonly<Record<SidebarFolderIconName, Lucide
   book: BookOpenIcon,
 };
 
-const FOLDER_DRAG_TYPE = "application/x-t3code-sidebar-folder";
-
 type FolderDropZone = "before" | "after" | "into";
 
+const FOLDER_DRAG_DISTANCE = 4;
+
+const swallowClick = (event: MouseEvent) => {
+  event.preventDefault();
+  event.stopPropagation();
+};
+
 /** Top third places before, bottom third after, the middle nests. */
-function folderDropZone(event: ReactDragEvent<HTMLElement>): FolderDropZone {
-  const bounds = event.currentTarget.getBoundingClientRect();
-  const offset = event.clientY - bounds.top;
+function folderDropZone(target: HTMLElement, clientY: number): FolderDropZone {
+  const bounds = target.getBoundingClientRect();
+  const offset = clientY - bounds.top;
   if (offset < bounds.height / 3) return "before";
   if (offset > (bounds.height * 2) / 3) return "after";
   return "into";
@@ -126,6 +131,61 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
 }) {
   const gt = useGT();
   const { path, name, collapsed } = props;
+  // Pointer events, not native HTML drag: Electron on Wayland does not deliver a native drag reliably.
+  const startFolderDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const onFolderDrop = props.onFolderDrop;
+    if (!onFolderDrop || event.button !== 0 || event.pointerType === "touch") return;
+    const source = event.currentTarget.closest<HTMLElement>("[data-user-folder]");
+    const start = { x: event.clientX, y: event.clientY };
+    let dragging = false;
+    let target: HTMLElement | null = null;
+    const setTarget = (next: HTMLElement | null, clientY: number) => {
+      if (target !== null && target !== next) delete target.dataset.folderDropZone;
+      target = next;
+      if (next !== null) next.dataset.folderDropZone = folderDropZone(next, clientY);
+    };
+    const stop = () => {
+      setTarget(null, 0);
+      if (source) delete source.dataset.folderDragging;
+      document.removeEventListener("pointermove", move, true);
+      document.removeEventListener("pointerup", end, true);
+      document.removeEventListener("pointercancel", stop, true);
+      document.removeEventListener("keydown", escape, true);
+    };
+    const move = (moveEvent: PointerEvent) => {
+      if (!dragging) {
+        const distance = Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y);
+        if (distance < FOLDER_DRAG_DISTANCE) return;
+        dragging = true;
+        if (source) source.dataset.folderDragging = "";
+      }
+      const hit =
+        document
+          .elementFromPoint(moveEvent.clientX, moveEvent.clientY)
+          ?.closest<HTMLElement>("[data-user-folder]") ?? null;
+      setTarget(hit === source ? null : hit, moveEvent.clientY);
+    };
+    const end = (upEvent: PointerEvent) => {
+      const dropTarget = target;
+      const wasDragging = dragging;
+      stop();
+      if (!wasDragging) return;
+      // The release ends the drag; it must not also fold the heading under it.
+      document.addEventListener("click", swallowClick, { capture: true, once: true });
+      setTimeout(() => document.removeEventListener("click", swallowClick, { capture: true }), 0);
+      const to = dropTarget?.dataset.userFolder;
+      if (dropTarget && to !== undefined) {
+        onFolderDrop(path, to, folderDropZone(dropTarget, upEvent.clientY));
+      }
+    };
+    const escape = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === "Escape") stop();
+    };
+    document.addEventListener("pointermove", move, true);
+    document.addEventListener("pointerup", end, true);
+    document.addEventListener("pointercancel", stop, true);
+    document.addEventListener("keydown", escape, true);
+  };
   const Icon =
     props.depth === 0
       ? (SIDEBAR_FOLDER_ICONS[(props.icon ?? "folder") as SidebarFolderIconName] ?? FolderIcon)
@@ -163,26 +223,11 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     <li
       data-testid="sidebar-user-folder"
       data-sidebar-drop={props.edit ? undefined : `folder:${path}`}
+      data-user-folder={props.edit || !props.onFolderDrop ? undefined : path}
       className={cn(
-        "group/user-folder relative list-none rounded-(--control-radius) data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
+        "group/user-folder relative list-none rounded-(--control-radius) select-none data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
         props.depth === 0 && "mt-2 first:mt-0",
       )}
-      onDragOver={(event) => {
-        if (!props.onFolderDrop || !event.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        event.currentTarget.dataset.folderDropZone = folderDropZone(event);
-      }}
-      onDragLeave={(event) => {
-        delete event.currentTarget.dataset.folderDropZone;
-      }}
-      onDrop={(event) => {
-        delete event.currentTarget.dataset.folderDropZone;
-        const from = event.dataTransfer.getData(FOLDER_DRAG_TYPE);
-        if (!props.onFolderDrop || from === "") return;
-        event.preventDefault();
-        props.onFolderDrop(from, path, folderDropZone(event));
-      }}
     >
       {props.edit ? (
         <div className="flex h-8 w-full items-center gap-2.5 px-(--sidebar-row-content-inset)">
@@ -191,11 +236,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       ) : (
         <button
           type="button"
-          draggable={props.onFolderDrop !== undefined}
-          onDragStart={(event) => {
-            event.dataTransfer.setData(FOLDER_DRAG_TYPE, path);
-            event.dataTransfer.effectAllowed = "move";
-          }}
+          onPointerDown={startFolderDrag}
           data-sidebar-row={props.rowId}
           data-sidebar-parent={props.parentRowId ?? undefined}
           aria-expanded={!collapsed}

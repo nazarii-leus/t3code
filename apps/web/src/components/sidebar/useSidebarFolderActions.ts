@@ -289,6 +289,8 @@ export function useSidebarFolderActions(input: {
             disabled: !writable,
             children: (
               [
+                ["state", gt("State")],
+                ["activity", gt("Last activity")],
                 ["created", gt("Created")],
                 ["title", gt("Title")],
                 ["manual", gt("My order")],

@@ -110,7 +110,13 @@ export const SIDEBAR_FOLDER_ICON_NAMES = [
 ] as const;
 export type SidebarFolderIconName = (typeof SIDEBAR_FOLDER_ICON_NAMES)[number];
 
-export const SidebarFolderSort = Schema.Literals(["created", "title", "manual"]);
+export const SidebarFolderSort = Schema.Literals([
+  "created",
+  "title",
+  "manual",
+  "state",
+  "activity",
+]);
 export type SidebarFolderSort = typeof SidebarFolderSort.Type;
 
 export const SidebarFolderEntry = Schema.Struct({

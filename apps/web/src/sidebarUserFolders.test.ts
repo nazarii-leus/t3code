@@ -17,6 +17,7 @@ interface TestThread {
   readonly id: ThreadId;
   readonly title: string;
   readonly createdAt: string;
+  readonly updatedAt: string;
   readonly lineage: {
     readonly parentThreadId: ThreadId | null;
     readonly relationshipToParent: "fork" | "subagent" | null;
@@ -34,13 +35,16 @@ function thread(
     forkOf?: string;
     title?: string;
     cls?: SidebarAttentionClass;
+    activeMinute?: number;
   } = {},
 ): TestThread {
+  const at = (value: number) => `2026-11-19T10:${String(value).padStart(2, "0")}:00.000Z`;
   return {
     environmentId: ENV,
     id: ThreadId.make(id),
     title: options.title ?? id,
-    createdAt: `2026-11-19T10:${String(minute).padStart(2, "0")}:00.000Z`,
+    createdAt: at(minute),
+    updatedAt: at(options.activeMinute ?? minute),
     lineage: {
       parentThreadId: options.forkOf === undefined ? null : ThreadId.make(options.forkOf),
       relationshipToParent: options.forkOf === undefined ? null : "fork",
@@ -146,6 +150,22 @@ describe("buildSidebarUserFolders", () => {
       summarize(build(threads, [{ path: "Tasks", sort: "manual", order: ["/Zed", "t2", "gone"] }]))
         .folders,
     ).toEqual(["Tasks: Zed[t3] t2 t1"]);
+  });
+
+  it("sorts by state, most urgent first, or by latest activity, a subfolder by its sessions", () => {
+    const threads = [
+      thread("idle", 1, { tags: ["in:Tasks"], activeMinute: 50 }),
+      thread("asks", 2, { tags: ["in:Tasks"], cls: "needsYou", activeMinute: 3 }),
+      thread("runs", 3, { tags: ["in:Tasks"], cls: "working", activeMinute: 40 }),
+      thread("sub-a", 4, { tags: ["in:Tasks/Sub"], activeMinute: 5 }),
+      thread("sub-b", 5, { tags: ["in:Tasks/Sub"], cls: "failed", activeMinute: 59 }),
+    ];
+    expect(summarize(build(threads, [{ path: "Tasks", sort: "state" }])).folders).toEqual([
+      "Tasks: asks Sub[sub-a,sub-b] runs idle",
+    ]);
+    expect(summarize(build(threads, [{ path: "Tasks", sort: "activity" }])).folders).toEqual([
+      "Tasks: Sub[sub-a,sub-b] idle runs asks",
+    ]);
   });
 
   it("orders folders as saved, then the unsaved ones by name, and keeps saved empty ones", () => {
