@@ -2949,9 +2949,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           [
-            ...(unpinMenuItem
-              ? [{ ...unpinMenuItem, disabled: !canOperateThreads(pinnedSelectedThreads) }]
-              : []),
+            ...(projectFolders === null
+              ? []
+              : [
+                  {
+                    ...folderActions.moveMenu(null),
+                    disabled: !canOperateThreads(selectedThreads),
+                  },
+                ]),
             {
               id: "settle",
               label: gt("Settle ({count})", { count }),
@@ -2980,6 +2985,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   },
                 ]
               : []),
+            { id: "mark-unread", label: gt("Mark unread ({count})", { count }) },
+            ...(unpinMenuItem
+              ? [{ ...unpinMenuItem, disabled: !canOperateThreads(pinnedSelectedThreads) }]
+              : []),
             ...(titleRegenerationMenuItem
               ? [
                   {
@@ -2990,15 +2999,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   },
                 ]
               : []),
-            { id: "mark-unread", label: gt("Mark unread ({count})", { count }) },
-            ...(projectFolders === null
-              ? []
-              : [
-                  {
-                    ...folderActions.moveMenu(null),
-                    disabled: !canOperateThreads(selectedThreads),
-                  },
-                ]),
             {
               id: "delete",
               label: gt("Delete ({count})", { count }),
