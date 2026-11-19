@@ -394,7 +394,7 @@ describe("planSidebarFolderDrop", () => {
     });
   });
 
-  it("reorders sibling subfolders only in a folder kept in its own order", () => {
+  it("reorders sibling subfolders in any folder and leaves its session order alone", () => {
     const sibling = (sort: "manual" | "created") =>
       planSidebarFolderDrop({
         layout: [{ path: "Customers", sort }],
@@ -409,7 +409,10 @@ describe("planSidebarFolderDrop", () => {
       rename: null,
       layout: [{ path: "Customers", sort: "manual", order: ["/Brummer", "/PuL", "t1"] }],
     });
-    expect(sibling("created")).toBeNull();
+    expect(sibling("created")).toEqual({
+      rename: null,
+      layout: [{ path: "Customers", sort: "created", order: ["/Brummer", "/PuL", "t1"] }],
+    });
   });
 
   it("refuses what would need a third level, a clash or a no-op", () => {

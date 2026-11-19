@@ -276,6 +276,47 @@ export function useSidebarFolderActions(input: {
     return true;
   };
 
+  // What a folder drop would do, or why it cannot, for the label at the pointer.
+  const previewDrop = (
+    from: string,
+    to: string,
+    zone: "before" | "after" | "into",
+  ): { readonly ok: boolean; readonly label: string } => {
+    const plan = planSidebarFolderDrop({
+      layout: input.layout,
+      knownPaths,
+      displayedTops: topPaths,
+      from,
+      to,
+      zone,
+      unitKeysOf: (path) =>
+        input.folders.find((folder) => folder.path === path)?.units.map((unit) => unit.key) ?? [],
+    });
+    const name = to.replace("/", " / ");
+    if (plan !== null) {
+      return {
+        ok: true,
+        label:
+          zone === "into"
+            ? gt("Move into {folder}", { folder: name })
+            : zone === "before"
+              ? gt("Place before {folder}", { folder: name })
+              : gt("Place after {folder}", { folder: name }),
+      };
+    }
+    const fromName = from.split("/").at(-1) ?? from;
+    if (zone === "into" && knownPaths.some((path) => path.startsWith(`${from}/`))) {
+      return { ok: false, label: gt("Folders go two levels deep") };
+    }
+    if (zone === "into" && knownPaths.includes(`${to}/${fromName}`)) {
+      return {
+        ok: false,
+        label: gt("{folder} already has a folder {name}", { folder: name, name: fromName }),
+      };
+    }
+    return { ok: false, label: gt("Cannot go here") };
+  };
+
   const openFolderMenu = useStableCallback(
     (path: string, position: { x: number; y: number }, source: ContextMenuSource) => {
       void (async () => {
@@ -454,5 +495,6 @@ export function useSidebarFolderActions(input: {
     openFolderMenu,
     openSortMenu,
     applyDrop,
+    previewDrop,
   };
 }

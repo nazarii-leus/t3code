@@ -4229,6 +4229,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   onToggle={toggleUserFolder}
                                   onNewThread={startThreadInUserFolder}
                                   onFolderDrop={folderActions.applyDrop}
+                                  onFolderDropPreview={folderActions.previewDrop}
                                   sort={row.sort}
                                   onSortMenu={folderActions.openSortMenu}
                                   onContextMenu={folderActions.openFolderMenu}

@@ -377,8 +377,7 @@ export function planSidebarFolderDrop(input: {
 
   if (to.sub !== null) {
     if (input.zone === "into" || from.sub === null || from.top !== to.top) return null;
-    const parent = input.layout.find((entry) => entry.path === to.top);
-    if (parent?.sort !== "manual" || input.unitKeysOf === undefined) return null;
+    if (input.unitKeysOf === undefined) return null;
     return {
       rename: null,
       layout: placeSidebarFolderUnit(

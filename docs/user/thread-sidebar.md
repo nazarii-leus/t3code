@@ -177,8 +177,9 @@ list sorts again two seconds after you leave it. Folders themselves never move o
 
 Right-click a folder to start a thread in it, add a subfolder, rename, sort, pick an icon, move
 it, or remove it. Removing a folder puts its threads back under their
-projects. You can also drag a folder onto the top or bottom edge of another to reorder, or onto
-its middle to nest it.
+projects. Drag a folder by its heading: the top or bottom quarter of another heading places it
+before or after, the middle puts it inside, and a label at the pointer says which, or why the
+drop is not possible (folders go two levels deep). Subfolders can be dragged into any order.
 
 The **+** button at the top creates everything: a new thread, a thread in one of your folders, a
 sub-session of the open thread (a fresh one, or a fork that starts with its context), a folder,

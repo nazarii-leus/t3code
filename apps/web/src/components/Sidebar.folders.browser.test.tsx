@@ -449,6 +449,34 @@ describe("sidebar folders", () => {
     );
   });
 
+  it("says at the pointer what a folder drop will do, and refuses a third level", async () => {
+    const { stack, save } = setup({ threads: THREADS, layout: [], routeThread: 1 });
+    using _stack = stack;
+    await using _screen = await renderSidebar();
+    const at = (type: string, x: number, y: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX: x,
+        clientY: y,
+      });
+    const customers = page.getByRole("button", { name: /^Customers/ }).element();
+    const team = page.getByRole("button", { name: /^Team/ }).element().getBoundingClientRect();
+    const from = customers.getBoundingClientRect();
+    // Customers holds subfolders, so it cannot go into Team: the middle of Team means after it.
+    customers.dispatchEvent(at("pointerdown", from.x + 20, from.y + 5));
+    document.dispatchEvent(at("pointermove", from.x + 20, from.y + 20));
+    document.dispatchEvent(at("pointermove", team.x + 30, team.y + team.height * 0.6));
+    await expect.element(page.getByText("Place after Team")).toBeInTheDocument();
+    document.dispatchEvent(at("pointerup", team.x + 30, team.y + team.height * 0.6));
+    expect(save).toHaveBeenCalledExactlyOnceWith([{ path: "Team" }, { path: "Customers" }]);
+    await expect.element(page.getByText("Place after Team")).not.toBeInTheDocument();
+  });
+
   it("reorders folders by dragging a heading onto the top of another", async () => {
     const { stack, save } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;

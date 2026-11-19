@@ -62,13 +62,42 @@ const swallowClick = (event: MouseEvent) => {
   event.stopPropagation();
 };
 
-/** Top third places before, bottom third after, the middle nests. */
-function folderDropZone(target: HTMLElement, clientY: number): FolderDropZone {
+/** Top quarter places before, bottom quarter after, the middle nests; with no nesting, halves. */
+function folderDropZone(target: HTMLElement, clientY: number, canNest: boolean): FolderDropZone {
   const bounds = target.getBoundingClientRect();
-  const offset = clientY - bounds.top;
-  if (offset < bounds.height / 3) return "before";
-  if (offset > (bounds.height * 2) / 3) return "after";
+  const ratio = (clientY - bounds.top) / bounds.height;
+  if (!canNest) return ratio < 0.5 ? "before" : "after";
+  if (ratio < 0.25) return "before";
+  if (ratio > 0.75) return "after";
   return "into";
+}
+
+/** The label at the pointer during a folder drag: what the drop will do, or why it cannot. */
+function createDragLabel(name: string) {
+  const label = document.createElement("div");
+  label.className =
+    "pointer-events-none fixed z-50 flex max-w-64 flex-col rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md";
+  const title = document.createElement("span");
+  title.className = "truncate font-medium";
+  title.textContent = name;
+  const action = document.createElement("span");
+  label.append(title, action);
+  document.body.append(label);
+  return {
+    update(x: number, y: number, text: string, refused: boolean) {
+      label.style.left = `${x + 14}px`;
+      label.style.top = `${y + 14}px`;
+      action.textContent = text;
+      action.className = refused
+        ? "truncate text-destructive-foreground"
+        : "truncate text-muted-foreground";
+      document.body.style.cursor = refused ? "not-allowed" : "grabbing";
+    },
+    remove() {
+      label.remove();
+      document.body.style.cursor = "";
+    },
+  };
 }
 
 export interface SidebarFolderNameEdit {
@@ -129,6 +158,11 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
   onToggle: (path: string) => void;
   onNewThread: ((path: string) => void) | null;
   onFolderDrop?: (from: string, to: string, zone: FolderDropZone) => boolean;
+  onFolderDropPreview?: (
+    from: string,
+    to: string,
+    zone: FolderDropZone,
+  ) => { readonly ok: boolean; readonly label: string };
   /** The session order of a top folder, shown and changed on its open heading. */
   sort?: SidebarFolderSort;
   onSortMenu?: (
@@ -154,13 +188,33 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     const start = { x: event.clientX, y: event.clientY };
     let dragging = false;
     let target: HTMLElement | null = null;
-    const setTarget = (next: HTMLElement | null, clientY: number) => {
+    let zone: FolderDropZone | null = null;
+    let dragLabel: ReturnType<typeof createDragLabel> | null = null;
+    const preview = (to: string, at: FolderDropZone) =>
+      props.onFolderDropPreview?.(path, to, at) ?? { ok: true, label: "" };
+    const setTarget = (next: HTMLElement | null, x: number, y: number) => {
       if (target !== null && target !== next) delete target.dataset.folderDropZone;
       target = next;
-      if (next !== null) next.dataset.folderDropZone = folderDropZone(next, clientY);
+      zone = null;
+      const to = next?.dataset.userFolder;
+      if (next === null || to === undefined) {
+        dragLabel?.update(x, y, "", false);
+        return;
+      }
+      const at = folderDropZone(next, y, preview(to, "into").ok);
+      const result = preview(to, at);
+      dragLabel?.update(x, y, result.label, !result.ok);
+      if (result.ok) {
+        zone = at;
+        next.dataset.folderDropZone = at;
+      } else {
+        delete next.dataset.folderDropZone;
+      }
     };
     const stop = () => {
-      setTarget(null, 0);
+      setTarget(null, 0, 0);
+      dragLabel?.remove();
+      dragLabel = null;
       if (source) delete source.dataset.folderDragging;
       document.removeEventListener("pointermove", move, true);
       document.removeEventListener("pointerup", end, true);
@@ -173,15 +227,17 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
         if (distance < FOLDER_DRAG_DISTANCE) return;
         dragging = true;
         if (source) source.dataset.folderDragging = "";
+        dragLabel = createDragLabel(name);
       }
       const hit =
         document
           .elementFromPoint(moveEvent.clientX, moveEvent.clientY)
           ?.closest<HTMLElement>("[data-user-folder]") ?? null;
-      setTarget(hit === source ? null : hit, moveEvent.clientY);
+      setTarget(hit === source ? null : hit, moveEvent.clientX, moveEvent.clientY);
     };
-    const end = (upEvent: PointerEvent) => {
+    const end = () => {
       const dropTarget = target;
+      const dropZone = zone;
       const wasDragging = dragging;
       stop();
       if (!wasDragging) return;
@@ -189,9 +245,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       document.addEventListener("click", swallowClick, { capture: true, once: true });
       setTimeout(() => document.removeEventListener("click", swallowClick, { capture: true }), 0);
       const to = dropTarget?.dataset.userFolder;
-      if (dropTarget && to !== undefined) {
-        onFolderDrop(path, to, folderDropZone(dropTarget, upEvent.clientY));
-      }
+      if (to !== undefined && dropZone !== null) onFolderDrop(path, to, dropZone);
     };
     const escape = (keyEvent: KeyboardEvent) => {
       if (keyEvent.key === "Escape") stop();
