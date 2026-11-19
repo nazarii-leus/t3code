@@ -78,7 +78,7 @@ function project(id: string): Project {
   };
 }
 
-describe("sidebar header new thread", () => {
+describe("sidebar header create menu", () => {
   it.each([
     { mode: "normal", count: 2, shift: false, picker: true },
     { mode: "boring", count: 2, shift: false, picker: true },
@@ -109,22 +109,32 @@ describe("sidebar header new thread", () => {
       routeThreadRef: null,
     });
     vi.mocked(openCommandPalette).mockClear();
+    // "+" opens one menu of everything that can be created; its first item starts a thread.
+    const show = vi.fn().mockResolvedValue("new");
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
+    await userEvent.click(screen.getByRole("button", { name: "New", exact: true }), {
       modifiers: scenario.shift ? ["Shift"] : [],
     });
+    // Shift+click starts a thread in the current project without the menu.
+    if (scenario.shift) expect(show).not.toHaveBeenCalled();
+    else await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
 
     if (scenario.picker) {
-      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
+      await vi.waitFor(() =>
+        expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" }),
+      );
       expect(startThread).not.toHaveBeenCalled();
     } else {
+      await vi.waitFor(() =>
+        expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef),
+      );
       expect(openCommandPalette).not.toHaveBeenCalled();
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
     }
   });
 });

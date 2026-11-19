@@ -32,6 +32,8 @@ export type ThreadActionMenuId =
   | "archive"
   | "delete"
   | "new-sub-session"
+  | "new-sub-session:fresh"
+  | "new-sub-session:fork"
   | "new-in-folder"
   | MoveToFolderMenuId;
 
@@ -177,6 +179,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-thread",
     "copy-thread-id",
     "new-sub-session",
+    "new-sub-session:fresh",
     "new-in-folder",
   ].includes(action);
 }
@@ -204,6 +207,13 @@ export function buildThreadActionMenuItems(
             id: "new-sub-session" as const,
             label: resolve(msg("New sub-session")),
             icon: "corner-down-right",
+            children: [
+              { id: "new-sub-session:fresh" as const, label: resolve(msg("Fresh session")) },
+              {
+                id: "new-sub-session:fork" as const,
+                label: resolve(msg("Fork with its context")),
+              },
+            ],
           },
           ...(state.folders.current === null
             ? []

@@ -180,8 +180,10 @@ it, or remove it. Removing a folder puts its threads back under their
 projects. You can also drag a folder onto the top or bottom edge of another to reorder, or onto
 its middle to nest it.
 
-A fork, and a thread started with **New sub-session**, is listed under the thread it came
-from. The counters under the search field (Needs you, Failed, Unread, Running) are filters: a
+The **+** button at the top creates everything: a new thread, a thread in one of your folders, a
+sub-session of the open thread (a fresh one, or a fork that starts with its context), a folder,
+or a project; Shift+click starts a thread in the current project at once. A thread's menu has
+**New sub-session** too. A fork, and a sub-session, is listed under the thread it came from. The counters under the search field (Needs you, Failed, Unread, Running) are filters: a
 click shows the same folders with only those threads, and a thread you answer stays until you
 press Escape or **Show all**. `F8` and `Shift+F8` go to the next
 and previous thread that needs you. Folder order and icons are saved with the environment, so

@@ -73,6 +73,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  type ContextMenuItem,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -119,7 +120,7 @@ import {
   threadTraversalDirectionFromCommand,
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { isMacPlatform } from "~/lib/utils";
+import { isMacPlatform, newThreadId } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
@@ -168,6 +169,7 @@ import {
   useProjects,
   useServerConfigs,
   useQuietThreadShells,
+  waitForThreadShell,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -1169,6 +1171,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
+  const forkThread = useOrchestrationCommand(threadEnvironment.fork, { reportFailure: true });
+  // A fork starts with the parent's context and is listed under it.
+  const forkThreadUnder = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) => {
+    const targetThreadId = newThreadId();
+    void (async () => {
+      const result = await forkThread({
+        environmentId: thread.environmentId,
+        input: { sourceThreadId: thread.id, targetThreadId },
+      });
+      if (result._tag === "Failure") return;
+      const ref = scopeThreadRef(thread.environmentId, targetThreadId);
+      if (await waitForThreadShell(ref)) navigateToThread(ref);
+    })();
+  };
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => {
       toastManager.add(
@@ -1610,6 +1626,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isMobile) setOpenMobile(false);
     void handleNewThread(projectRef, { tags: [threadFolderTag(path)] });
   });
+  // Under its parent, on the parent's branch and checkout, in the parent's folder.
+  const startSubSessionUnder = (thread: EnvironmentThreadShell) => {
+    const folder = threadFolderOf(thread.source.tags)?.path ?? null;
+    void handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
+      branch: thread.branch,
+      worktreePath: thread.worktreePath,
+      envMode: thread.worktreePath ? "worktree" : "local",
+      startFromOrigin: false,
+      tags: [threadParentTag(thread.id), ...(folder === null ? [] : [threadFolderTag(folder)])],
+    });
+  };
   const folderActions = useSidebarFolderActions({
     folders: folderTree?.folders ?? EMPTY_USER_FOLDERS,
     childrenByParentKey: folderTree?.childrenByParentKey ?? EMPTY_CHILDREN,
@@ -3152,24 +3179,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectId: thread.projectId,
               });
             return;
+          case "new-sub-session:fork":
+            forkThreadUnder(thread);
+            return;
           case "new-sub-session":
+          case "new-sub-session:fresh":
+            startSubSessionUnder(thread);
+            return;
           case "new-in-folder": {
             const folder = threadFolderOf(thread.source.tags)?.path ?? null;
-            if (clicked.value === "new-in-folder") {
-              if (folder !== null) startThreadInUserFolder(folder);
-              return;
-            }
-            // Under its parent, on the parent's branch and checkout, in the parent's folder.
-            void handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
-              branch: thread.branch,
-              worktreePath: thread.worktreePath,
-              envMode: thread.worktreePath ? "worktree" : "local",
-              startFromOrigin: false,
-              tags: [
-                threadParentTag(thread.id),
-                ...(folder === null ? [] : [threadFolderTag(folder)]),
-              ],
-            });
+            if (folder !== null) startThreadInUserFolder(folder);
             return;
           }
           case "new-thread-on-branch": {
@@ -3487,6 +3506,57 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  // Everything that can be created, in one menu.
+  const openCreateMenu = (position: { x: number; y: number }, source: ContextMenuSource) => {
+    void (async () => {
+      const api = readLocalApi();
+      if (!api) return;
+      const openThread = routeThreadRef === null ? null : readThreadShell(routeThreadRef);
+      const items: ContextMenuItem<string>[] = [
+        {
+          id: "new",
+          label: gt("New thread"),
+          ...(newThreadShortcutLabel ? { detail: newThreadShortcutLabel } : {}),
+        },
+        ...(folderActions.knownPaths.length === 0
+          ? []
+          : [
+              {
+                id: "new-in",
+                label: gt("New thread in"),
+                children: folderActions.knownPaths.map((path) => ({
+                  id: `new-in:${path}`,
+                  label: path.replace("/", " / "),
+                })),
+              },
+            ]),
+        ...(openThread === null
+          ? []
+          : [
+              {
+                id: "sub",
+                label: gt("New sub-session of {title}", { title: openThread.title }),
+                children: [
+                  { id: "sub:fresh", label: gt("Fresh session") },
+                  { id: "sub:fork", label: gt("Fork with its context") },
+                ],
+              },
+            ]),
+        { id: "new-folder", label: gt("New folder…"), separatorBefore: true },
+        { id: "add-project", label: gt("Add project…") },
+      ];
+      const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
+      if (clicked._tag === "Failure" || clicked.value === null) return;
+      const picked = clicked.value;
+      if (picked === "new") handleNewThreadClick();
+      else if (picked.startsWith("new-in:")) startThreadInUserFolder(picked.slice(7));
+      else if (picked === "sub:fresh" && openThread !== null) startSubSessionUnder(openThread);
+      else if (picked === "sub:fork" && openThread !== null) forkThreadUnder(openThread);
+      else if (picked === "new-folder") folderActions.startNewFolder([]);
+      else if (picked === "add-project") openAddProjectCommandPalette();
+    })();
+  };
+
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
@@ -3712,7 +3782,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </ComboboxPopup>
                 </Combobox>
               }
-              onNewProject={openAddProjectCommandPalette}
+              onOpenCreateMenu={openCreateMenu}
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}

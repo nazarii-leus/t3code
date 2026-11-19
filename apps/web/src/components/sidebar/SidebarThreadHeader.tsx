@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
-import { FolderPlusIcon, HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import type { ContextMenuSource } from "@t3tools/contracts";
+import { HistoryIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -16,7 +17,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
-  onNewProject: () => void;
+  /** Opens the menu of everything that can be created; Shift+click starts a thread at once. */
+  onOpenCreateMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -37,7 +39,7 @@ export interface SidebarThreadHeaderProps {
 export function SidebarThreadHeader({
   hasProjects,
   projectScope,
-  onNewProject,
+  onOpenCreateMenu,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -117,16 +119,9 @@ export function SidebarThreadHeader({
         <span className="hidden @[22rem]/sidebar-header:inline">{gt("Recent")}</span>
       </Button>
       <div className="flex shrink-0 items-center">
-        {hasProjects ? (
-          <>
-            {projectScope}
-            <SidebarHeaderIconButton label={gt("Add project")} onClick={onNewProject}>
-              <FolderPlusIcon />
-            </SidebarHeaderIconButton>
-          </>
-        ) : null}
+        {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
-          label={gt("New thread")}
+          label={gt("New")}
           tooltip={
             showNewThreadInProjectHint ? (
               <span className="flex flex-col gap-0.5">
@@ -143,10 +138,19 @@ export function SidebarThreadHeader({
               newThreadLabel
             )
           }
-          disabled={newThreadDisabled}
-          onClick={onNewThread}
+          onClick={(event) => {
+            if (event.shiftKey && !newThreadDisabled) {
+              onNewThread(event);
+              return;
+            }
+            const bounds = event.currentTarget.getBoundingClientRect();
+            onOpenCreateMenu(
+              { x: bounds.left, y: bounds.bottom },
+              event.detail === 0 ? "keyboard" : "mouse",
+            );
+          }}
         >
-          <SquarePenIcon />
+          <PlusIcon />
         </SidebarHeaderIconButton>
       </div>
     </div>

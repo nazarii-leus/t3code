@@ -38,6 +38,7 @@ import {
   editQueuedRun,
   interruptThreadTurn,
   forkSideChat,
+  forkThread,
   forkThreadFromRun,
   markThreadUnread,
   mergeThreadBack,
@@ -376,6 +377,15 @@ export function createThreadEnvironmentAtoms<R, E>(
     forkFromRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:fork-from-run",
       execute: forkThreadFromRun,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.sourceThreadId]),
+      },
+    }),
+    fork: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:fork",
+      execute: forkThread,
       scheduler,
       concurrency: {
         mode: "serial",
