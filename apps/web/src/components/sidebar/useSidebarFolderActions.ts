@@ -6,10 +6,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  clearSidebarSubfolderOrder,
   type ContextMenuItem,
   type ContextMenuSource,
   matchKnownThreadFolder,
-  moveSidebarTopFolder,
   parseThreadFolderPath,
   removeSidebarFolder,
   renameSidebarFolder,
@@ -45,10 +45,11 @@ type FolderMenuId =
   | "new-thread"
   | "new-subfolder"
   | "rename"
-  | "show-only"
   | "move-up"
   | "move-down"
   | "move-to-top"
+  | "move-to"
+  | "sort-subfolders"
   | "remove"
   | `sort:${SidebarFolderSort}`
   | `icon:${string}`
@@ -68,9 +69,23 @@ export function useSidebarFolderActions(input: {
     options?: { readonly undoable?: boolean },
   ) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly onNewThreadInFolder: ((path: string) => void) | null;
-  readonly onShowOnly: (path: string) => void;
 }) {
   const gt = useGT();
+  const sortChoices = (sort: SidebarFolderSort): ContextMenuItem<`sort:${SidebarFolderSort}`>[] =>
+    (
+      [
+        ["state", gt("State"), gt("needs you first")],
+        ["activity", gt("Last activity"), gt("latest first")],
+        ["created", gt("Created"), gt("newest first")],
+        ["title", gt("Title"), gt("A to Z")],
+        ["manual", gt("My order"), gt("drag to arrange")],
+      ] as const
+    ).map(([value, label, detail]) => ({
+      id: `sort:${value}` as const,
+      label,
+      detail,
+      checked: sort === value,
+    }));
   const [editTarget, setEditTarget] = useState<SidebarFolderEditTarget | null>(null);
   const [editValue, setEditValue] = useState("");
 
@@ -263,6 +278,79 @@ export function useSidebarFolderActions(input: {
     return true;
   };
 
+  // What a folder drop would do, or why it cannot, for the label at the pointer.
+  const previewDrop = (
+    from: string,
+    to: string,
+    zone: "before" | "after" | "into",
+  ): { readonly ok: boolean; readonly label: string } => {
+    const plan = planSidebarFolderDrop({
+      layout: input.layout,
+      knownPaths,
+      displayedTops: topPaths,
+      from,
+      to,
+      zone,
+      unitKeysOf: (path) =>
+        input.folders.find((folder) => folder.path === path)?.units.map((unit) => unit.key) ?? [],
+    });
+    const name = to.replace("/", " / ");
+    if (plan !== null) {
+      return {
+        ok: true,
+        label:
+          zone === "into"
+            ? gt("Move into {folder}", { folder: name })
+            : zone === "before"
+              ? gt("Place before {folder}", { folder: name })
+              : gt("Place after {folder}", { folder: name }),
+      };
+    }
+    const fromName = from.split("/").at(-1) ?? from;
+    if (
+      zone === "into" &&
+      (to.includes("/") || knownPaths.some((path) => path.startsWith(`${from}/`)))
+    ) {
+      return { ok: false, label: gt("Folders go two levels deep") };
+    }
+    if (zone === "into" && knownPaths.includes(`${to}/${fromName}`)) {
+      return {
+        ok: false,
+        label: gt("{folder} already has a folder {name}", { folder: name, name: fromName }),
+      };
+    }
+    return { ok: false, label: gt("Cannot go here") };
+  };
+
+  // Where a folder sits among its siblings: the top folders, or its parent's subfolders.
+  const siblingsOf = (path: string) => {
+    const parsed = parseThreadFolderPath(path);
+    if (parsed === null || parsed.sub === null) return topPaths;
+    return (
+      input.folders
+        .find((folder) => folder.path === parsed.top)
+        ?.units.flatMap((unit) => (unit.kind === "subfolder" ? [unit.path] : [])) ?? []
+    );
+  };
+
+  /** What the menu, `F2` and `Alt+Up`/`Alt+Down` do to a folder. */
+  const runFolderAction = useStableCallback(
+    (path: string, action: "rename" | "move-up" | "move-down") => {
+      const parsed = parseThreadFolderPath(path);
+      if (parsed === null) return;
+      if (action === "rename") {
+        startEdit({ kind: "rename", path }, parsed.sub ?? parsed.top);
+        return;
+      }
+      if (!input.layoutWritable) return;
+      const siblings = siblingsOf(path);
+      const index = siblings.indexOf(path);
+      const neighbour = siblings[action === "move-up" ? index - 1 : index + 1];
+      if (index < 0 || neighbour === undefined) return;
+      applyDrop(path, neighbour, action === "move-up" ? "before" : "after");
+    },
+  );
+
   const openFolderMenu = useStableCallback(
     (path: string, position: { x: number; y: number }, source: ContextMenuSource) => {
       void (async () => {
@@ -271,34 +359,38 @@ export function useSidebarFolderActions(input: {
         if (!api || parsed === null) return;
         const isTop = parsed.sub === null;
         const entry = input.layout.find((candidate) => candidate.path === path);
-        const sort = entry?.sort ?? "created";
+        const sort = entry?.sort ?? "state";
         const hasSubfolders = knownPaths.some((known) => known.startsWith(`${path}/`));
-        const topIndex = topPaths.indexOf(path);
+        const siblings = siblingsOf(path);
+        const index = siblings.indexOf(path);
         const writable = input.layoutWritable;
+        const otherTops = topPaths.filter((top) => top !== (isTop ? path : parsed.top));
         const items: ContextMenuItem<FolderMenuId>[] = [
           ...(input.onNewThreadInFolder
             ? [{ id: "new-thread" as const, label: gt("New thread here") }]
             : []),
           ...(isTop
-            ? [{ id: "new-subfolder" as const, label: gt("New subfolder…"), disabled: !writable }]
+            ? [
+                { id: "new-subfolder" as const, label: gt("New subfolder…"), disabled: !writable },
+                {
+                  id: `sort:${sort}` as const,
+                  label: gt("Sort threads by"),
+                  disabled: !writable,
+                  separatorBefore: true,
+                  children: sortChoices(sort),
+                },
+                ...(entry?.order?.some((key) => key.startsWith("/"))
+                  ? [
+                      {
+                        id: "sort-subfolders" as const,
+                        label: gt("Sort subfolders A to Z"),
+                        disabled: !writable,
+                      },
+                    ]
+                  : []),
+              ]
             : []),
-          { id: "rename", label: gt("Rename…"), separatorBefore: true },
-          {
-            id: `sort:${sort}`,
-            label: gt("Sort by"),
-            disabled: !writable,
-            children: (
-              [
-                ["created", gt("Created")],
-                ["title", gt("Title")],
-                ["manual", gt("My order")],
-              ] as const
-            ).map(([value, label]) => ({
-              id: `sort:${value}` as const,
-              label,
-              checked: sort === value,
-            })),
-          },
+          { id: "rename", label: gt("Rename…"), detail: "F2", separatorBefore: true },
           ...(isTop
             ? [
                 {
@@ -309,48 +401,54 @@ export function useSidebarFolderActions(input: {
                     { id: "icon:" as const, label: gt("None"), checked: entry?.icon === undefined },
                     ...Object.keys(SIDEBAR_FOLDER_ICONS).map((name) => ({
                       id: `icon:${name}` as const,
-                      label: name,
+                      label: name.charAt(0).toUpperCase() + name.slice(1).replaceAll("-", " "),
                       checked: entry?.icon === name,
                     })),
                   ],
                 },
               ]
             : []),
-          { id: "show-only", label: gt("Show only this folder") },
+          {
+            id: "move-up",
+            label: gt("Move up"),
+            detail: "Alt+↑",
+            disabled: !writable || index <= 0,
+          },
+          {
+            id: "move-down",
+            label: gt("Move down"),
+            detail: "Alt+↓",
+            disabled: !writable || index < 0 || index >= siblings.length - 1,
+          },
           ...(isTop
-            ? [
-                {
-                  id: "move-up" as const,
-                  label: gt("Move up"),
-                  disabled: !writable || topIndex <= 0,
-                  separatorBefore: true,
-                },
-                {
-                  id: "move-down" as const,
-                  label: gt("Move down"),
-                  disabled: !writable || topIndex < 0 || topIndex >= topPaths.length - 1,
-                },
-                ...(hasSubfolders
-                  ? []
-                  : [
-                      {
-                        id: "move-into:" as const,
-                        label: gt("Move into"),
-                        disabled: topPaths.length < 2,
-                        children: topPaths
-                          .filter((top) => top !== path)
-                          .map((top) => ({ id: `move-into:${top}` as const, label: top })),
-                      },
-                    ]),
-              ]
+            ? hasSubfolders
+              ? []
+              : [
+                  {
+                    id: "move-into:" as const,
+                    label: gt("Move into"),
+                    disabled: otherTops.length === 0,
+                    children: otherTops.map((top) => ({
+                      id: `move-into:${top}` as const,
+                      label: top,
+                    })),
+                  },
+                ]
             : [
                 {
-                  id: "move-to-top" as const,
-                  label: gt("Move to top level"),
-                  separatorBefore: true,
+                  id: "move-to" as const,
+                  label: gt("Move to", { $context: "move a subfolder to another folder" }),
+                  children: [
+                    ...otherTops.map((top) => ({ id: `move-into:${top}` as const, label: top })),
+                    {
+                      id: "move-to-top" as const,
+                      label: gt("Top level"),
+                      separatorBefore: otherTops.length > 0,
+                    },
+                  ],
                 },
               ]),
-          { id: "remove", label: gt("Remove folder"), destructive: true, separatorBefore: true },
+          { id: "remove", label: gt("Remove folder…"), destructive: true, separatorBefore: true },
         ];
         const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
         if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -377,21 +475,13 @@ export function useSidebarFolderActions(input: {
           case "new-subfolder":
             startEdit({ kind: "new", parent: path, threads: [] }, "");
             return;
+          case "sort-subfolders":
+            input.saveLayout(clearSidebarSubfolderOrder(input.layout, path));
+            return;
           case "rename":
-            startEdit({ kind: "rename", path }, parsed.sub ?? parsed.top);
-            return;
-          case "show-only":
-            input.onShowOnly(parsed.top);
-            return;
           case "move-up":
-            input.saveLayout(
-              moveSidebarTopFolder(input.layout, topPaths, path, topPaths[topIndex - 1] ?? null),
-            );
-            return;
           case "move-down":
-            input.saveLayout(
-              moveSidebarTopFolder(input.layout, topPaths, path, topPaths[topIndex + 2] ?? null),
-            );
+            runFolderAction(path, picked);
             return;
           case "move-to-top": {
             const last = topPaths.at(-1);
@@ -403,7 +493,7 @@ export function useSidebarFolderActions(input: {
             if (
               count > 0 &&
               !(await api.dialogs.confirm(
-                gt('Remove folder "{folder}"? Its threads go back to their projects.', {
+                gt('Remove folder "{folder}"? Its threads stay, without a folder.', {
                   folder: path,
                 }),
               ))
@@ -421,6 +511,23 @@ export function useSidebarFolderActions(input: {
     },
   );
 
+  const openSortMenu = useStableCallback(
+    (path: string, position: { x: number; y: number }, source: ContextMenuSource) => {
+      void (async () => {
+        const api = readLocalApi();
+        if (!api || !input.layoutWritable) return;
+        const sort = input.layout.find((candidate) => candidate.path === path)?.sort ?? "state";
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(sortChoices(sort), position, source),
+        );
+        if (clicked._tag === "Failure" || clicked.value === null) return;
+        input.saveLayout(
+          setSidebarFolderSort(input.layout, path, clicked.value.slice(5) as SidebarFolderSort),
+        );
+      })();
+    },
+  );
+
   return {
     knownPaths,
     editTarget,
@@ -432,6 +539,9 @@ export function useSidebarFolderActions(input: {
     startNewFolder: (threads: ReadonlyArray<ScopedThreadRef>) =>
       startEdit({ kind: "new", parent: null, threads }, ""),
     openFolderMenu,
+    openSortMenu,
+    runFolderAction,
     applyDrop,
+    previewDrop,
   };
 }

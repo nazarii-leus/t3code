@@ -1,5 +1,5 @@
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import { type ContextMenuSource, threadFolderOf } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -230,7 +230,12 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             draftId={draftId}
             composer={composer}
             project={props.projectByKey.get(projectKey) ?? null}
-            projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
+            projectDisplayName={
+              // A draft started in a folder says where it will land.
+              threadFolderOf(session.tags)?.path.replace("/", " / ") ??
+              props.projectDisplayNameByKey.get(projectKey) ??
+              null
+            }
             isActive={draftId === props.routeDraftId}
             onNavigate={props.onNavigateToDraft}
             onDiscard={discardComposerDraft}

@@ -40,6 +40,8 @@ export interface ThreadContextDragGhost {
   readonly y: number;
   readonly title: string;
   readonly count: number;
+  /** What the drop will do, or why it cannot. */
+  readonly note?: { readonly text: string; readonly refused: boolean } | undefined;
 }
 
 let ghost: ThreadContextDragGhost | null = null;
@@ -74,7 +76,7 @@ function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
 
 export function moveThreadContextDrag(
   point: { x: number; y: number },
-  label: { title: string; count: number },
+  label: Omit<ThreadContextDragGhost, "x" | "y">,
 ) {
   const target = findDropTarget(point);
   if (target !== overTarget) {
@@ -82,12 +84,14 @@ export function moveThreadContextDrag(
     target?.setAttribute(DROP_OVER_ATTRIBUTE, "true");
     overTarget = target;
   }
+  document.body.style.cursor = label.note?.refused ? "not-allowed" : "";
   setGhost({ x: point.x, y: point.y, ...label });
 }
 
 export function endThreadContextDrag() {
   overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
   overTarget = null;
+  if (ghost !== null) document.body.style.cursor = "";
   setGhost(null);
 }
 

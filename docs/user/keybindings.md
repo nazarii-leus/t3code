@@ -57,9 +57,11 @@ in Settings.
 ## Sidebar folders
 
 With **Boring sidebar** on, `F8` and `Shift+F8` open the next and previous thread that needs
-you, and `Alt+M` opens **Move to folder** for the selected or open thread. Change them in
-Settings under “Thread: Next That Needs You”, “Thread: Previous That Needs You” and “Thread: Move
-to Folder”.
+you, `Alt+M` opens **Move to folder** for the selected or open thread, and `mod+alt+c` offers a
+fresh sub-session or a fork of the selected or open thread. `mod+shift+n` starts a thread in the
+open thread's project and folder. Change them in Settings under “Thread: Next That Needs You”,
+“Thread: Previous That Needs You”, “Thread: Move to Folder”, “Thread: New Sub-session” and “Chat:
+New Local”.
 
 ## Copy pull request references
 

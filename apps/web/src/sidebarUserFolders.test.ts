@@ -3,10 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSidebarUserFolders,
+  filterSidebarUserFolders,
   flattenSidebarUserFolders,
   planSidebarFolderDrop,
   resolveAdjacentAttentionKey,
+  resolveSidebarSessionDrop,
   type SidebarAttentionClass,
+  sidebarUserFolderSessionKeys,
   type SidebarFolderUnit,
 } from "./sidebarUserFolders";
 
@@ -17,6 +20,7 @@ interface TestThread {
   readonly id: ThreadId;
   readonly title: string;
   readonly createdAt: string;
+  readonly activeAt: string;
   readonly lineage: {
     readonly parentThreadId: ThreadId | null;
     readonly relationshipToParent: "fork" | "subagent" | null;
@@ -34,13 +38,16 @@ function thread(
     forkOf?: string;
     title?: string;
     cls?: SidebarAttentionClass;
+    activeMinute?: number;
   } = {},
 ): TestThread {
+  const at = (value: number) => `2026-11-19T10:${String(value).padStart(2, "0")}:00.000Z`;
   return {
     environmentId: ENV,
     id: ThreadId.make(id),
     title: options.title ?? id,
-    createdAt: `2026-11-19T10:${String(minute).padStart(2, "0")}:00.000Z`,
+    createdAt: at(minute),
+    activeAt: at(options.activeMinute ?? minute),
     lineage: {
       parentThreadId: options.forkOf === undefined ? null : ThreadId.make(options.forkOf),
       relationshipToParent: options.forkOf === undefined ? null : "fork",
@@ -51,8 +58,18 @@ function thread(
   };
 }
 
-function build(threads: ReadonlyArray<TestThread>, layout: ReadonlyArray<SidebarFolderEntry> = []) {
-  return buildSidebarUserFolders({ threads, layout, classOf: (entry) => entry.cls });
+function build(
+  threads: ReadonlyArray<TestThread>,
+  layout: ReadonlyArray<SidebarFolderEntry> = [],
+  heldOrder: ReadonlyArray<string> | null = null,
+) {
+  return buildSidebarUserFolders({
+    threads,
+    layout,
+    classOf: (entry) => entry.cls,
+    activityOf: (entry) => entry.activeAt,
+    heldOrder,
+  });
 }
 
 function describeUnit(unit: SidebarFolderUnit<TestThread>): string {
@@ -83,7 +100,7 @@ describe("buildSidebarUserFolders", () => {
       thread("d", 4),
     ]);
     expect(summarize(result)).toEqual({
-      folders: ["Tasks: a TASK-1[b]"],
+      folders: ["Tasks: TASK-1[b] a"],
       unfiled: ["c", "d"],
     });
   });
@@ -120,32 +137,74 @@ describe("buildSidebarUserFolders", () => {
     expect(summarize(result).unfiled).toEqual(["a", "b"]);
   });
 
-  it("orders units by creation, a subfolder by its oldest session, an empty one last", () => {
-    const result = build(
-      [
-        thread("late", 9, { tags: ["in:Tasks"] }),
-        thread("sub-new", 8, { tags: ["in:Tasks/Sub"] }),
-        thread("sub-old", 2, { tags: ["in:Tasks/Sub"] }),
-        thread("early", 1, { tags: ["in:Tasks"] }),
-      ],
-      [{ path: "Tasks/Empty" }],
+  it("lists subfolders first, as dragged then by name, and sessions by state unless told", () => {
+    const threads = [
+      thread("idle-b", 1, { tags: ["in:Tasks"], title: "Beta" }),
+      thread("idle-a", 2, { tags: ["in:Tasks"], title: "Alpha" }),
+      thread("asks", 3, { tags: ["in:Tasks"], cls: "needsYou", title: "Zulu" }),
+      thread("pul", 4, { tags: ["in:Tasks/PuL"], cls: "needsYou" }),
+      thread("brummer", 5, { tags: ["in:Tasks/Brummer"] }),
+    ];
+    expect(summarize(build(threads, [{ path: "Tasks/Empty" }])).folders).toEqual([
+      "Tasks: Brummer[brummer] Empty[] PuL[pul] asks idle-a idle-b",
+    ]);
+    expect(summarize(build(threads, [{ path: "Tasks", order: ["/PuL", "gone"] }])).folders).toEqual(
+      ["Tasks: PuL[pul] Brummer[brummer] asks idle-a idle-b"],
     );
-    expect(summarize(result).folders).toEqual(["Tasks: early Sub[sub-old,sub-new] late Empty[]"]);
   });
 
-  it("sorts by title or by the saved order when the folder asks for it", () => {
+  it("sorts by title, creation (newest first) or the saved order, in subfolders too", () => {
     const threads = [
       thread("t1", 1, { tags: ["in:Tasks"], title: "Task 10" }),
       thread("t2", 2, { tags: ["in:Tasks"], title: "task 9" }),
-      thread("t3", 3, { tags: ["in:Tasks/Zed"] }),
+      thread("s1", 3, { tags: ["in:Tasks/Sub"], title: "B" }),
+      thread("s2", 4, { tags: ["in:Tasks/Sub"], title: "A" }),
     ];
     expect(summarize(build(threads, [{ path: "Tasks", sort: "title" }])).folders).toEqual([
-      "Tasks: t2 t1 Zed[t3]",
+      "Tasks: Sub[s2,s1] t2 t1",
+    ]);
+    expect(summarize(build(threads, [{ path: "Tasks", sort: "created" }])).folders).toEqual([
+      "Tasks: Sub[s2,s1] t2 t1",
     ]);
     expect(
-      summarize(build(threads, [{ path: "Tasks", sort: "manual", order: ["/Zed", "t2", "gone"] }]))
-        .folders,
-    ).toEqual(["Tasks: Zed[t3] t2 t1"]);
+      summarize(
+        build(threads, [
+          { path: "Tasks", sort: "manual", order: ["t1", "t2"] },
+          { path: "Tasks/Sub", sort: "title", order: ["s1"] },
+        ]),
+      ).folders,
+    ).toEqual(["Tasks: Sub[s1,s2] t1 t2"]);
+  });
+
+  it("ranks by the most urgent or latest session with its children, ties by title", () => {
+    const threads = [
+      thread("idle", 1, { tags: ["in:Tasks"], title: "B", activeMinute: 50 }),
+      thread("quiet", 2, { tags: ["in:Tasks"], title: "A", activeMinute: 50 }),
+      thread("runs", 3, { tags: ["in:Tasks"], cls: "working", activeMinute: 40 }),
+      thread("parent", 4, { tags: ["in:Tasks"], activeMinute: 5 }),
+      thread("child", 5, { forkOf: "parent", cls: "failed", activeMinute: 59 }),
+    ];
+    expect(summarize(build(threads, [{ path: "Tasks", sort: "state" }])).folders).toEqual([
+      "Tasks: parent(child) runs quiet idle",
+    ]);
+    expect(summarize(build(threads, [{ path: "Tasks", sort: "activity" }])).folders).toEqual([
+      "Tasks: parent(child) quiet idle runs",
+    ]);
+  });
+
+  it("keeps a held order: a changed state moves nothing and a new session comes last", () => {
+    const before = [
+      thread("a", 1, { tags: ["in:Tasks"], title: "A" }),
+      thread("b", 2, { tags: ["in:Tasks"], title: "B" }),
+    ];
+    const held = sidebarUserFolderSessionKeys(build(before).folders);
+    const after = [
+      before[0]!,
+      { ...before[1]!, cls: "needsYou" as const },
+      thread("new", 3, { tags: ["in:Tasks"], cls: "needsYou", title: "0" }),
+    ];
+    expect(summarize(build(after)).folders).toEqual(["Tasks: new b a"]);
+    expect(summarize(build(after, [], held)).folders).toEqual(["Tasks: a b new"]);
   });
 
   it("orders folders as saved, then the unsaved ones by name, and keeps saved empty ones", () => {
@@ -179,6 +238,37 @@ describe("buildSidebarUserFolders", () => {
   });
 });
 
+describe("filterSidebarUserFolders", () => {
+  it("keeps matching sessions in their places, a parent for its matching child, and drops the rest", () => {
+    const result = build([
+      thread("asks", 1, { tags: ["in:Tasks"], cls: "needsYou", title: "A" }),
+      thread("idle", 2, { tags: ["in:Tasks"], title: "B" }),
+      thread("parent", 3, { tags: ["in:Tasks"], title: "C" }),
+      thread("child", 4, { forkOf: "parent", cls: "needsYou" }),
+      thread("sibling", 5, { forkOf: "parent" }),
+      thread("pul", 6, { tags: ["in:Customers/PuL"], cls: "needsYou" }),
+      thread("quiet", 7, { tags: ["in:Customers/Miele"] }),
+      thread("team", 8, { tags: ["in:Team"] }),
+    ]);
+    const keys = new Set([`${ENV}:asks`, `${ENV}:child`, `${ENV}:pul`]);
+    const filtered = filterSidebarUserFolders(
+      result.folders,
+      (key) => keys.has(key),
+      (entry) => entry.cls,
+    );
+    expect(summarize({ ...result, folders: filtered }).folders).toEqual([
+      "Customers: PuL[pul]",
+      "Tasks: asks parent(child)",
+    ]);
+    expect(
+      filtered.map((folder) => [folder.path, folder.counts.needsYou, folder.counts.total]),
+    ).toEqual([
+      ["Customers", 1, 1],
+      ["Tasks", 2, 2],
+    ]);
+  });
+});
+
 describe("flattenSidebarUserFolders", () => {
   const threads = [
     thread("solo", 1, { tags: ["in:Tasks/One"] }),
@@ -186,21 +276,27 @@ describe("flattenSidebarUserFolders", () => {
     thread("b", 3, { tags: ["in:Tasks/Two"] }),
     thread("fork", 4, { forkOf: "a" }),
   ];
-  const rows = (collapsed: ReadonlyArray<string>, routeKey: string | null = null) =>
+  const rows = (
+    collapsed: ReadonlyArray<string>,
+    routeKey: string | null = null,
+    foldedParents?: ReadonlyArray<string>,
+  ) =>
     flattenSidebarUserFolders({
       folders: build(threads).folders,
       isCollapsed: (path) => collapsed.includes(path),
       routeKey,
+      ...(foldedParents ? { isChildrenFolded: (key: string) => foldedParents.includes(key) } : {}),
     }).map((row) =>
       row.kind === "heading"
         ? `${"  ".repeat(row.depth)}[${row.name}] <${row.parentRowId ?? "-"}>`
-        : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
+        : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>${row.childFold?.hidden.length ? ` +${row.childFold.hidden.length}` : ""}`,
     );
 
-  it("draws a one-session subfolder as its row and nests children under their parent", () => {
+  it("draws every subfolder with its heading and nests children under their parent", () => {
     expect(rows([])).toEqual([
       "[Tasks] <->",
-      "  solo <ufolder:Tasks>",
+      "  [One] <ufolder:Tasks>",
+      "    solo <ufolder:Tasks/One>",
       "  [Two] <ufolder:Tasks>",
       "    a <ufolder:Tasks/Two>",
       "      fork (fork) <local:a>",
@@ -211,7 +307,8 @@ describe("flattenSidebarUserFolders", () => {
   it("keeps only the open thread under a folded heading", () => {
     expect(rows(["Tasks/Two"], "local:fork")).toEqual([
       "[Tasks] <->",
-      "  solo <ufolder:Tasks>",
+      "  [One] <ufolder:Tasks>",
+      "    solo <ufolder:Tasks/One>",
       "  [Two] <ufolder:Tasks>",
       "      fork (fork) <local:a>",
     ]);
@@ -221,6 +318,18 @@ describe("flattenSidebarUserFolders", () => {
       "    b <ufolder:Tasks/Two>",
     ]);
     expect(rows(["Tasks"])).toEqual(["[Tasks] <->"]);
+  });
+
+  it("hides the children of a folded parent, keeping the open child, and counts the rest", () => {
+    expect(rows([], null, ["local:a"]).slice(3)).toEqual([
+      "  [Two] <ufolder:Tasks>",
+      "    a <ufolder:Tasks/Two> +1",
+      "    b <ufolder:Tasks/Two>",
+    ]);
+    expect(rows([], "local:fork", ["local:a"]).slice(4, 6)).toEqual([
+      "    a <ufolder:Tasks/Two>",
+      "      fork (fork) <local:a>",
+    ]);
   });
 });
 
@@ -303,7 +412,7 @@ describe("planSidebarFolderDrop", () => {
     });
   });
 
-  it("reorders sibling subfolders only in a folder kept in its own order", () => {
+  it("reorders sibling subfolders in any folder and leaves its session order alone", () => {
     const sibling = (sort: "manual" | "created") =>
       planSidebarFolderDrop({
         layout: [{ path: "Customers", sort }],
@@ -318,7 +427,10 @@ describe("planSidebarFolderDrop", () => {
       rename: null,
       layout: [{ path: "Customers", sort: "manual", order: ["/Brummer", "/PuL", "t1"] }],
     });
-    expect(sibling("created")).toBeNull();
+    expect(sibling("created")).toEqual({
+      rename: null,
+      layout: [{ path: "Customers", sort: "created", order: ["/Brummer", "/PuL", "t1"] }],
+    });
   });
 
   it("refuses what would need a third level, a clash or a no-op", () => {
@@ -336,5 +448,91 @@ describe("planSidebarFolderDrop", () => {
         zone: "into",
       }),
     ).toBeNull();
+  });
+});
+
+describe("resolveSidebarSessionDrop", () => {
+  const drop = (
+    target: string,
+    anchorId: string | null,
+    dragged: ReadonlyArray<{ id: string; folder: string | null; strayChild?: boolean }>,
+  ) =>
+    resolveSidebarSessionDrop({
+      target,
+      anchorId,
+      side: "after",
+      dragged: dragged.map((session) => ({ strayChild: false, ...session })),
+      sortOf: (path) => (path.startsWith("Mine") ? "manual" : "state"),
+      placesOf: (path) => (path === "Mine" ? ["a", "b"] : ["c"]),
+    });
+
+  it.each([
+    ["files onto a heading", "folder:Tasks", null, [{ id: "x", folder: null }], "file Tasks"],
+    [
+      "files onto a row of a sorted folder",
+      "folder:Tasks",
+      "c",
+      [{ id: "x", folder: "Mine" }],
+      "file Tasks",
+    ],
+    [
+      "places beside a row in My order",
+      "folder:Mine",
+      "b",
+      [{ id: "x", folder: null }],
+      "place Mine b after",
+    ],
+    [
+      "files a selection, never places it",
+      "folder:Mine",
+      "b",
+      [
+        { id: "x", folder: null },
+        { id: "y", folder: null },
+      ],
+      "file Mine",
+    ],
+    ["takes a session out of its folder", "project", "z", [{ id: "x", folder: "Tasks" }], "unfile"],
+    [
+      "does nothing for unfiled sessions on Unfiled",
+      "project",
+      null,
+      [{ id: "x", folder: null }],
+      "null",
+    ],
+    [
+      "refuses its own folder",
+      "folder:Tasks",
+      null,
+      [{ id: "x", folder: "Tasks" }],
+      "refuse same-folder Tasks",
+    ],
+    [
+      "refuses arranging a sorted folder by hand",
+      "folder:Tasks",
+      "c",
+      [{ id: "x", folder: "Tasks" }],
+      "refuse sorted Tasks",
+    ],
+    [
+      "refuses a sub-session without its parent",
+      "folder:Mine",
+      null,
+      [{ id: "x", folder: "Tasks", strayChild: true }],
+      "refuse child null",
+    ],
+  ] as const)("%s", (_name, target, anchorId, dragged, expected) => {
+    const result = drop(target, anchorId, dragged);
+    expect(
+      result === null
+        ? "null"
+        : result.kind === "file"
+          ? `file ${result.path}`
+          : result.kind === "place"
+            ? `place ${result.path} ${result.anchorId} ${result.side}`
+            : result.kind === "unfile"
+              ? "unfile"
+              : `refuse ${result.reason} ${result.path}`,
+    ).toBe(expected);
   });
 });

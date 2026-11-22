@@ -42,12 +42,14 @@ import {
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
   CornerDownRightIcon,
+  EllipsisIcon,
   GitBranchIcon,
   GitForkIcon,
   MessageCircleQuestionIcon,
@@ -93,6 +95,8 @@ import {
   hasUnseenCompletion,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
+  resolveSidebarAsk,
+  resolveSidebarAttentionClass,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
@@ -102,6 +106,8 @@ import {
   useSidebarRowSubscriptionLease,
   setFileDragActive,
 } from "../Sidebar.logic";
+import { SidebarStateMark } from "./SidebarStateMark";
+import type { SidebarAttentionClass } from "../../sidebarUserFolders";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   ThreadPullRequestBadgeControl,
@@ -583,6 +589,19 @@ type SidebarThreadRowProps = {
   relation?: "fork" | "sub" | null | undefined;
   // `data-sidebar-drop` of the row: where a thread dropped on it is filed.
   dropTarget?: string | undefined;
+  // Folder rows of a parent only: its children folded, and what the fold hides.
+  childrenFolded?: boolean | undefined;
+  foldedChildCount?: number | undefined;
+  foldedChildClass?: SidebarAttentionClass | undefined;
+  onToggleChildren?: ((threadKey: string) => void) | undefined;
+  // Unfiled rows: the project's name at the right, since no folder says where the row belongs.
+  showProject?: boolean | undefined;
+  // Folder rows: the hover button that offers a fresh sub-session or a fork.
+  onNewSubSession?:
+    | ((threadKey: string, position: { x: number; y: number }, source: ContextMenuSource) => void)
+    | undefined;
+  // Alt+Up and Alt+Down: moves the session among its folder's when the folder is in My order.
+  onMoveInFolder?: ((threadKey: string, direction: "up" | "down") => void) | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -847,6 +866,21 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         }
                       : null;
   const isWokeStatus = topStatus?.icon === "woke";
+  // Folder rows show state as one mark at the left, and words only for what the user is asked.
+  const attentionClass = resolveSidebarAttentionClass({ ...thread, lastVisitedAt });
+  const ask = resolveSidebarAsk({ ...thread, lastVisitedAt });
+  const askLabel =
+    ask === "approval"
+      ? gt("Approval", { $context: "thread status: needs approval" })
+      : ask === "question"
+        ? gt("Question", { $context: "thread status: asks the user a question" })
+        : ask === "plan"
+          ? gt("Plan", { $context: "thread status: a plan to accept" })
+          : ask === "request"
+            ? gt("Request", { $context: "thread status: guest request" })
+            : ask === "limited"
+              ? gt("Limited", { $context: "thread status: usage limited" })
+              : null;
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -911,6 +945,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ) {
       event.preventDefault();
       onStartRename(threadRef, thread.title);
+      return;
+    }
+    if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      if (!props.onMoveInFolder) return;
+      event.preventDefault();
+      props.onMoveInFolder(threadKey, event.key === "ArrowUp" ? "up" : "down");
       return;
     }
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -1144,6 +1184,48 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       onThreadActivate={onThreadActivate}
     />
   );
+  // Beside Settle under the pointer, so a row's menu never needs a right-click.
+  const rowHoverActions =
+    variant !== "card" && variant !== "slim" && variantAction === "settle" ? (
+      <span className="pointer-events-none absolute inset-y-0 right-5 flex items-center opacity-0 transition-opacity group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100">
+        {props.onNewSubSession ? (
+          <button
+            type="button"
+            aria-label={gt("New sub-session")}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              const bounds = event.currentTarget.getBoundingClientRect();
+              props.onNewSubSession?.(
+                threadKey,
+                { x: bounds.left, y: bounds.bottom },
+                contextMenuSourceOf(event),
+              );
+            }}
+            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground"
+          >
+            <CornerDownRightIcon aria-hidden className="size-3.5" />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label={gt("Thread actions")}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            const bounds = event.currentTarget.getBoundingClientRect();
+            onContextMenu(
+              threadRef,
+              { x: bounds.left, y: bounds.bottom },
+              contextMenuSourceOf(event),
+            );
+          }}
+          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground"
+        >
+          <EllipsisIcon aria-hidden className="size-3.5" />
+        </button>
+      </span>
+    ) : null;
   const RelationIcon =
     props.relation === "fork" ? GitForkIcon : props.relation === "sub" ? CornerDownRightIcon : null;
   const relationIndicator = RelationIcon ? (
@@ -1285,6 +1367,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
+          inFolder && !multiline && "[contain-intrinsic-size:auto_--spacing(7)]",
+          inFolder && "in-data-folder-drag:hidden",
           "rounded-(--control-radius) data-sidebar-drop-over:bg-sidebar-row-hover",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
@@ -1307,7 +1391,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   rowSurfaceClassName,
                   multiline
                     ? "flex flex-col justify-center px-2.5 py-1.5"
-                    : "flex h-9 items-center gap-2.5 px-2.5",
+                    : inFolder
+                      ? "flex h-7 items-center gap-2 px-2.5"
+                      : "flex h-9 items-center gap-2.5 px-2.5",
                   // Lines titles up with the folder name, past its chevron and icon.
                   inFolder && (props.depth === 3 ? "ps-19" : props.depth === 2 ? "ps-14" : "ps-9"),
                 )}
@@ -1333,12 +1419,52 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   ) : null}
                 </span>
               )}
+              {inFolder && props.childrenFolded !== undefined && props.onToggleChildren ? (
+                // Sits in the indent, so parents and leaves keep their titles in line.
+                <button
+                  type="button"
+                  aria-expanded={!props.childrenFolded}
+                  aria-label={
+                    props.childrenFolded ? gt("Show sub-sessions") : gt("Fold sub-sessions")
+                  }
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onToggleChildren?.(threadKey);
+                  }}
+                  className="-ms-5 flex size-3 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <ChevronDownIcon
+                    aria-hidden
+                    className={cn(
+                      "size-3 transition-transform",
+                      props.childrenFolded && "-rotate-90",
+                    )}
+                  />
+                </button>
+              ) : null}
               {relationIndicator}
+              {inFolder ? (
+                <span className="flex size-3 shrink-0 items-center justify-center">
+                  <SidebarStateMark cls={attentionClass} />
+                </span>
+              ) : null}
               {draftIndicator}
               {title}
+              {inFolder && props.childrenFolded && (props.foldedChildCount ?? 0) > 0 ? (
+                <span className="flex shrink-0 items-center gap-0.5 text-xs text-sidebar-muted-foreground tabular-nums">
+                  <SidebarStateMark cls={props.foldedChildClass ?? "idle"} />
+                  {`+${props.foldedChildCount}`}
+                </span>
+              ) : null}
               {multiline ? titleLineIcons : null}
               {pinIndicator}
               {multiline ? null : terminalStatusIcon}
+              {inFolder && props.showProject && props.projectDisplayName ? (
+                <span className="max-w-24 shrink truncate text-xs text-sidebar-muted-foreground">
+                  {props.projectDisplayName}
+                </span>
+              ) : null}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
                   <T>Regenerating title</T>
@@ -1352,8 +1478,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end",
                     props.sweepAction !== null && "hidden",
                     jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+                    rowHoverActions && "group-any-hover/sidebar-row:min-w-18",
                   )}
                 >
+                  {rowHoverActions}
                   <span
                     className={cn(
                       "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
@@ -1387,16 +1515,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <T>Dismiss Woke notification</T>
                         </TooltipPopup>
                       </Tooltip>
-                    ) : inFolder && topStatus ? (
-                      // Folder rows have no status line, so the status takes the time slot.
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 text-xs font-medium",
-                          topStatus.className,
-                        )}
-                      >
-                        <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                        {topStatus.label}
+                    ) : inFolder && askLabel !== null ? (
+                      // The mark says the state; the time slot says what the user is asked.
+                      <span className="text-xs font-medium text-warning-foreground">
+                        {askLabel}
                       </span>
                     ) : (
                       <span className="text-xs">
@@ -1714,6 +1836,8 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
 
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
+  /** Where the thread is filed, shown before its time because a flat list hides the tree. */
+  caption?: string | null;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
@@ -1885,6 +2009,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   settled={props.isSettled}
                 />
               </span>
+              {props.caption ? (
+                <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground/70">
+                  {props.caption}
+                </span>
+              ) : null}
               <span className="w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
                 <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
               </span>

@@ -2,12 +2,13 @@ import { msg, useMessages } from "gt-react";
 
 import { cn } from "~/lib/utils";
 import type { SidebarFolderCounts as Counts } from "../../sidebarUserFolders";
+import { SidebarStateMark } from "./SidebarStateMark";
 
 const CLASS_MARKS = [
-  { key: "needsYou", dot: "bg-warning", label: msg("{count} need you") },
-  { key: "failed", dot: "bg-error", label: msg("{count} failed") },
-  { key: "done", dot: "bg-success", label: msg("{count} done") },
-  { key: "working", dot: "bg-info", label: msg("{count} working") },
+  { key: "needsYou", label: msg("{count} need you") },
+  { key: "failed", label: msg("{count} failed") },
+  { key: "done", label: msg("{count} done") },
+  { key: "working", label: msg("{count} working") },
 ] as const;
 
 /** A folded folder says what its hidden threads need; an open one only how many it holds. */
@@ -28,7 +29,7 @@ export function SidebarFolderCounts(props: {
     >
       {marks.map((mark) => (
         <span key={mark.key} className="flex items-center gap-1">
-          <span aria-hidden className={cn("size-1.5 rounded-full", mark.dot)} />
+          <SidebarStateMark cls={mark.key} />
           <span aria-hidden>{props.counts[mark.key]}</span>
           <span className="sr-only">{m(mark.label, { count: props.counts[mark.key] })}</span>
         </span>

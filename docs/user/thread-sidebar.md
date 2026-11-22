@@ -40,7 +40,7 @@ folder, so the files the agent wrote stay until you delete them. Branch, worktre
 these folders are not Git repositories. This is unavailable when the data
 directory itself sits inside a Git checkout.
 
-When the work grows into something real, pick **Turn into project** from the
+When the work grows into something real, pick **More** > **Turn into project** from the
 thread's menu. The thread's folder becomes a project where it is, so nothing
 moves and the agent keeps working in the same place. Other threads in that folder
 move with it. Rename the project in its settings, and use **Initialize Git** to
@@ -162,23 +162,47 @@ section is off in this mode. Each device keeps its own choice.
 
 #### Your own folders
 
-Folders of your own sit above the project folders and can hold threads from any project, for
-example Team, Customers and Tasks, with a subfolder such as Customers / PuL. To file a thread,
-drag it onto a folder, or right-click it and choose **Move to folder** (`Alt+M` on the selected
-thread); **New folder…** names a new one in place. Drag a thread onto a project folder, or choose
-**No folder**, to put it back. Moves show an Undo in the sidebar footer.
+Folders of your own can hold threads from any project, for example Team, Customers and Tasks,
+with a subfolder such as Customers / PuL. To file a thread, drag it onto a folder, or choose
+**Move to folder** in its menu (`Alt+M` on the selected thread); **New folder…** names a new one
+in place. Threads without a folder are listed under **Unfiled**, newest first, with their project
+at the right; drag a thread there, or choose **No folder**, to take it out of its folder. While
+you drag, a note at the pointer says what the drop will do, or why it cannot: a sub-session stays
+with its parent, and a folder sorted by anything but your own order cannot be arranged by hand.
+Hold a thread over a folded folder for a moment to open it. Moves show an Undo in the footer.
 
-Right-click a folder to start a thread in it, add a subfolder, rename, sort its threads by
-creation, title or your own order, pick an icon, show only that folder, move it, or remove it.
-Removing a folder puts its threads back under their projects. You can also drag a folder onto
-the top or bottom edge of another to reorder, or onto its middle to nest it. A subfolder with
-one thread shows as that thread's row.
+An open folder shows its order on its heading, **State** unless you choose another: threads that
+need you first, then failed, done and working ones. Click it to sort by last activity, creation
+(newest first), title, or **My order**, where you arrange threads by dragging or with
+`Alt+Up` and `Alt+Down`. Subfolders follow their folder and come first. While the pointer moves
+over the list or a row has keyboard focus, threads keep their places, and the list sorts again two
+seconds after you leave it. Folders themselves never move on their own.
 
-A fork, and a thread started with **New sub-session**, is listed under the thread it came
-from. The counters under the search field list the threads that need you, failed, are done or
-are working; the list holds still until you press Escape. `F8` and `Shift+F8` go to the next
-and previous thread that needs you. Folder order and icons are saved with the environment, so
-agents see them too: they can file the threads they start, and manage folders with `t3_folder`.
+A thread with sub-sessions has a small arrow before it: click it to fold them into a count, which
+carries the mark of the most urgent one. Each row also has a button for a new sub-session and
+**⋯** for its menu. Its menu has the actions you use most first; the rarer ones, such as
+**Auto-settle behavior**, are under **More**.
+
+A folder's **⋯** or right-click menu starts a thread in it, adds a subfolder, sorts, renames
+(`F2`), picks an icon, moves it (`Alt+Up` and `Alt+Down` on its heading) or removes it; its
+threads then stay without a folder. Drag a folder by its heading: the top or bottom quarter of
+another heading places it before or after, the middle puts it inside, and a note at the pointer
+says which, or why the drop is not possible (folders go two levels deep). Subfolders can be
+dragged into any order; **Sort subfolders A to Z** undoes that.
+
+The **+** button at the top creates everything: a new thread, a thread in one of your folders, a
+sub-session of the open thread (a fresh one, or a fork that starts with its context), a folder,
+or a project; Shift+click starts a thread in the current project at once. `mod+alt+c` offers
+the two kinds of sub-session for the selected or open thread, and `mod+shift+n` starts a thread
+in the open thread's project and folder. Beside **+**, one button folds or opens all folders.
+
+The counters under the search field (Needs you, Failed, Unread, Running) are filters: a click
+shows the same folders with only those threads, and a thread you answer stays until you press
+Escape or **Show all**. The project filter sits at the end of the search field; while it is set,
+the line above the folders names the project, with its own close button. `F8` and `Shift+F8` go to
+the next and previous thread that needs you. Folder order and icons are saved with the
+environment, so agents see them too: they can file the threads they start, and manage folders
+with `t3_folder`.
 
 ## Settle finished work
 
@@ -217,7 +241,7 @@ resumed after it closed. Only your own messages count as resuming. A turn that
 finished background work or a pull request watch starts on its own does not.
 
 To keep one thread out of the settled shelf no matter how long it sits idle, open its menu,
-choose **Auto-settle behavior**, and pick **Never**. The current option is checked. Pick
+choose **More** > **Auto-settle behavior**, and pick **Never**. The current option is checked. Pick
 **Follow settings** to return to the rules in **Settings → Threads**. While those rules are off,
 a thread on **Follow settings** does not settle automatically either. Manual settle, snooze, and
 archive still work while it is set to **Never**.

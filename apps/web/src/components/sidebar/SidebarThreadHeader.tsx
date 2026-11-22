@@ -1,5 +1,13 @@
 import { useGT } from "gt-react";
-import { FolderPlusIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import type { ContextMenuSource } from "@t3tools/contracts";
+import {
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
+  HistoryIcon,
+  PlusIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -16,7 +24,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
-  onNewProject: () => void;
+  /** Opens the menu of everything that can be created; Shift+click starts a thread at once. */
+  onOpenCreateMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -27,6 +36,10 @@ export interface SidebarThreadHeaderProps {
   onSearchQueryChange: (value: string) => void;
   onSearchKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   isSearching: boolean;
+  recentActive: boolean;
+  onToggleRecent: () => void;
+  /** Present while there are folders: folds them all, or opens them all when all are folded. */
+  foldAll: { readonly allFolded: boolean; readonly onToggle: () => void } | null;
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
@@ -35,7 +48,7 @@ export interface SidebarThreadHeaderProps {
 export function SidebarThreadHeader({
   hasProjects,
   projectScope,
-  onNewProject,
+  onOpenCreateMenu,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -46,6 +59,9 @@ export function SidebarThreadHeader({
   onSearchQueryChange,
   onSearchKeyDown,
   isSearching,
+  recentActive,
+  onToggleRecent,
+  foldAll,
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
@@ -59,7 +75,7 @@ export function SidebarThreadHeader({
     : gt("New thread");
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="@container/sidebar-header flex items-center gap-1">
       <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput
@@ -97,18 +113,33 @@ export function SidebarThreadHeader({
             <XIcon className="size-3" />
           </Button>
         ) : null}
+        {hasProjects ? <span className="-me-1.5 flex shrink-0">{projectScope}</span> : null}
       </div>
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost-muted"
+        aria-pressed={recentActive}
+        data-pressed={recentActive ? "" : undefined}
+        data-sidebar-view
+        aria-label={gt("Recent threads")}
+        className="shrink-0"
+        onClick={onToggleRecent}
+      >
+        <HistoryIcon aria-hidden />
+        <span className="hidden @[22rem]/sidebar-header:inline">{gt("Recent")}</span>
+      </Button>
       <div className="flex shrink-0 items-center">
-        {hasProjects ? (
-          <>
-            {projectScope}
-            <SidebarHeaderIconButton label={gt("Add project")} onClick={onNewProject}>
-              <FolderPlusIcon />
-            </SidebarHeaderIconButton>
-          </>
+        {foldAll ? (
+          <SidebarHeaderIconButton
+            label={foldAll.allFolded ? gt("Unfold all folders") : gt("Fold all folders")}
+            onClick={foldAll.onToggle}
+          >
+            {foldAll.allFolded ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
+          </SidebarHeaderIconButton>
         ) : null}
         <SidebarHeaderIconButton
-          label={gt("New thread")}
+          label={gt("New")}
           tooltip={
             showNewThreadInProjectHint ? (
               <span className="flex flex-col gap-0.5">
@@ -125,10 +156,19 @@ export function SidebarThreadHeader({
               newThreadLabel
             )
           }
-          disabled={newThreadDisabled}
-          onClick={onNewThread}
+          onClick={(event) => {
+            if (event.shiftKey && !newThreadDisabled) {
+              onNewThread(event);
+              return;
+            }
+            const bounds = event.currentTarget.getBoundingClientRect();
+            onOpenCreateMenu(
+              { x: bounds.left, y: bounds.bottom },
+              event.detail === 0 ? "keyboard" : "mouse",
+            );
+          }}
         >
-          <SquarePenIcon />
+          <PlusIcon />
         </SidebarHeaderIconButton>
       </div>
     </div>

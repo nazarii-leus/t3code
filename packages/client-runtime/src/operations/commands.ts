@@ -1130,6 +1130,22 @@ export const forkSideChat = Effect.fn("EnvironmentCommands.forkSideChat")(functi
   });
 });
 
+/** Forks the thread's latest stable point into a new thread listed under it. */
+export const forkThread = Effect.fn("EnvironmentCommands.forkThread")(function* (
+  input: ForkSideChatInput,
+) {
+  return yield* dispatch({
+    type: "thread.fork",
+    commandId: yield* allocateCommandId(input),
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    sourceThreadId: input.sourceThreadId,
+    targetThreadId: input.targetThreadId,
+    sourcePoint: { type: "latest_stable" },
+    ...(input.title === undefined ? {} : { title: input.title }),
+  });
+});
+
 export const mergeThreadBack = Effect.fn("EnvironmentCommands.mergeThreadBack")(function* (
   input: MergeThreadBackInput,
 ) {

@@ -7,7 +7,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 export type ThreadActionMenuId =
   | "find"
   | "new-thread-on-branch"
-  | "filter-by-project"
+  | "more"
   | "turn-into-project"
   | "project-settings"
   | "pin"
@@ -32,7 +32,8 @@ export type ThreadActionMenuId =
   | "archive"
   | "delete"
   | "new-sub-session"
-  | "new-in-folder"
+  | "new-sub-session:fresh"
+  | "new-sub-session:fork"
   | MoveToFolderMenuId;
 
 export type MoveToFolderMenuId =
@@ -45,11 +46,13 @@ export type MoveToFolderMenuId =
 export function buildMoveToFolderMenuItem(
   folders: { readonly paths: ReadonlyArray<string>; readonly current: string | null },
   resolve: MessageResolver = m,
+  shortcut?: string | null,
 ): ContextMenuItem<MoveToFolderMenuId> {
   return {
     id: "move-to-folder",
     label: resolve(msg("Move to folder")),
     icon: "folder-input",
+    ...(shortcut ? { detail: shortcut } : {}),
     children: [
       ...folders.paths.map((path) => ({
         id: `move-to-folder:path:${path}` as const,
@@ -135,10 +138,6 @@ export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   readonly canFind?: boolean;
   readonly branch: string | null;
-  readonly projectFilter: {
-    readonly label: string;
-    readonly isActive: boolean;
-  } | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
@@ -161,6 +160,10 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Set where the sidebar has folders: the known folders and the thread's own. */
   readonly folders?: { readonly paths: ReadonlyArray<string>; readonly current: string | null };
+  /** Labels of the bound shortcuts, shown beside their items. */
+  readonly shortcuts?: Partial<
+    Record<"newSubSession" | "moveToFolder" | "pin" | "settle" | "rename", string | null>
+  >;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -177,7 +180,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-thread",
     "copy-thread-id",
     "new-sub-session",
-    "new-in-folder",
+    "new-sub-session:fresh",
+    "more",
   ].includes(action);
 }
 
@@ -185,10 +189,8 @@ export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
-    ...(state.canFind
-      ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
-      : []),
+  const detail = (label: string | null | undefined) => (label ? { detail: label } : {});
+  const more: ContextMenuItem<ThreadActionMenuId>[] = [
     ...(state.branch
       ? [
           {
@@ -198,40 +200,82 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.canShareWithGuest
+      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
+      : []),
+    ...(state.supports.autoSettleOptOut
+      ? [
+          {
+            id: "auto-settle" as const,
+            label: resolve(msg("Auto-settle behavior")),
+            icon: "timer",
+            children: [
+              {
+                id: "auto-settle:enabled" as const,
+                label: resolve(msg("Follow settings")),
+                checked: state.autoSettleEnabled,
+              },
+              {
+                id: "auto-settle:disabled" as const,
+                label: resolve(msg("Never", { $context: "auto-settle never" })),
+                checked: !state.autoSettleEnabled,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(state.canTurnIntoProject
+      ? [
+          {
+            id: "turn-into-project" as const,
+            label: resolve(msg("Turn into project")),
+            icon: "folder-plus",
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+    { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
+  ];
+  const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...(state.canFind
+      ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
+      : []),
     ...(state.folders
       ? [
           {
             id: "new-sub-session" as const,
             label: resolve(msg("New sub-session")),
             icon: "corner-down-right",
+            children: [
+              {
+                id: "new-sub-session:fresh" as const,
+                label: resolve(msg("Fresh session")),
+                ...detail(state.shortcuts?.newSubSession),
+              },
+              {
+                id: "new-sub-session:fork" as const,
+                label: resolve(msg("Fork with its context")),
+              },
+            ],
           },
-          ...(state.folders.current === null
-            ? []
-            : [
-                {
-                  id: "new-in-folder" as const,
-                  label: resolve(msg("New thread in {folder}", { folder: state.folders.current })),
-                  icon: "message-square-plus",
-                },
-              ]),
+          buildMoveToFolderMenuItem(state.folders, resolve, state.shortcuts?.moveToFolder),
         ]
       : []),
     ...(state.supports.pinning
       ? [
           state.isPinned
-            ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
-            : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
-        ]
-      : []),
-    ...(state.supports.settlement
-      ? [
-          state.isSettled
             ? {
-                id: "unsettle" as const,
-                label: resolve(msg("Un-settle thread")),
-                icon: "circle-check",
+                id: "unpin" as const,
+                label: resolve(msg("Unpin thread")),
+                icon: "pin-off",
+                ...detail(state.shortcuts?.pin),
               }
-            : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
+            : {
+                id: "pin" as const,
+                label: resolve(msg("Pin thread")),
+                icon: "pin",
+                ...detail(state.shortcuts?.pin),
+              },
         ]
       : []),
     ...(state.supports.snooze
@@ -258,8 +302,31 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    ...(state.folders ? [buildMoveToFolderMenuItem(state.folders, resolve)] : []),
-    { id: "rename", label: resolve(msg("Rename thread")), icon: "pencil", separatorBefore: true },
+    ...(state.supports.settlement
+      ? [
+          state.isSettled
+            ? {
+                id: "unsettle" as const,
+                label: resolve(msg("Un-settle thread")),
+                icon: "circle-check",
+                ...detail(state.shortcuts?.settle),
+              }
+            : {
+                id: "settle" as const,
+                label: resolve(msg("Settle thread")),
+                icon: "circle-check",
+                ...detail(state.shortcuts?.settle),
+              },
+        ]
+      : []),
+    { id: "mark-unread", label: resolve(msg("Mark unread")), icon: "mail-open" },
+    {
+      id: "rename",
+      label: resolve(msg("Rename thread")),
+      icon: "pencil",
+      ...detail(state.shortcuts?.rename),
+      separatorBefore: true,
+    },
     ...(state.supports.titleRegeneration
       ? [
           {
@@ -272,57 +339,10 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    { id: "mark-unread", label: resolve(msg("Mark unread")), icon: "mail-open" },
-    ...(state.canShareWithGuest
-      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
-      : []),
-    ...(state.projectFilter
-      ? [
-          {
-            id: "filter-by-project" as const,
-            label: state.projectFilter.isActive
-              ? resolve(msg("Show all projects"))
-              : resolve(msg("Filter by {project}", { project: state.projectFilter.label })),
-            icon: "folder-tree",
-          },
-        ]
-      : []),
-    ...(state.canTurnIntoProject
-      ? [
-          {
-            id: "turn-into-project" as const,
-            label: resolve(msg("Turn into project")),
-            icon: "folder-plus",
-            disabled: state.isRunning,
-          },
-        ]
-      : []),
-    ...(state.supports.autoSettleOptOut
-      ? [
-          {
-            id: "auto-settle" as const,
-            label: resolve(msg("Auto-settle behavior")),
-            icon: "timer",
-            children: [
-              {
-                id: "auto-settle:enabled" as const,
-                label: resolve(msg("Follow settings")),
-                checked: state.autoSettleEnabled,
-              },
-              {
-                id: "auto-settle:disabled" as const,
-                label: resolve(msg("Never", { $context: "auto-settle never" })),
-                checked: !state.autoSettleEnabled,
-              },
-            ],
-          },
-        ]
-      : []),
     {
       id: "copy",
       label: resolve(msg("Copy", { $context: "submenu of things to copy" })),
       icon: "copy",
-      separatorBefore: true,
       children: [
         {
           id: "copy-path",
@@ -346,7 +366,11 @@ export function buildThreadActionMenuItems(
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
       ],
     },
-    { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
+    {
+      id: "more",
+      label: resolve(msg("More", { $context: "submenu of less used thread actions" })),
+      children: more,
+    },
     {
       id: "archive",
       label: resolve(msg("Archive thread")),
@@ -361,17 +385,17 @@ export function buildThreadActionMenuItems(
       icon: "trash",
     },
   ];
-  return state.canOperate
-    ? items
-    : items.map((item) =>
-        threadActionRequiresOperate(item.id)
-          ? {
-              ...item,
-              disabled: true,
-              ...(item.children
-                ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
-                : {}),
-            }
-          : item,
-      );
+  const lock = (item: ContextMenuItem<ThreadActionMenuId>): ContextMenuItem<ThreadActionMenuId> =>
+    threadActionRequiresOperate(item.id)
+      ? {
+          ...item,
+          disabled: true,
+          ...(item.children
+            ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
+            : {}),
+        }
+      : item.children
+        ? { ...item, children: item.children.map(lock) }
+        : item;
+  return state.canOperate ? items : items.map(lock);
 }

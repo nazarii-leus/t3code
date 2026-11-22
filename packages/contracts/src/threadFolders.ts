@@ -110,7 +110,13 @@ export const SIDEBAR_FOLDER_ICON_NAMES = [
 ] as const;
 export type SidebarFolderIconName = (typeof SIDEBAR_FOLDER_ICON_NAMES)[number];
 
-export const SidebarFolderSort = Schema.Literals(["created", "title", "manual"]);
+export const SidebarFolderSort = Schema.Literals([
+  "created",
+  "title",
+  "manual",
+  "state",
+  "activity",
+]);
 export type SidebarFolderSort = typeof SidebarFolderSort.Type;
 
 export const SidebarFolderEntry = Schema.Struct({
@@ -223,7 +229,19 @@ export function placeSidebarFolderUnit(
   const order = displayedUnitKeys.filter((key) => key !== unitKey);
   const anchor = order.indexOf(anchorKey);
   order.splice(anchor < 0 ? order.length : anchor + (side === "after" ? 1 : 0), 0, unitKey);
-  return updateEntry(layout, folderPath, (entry) => ({ ...entry, sort: "manual", order }));
+  // Placing a session switches the folder to the user's order; placing a subfolder does not.
+  return updateEntry(layout, folderPath, (entry) =>
+    unitKey.startsWith("/") ? { ...entry, order } : { ...entry, sort: "manual", order },
+  );
+}
+
+/** Forgets the dragged order of a folder's subfolders, so they go back to A to Z. */
+export function clearSidebarSubfolderOrder(layout: Layout, path: string): Layout {
+  return updateEntry(layout, path, (entry) =>
+    entry.order === undefined
+      ? entry
+      : { ...entry, order: entry.order.filter((key) => !key.startsWith("/")) },
+  );
 }
 
 export function setSidebarFolderIcon(layout: Layout, path: string, icon: string | null): Layout {
