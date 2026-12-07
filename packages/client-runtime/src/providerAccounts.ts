@@ -1,5 +1,5 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, part, plural } from "gt-i18n";
+import type { M } from "gt-i18n";
 import type {
   ProviderAccount,
   ProviderAccountSwitchEntry,
@@ -50,7 +50,7 @@ export function accountRowModel(input: {
   /** Threads of this provider that are working right now. */
   readonly workingThreads: number;
   readonly formatTime: (iso: string) => string;
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }): AccountRowModel {
   const { account, snapshot, now } = input;
   const resolve = input.resolve ?? mFallback;
@@ -99,7 +99,7 @@ export function accountRowModel(input: {
   if (switching?.fromId === account.id) {
     const to = snapshot.accounts.find((other) => other.id === switching.toId)?.name ?? "";
     return {
-      status: resolve(msg("Switching to {name}…", { name: to })),
+      status: resolve(msg`Switching to ${{ name: to }}…`),
       tone: "busy",
       action: null,
       menu: [],
@@ -141,12 +141,9 @@ export function accountRowModel(input: {
       return {
         status: exhausted.resetsAt
           ? resolve(
-              msg("In use · out of usage, {window} resets {time}", {
-                window: exhausted.label,
-                time: input.formatTime(exhausted.resetsAt),
-              }),
+              msg`In use · out of usage, ${{ window: exhausted.label }} resets ${{ time: input.formatTime(exhausted.resetsAt) }}`,
             )
-          : resolve(msg("In use · out of usage, {window}", { window: exhausted.label })),
+          : resolve(msg`In use · out of usage, ${{ window: exhausted.label }}`),
         tone: "warning",
         action: null,
         menu: ending(activeMenu),
@@ -158,10 +155,7 @@ export function accountRowModel(input: {
       status:
         input.workingThreads > 0
           ? resolve(
-              msg(
-                "{count, plural, one {In use · {count} thread working} other {In use · {count} threads working}}",
-                { count: input.workingThreads },
-              ),
+              msg`${plural({ count: input.workingThreads }, { one: part`In use · ${{ count: input.workingThreads }} thread working`, other: part`In use · ${{ count: input.workingThreads }} threads working` })}`,
             )
           : resolve(msg("In use")),
       tone: "plain",
@@ -173,9 +167,7 @@ export function accountRowModel(input: {
   }
   if (account.state === "error") {
     return {
-      status: resolve(
-        msg("Something went wrong: {message}", { message: account.stateMessage ?? "" }),
-      ),
+      status: resolve(msg`Something went wrong: ${{ message: account.stateMessage ?? "" }}`),
       tone: "error",
       action: null,
       menu: [
@@ -212,14 +204,11 @@ export function accountRowModel(input: {
   const status = exhausted
     ? exhausted.resetsAt
       ? resolve(
-          msg("Out of usage · {window} resets {time}", {
-            window: exhausted.label,
-            time: input.formatTime(exhausted.resetsAt),
-          }),
+          msg`Out of usage · ${{ window: exhausted.label }} resets ${{ time: input.formatTime(exhausted.resetsAt) }}`,
         )
-      : resolve(msg("Out of usage · {window}", { window: exhausted.label }))
+      : resolve(msg`Out of usage · ${{ window: exhausted.label }}`)
     : account.usageError
-      ? resolve(msg("Couldn't check usage: {error}", { error: account.usageError }))
+      ? resolve(msg`Couldn't check usage: ${{ error: account.usageError }}`)
       : !account.usageLimits
         ? resolve(msg("Usage not checked yet"))
         : resolve(msg("Ready"));
@@ -245,17 +234,14 @@ export function switchConfirmLines(input: {
   }>;
   readonly now: number;
   readonly formatTime: (iso: string) => string;
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }): ReadonlyArray<string> {
   const resolve = input.resolve ?? mFallback;
   const lines: string[] = [];
   if (input.workingThreads > 0) {
     lines.push(
       resolve(
-        msg(
-          "{count, plural, one {{count} Claude thread is working. It finishes its current step, then continues on {name}.} other {{count} Claude threads are working. Each finishes its current step, then continues on {name}.}}",
-          { count: input.workingThreads, name: input.target.name },
-        ),
+        msg`${plural({ count: input.workingThreads }, { one: part`${{ count: input.workingThreads }} Claude thread is working. It finishes its current step, then continues on ${{ name: input.target.name }}.`, other: part`${{ count: input.workingThreads }} Claude threads are working. Each finishes its current step, then continues on ${{ name: input.target.name }}.` })}`,
       ),
     );
   }
@@ -264,10 +250,7 @@ export function switchConfirmLines(input: {
     if (models && !models.includes(model.id)) {
       lines.push(
         resolve(
-          msg(
-            "{count, plural, one {{name} can't use {model}. {count} thread that uses it will stop with an error.} other {{name} can't use {model}. {count} threads that use it will stop with an error.}}",
-            { count: model.threads, name: input.target.name, model: model.name },
-          ),
+          msg`${plural({ count: model.threads }, { one: part`${{ name: input.target.name }} can't use ${{ model: model.name }}. ${{ count: model.threads }} thread that uses it will stop with an error.`, other: part`${{ name: input.target.name }} can't use ${{ model: model.name }}. ${{ count: model.threads }} threads that use it will stop with an error.` })}`,
         ),
       );
     }
@@ -276,10 +259,7 @@ export function switchConfirmLines(input: {
   if (exhausted?.resetsAt) {
     lines.push(
       resolve(
-        msg("{name} is out of usage until {time}.", {
-          name: input.target.name,
-          time: input.formatTime(exhausted.resetsAt),
-        }),
+        msg`${{ name: input.target.name }} is out of usage until ${{ time: input.formatTime(exhausted.resetsAt) }}.`,
       ),
     );
   }
@@ -299,7 +279,7 @@ const ACCOUNT_MENU_LABELS: Record<AccountMenuItem, string> = {
   remove: msg("Remove…"),
 };
 
-export const accountMenuLabel = (item: AccountMenuItem, resolve: MFunctionType = mFallback) =>
+export const accountMenuLabel = (item: AccountMenuItem, resolve: M = mFallback) =>
   resolve(ACCOUNT_MENU_LABELS[item]);
 
 /** "From → To" of a history entry; a first sign-in has no "from". */
@@ -311,14 +291,12 @@ export const switchAccountsText = (
 export function autoSwitchStatusText(
   snapshot: ProviderAccountsSnapshot,
   formatTime: (iso: string) => string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const { autoSwitch } = snapshot;
   if (autoSwitch.blockedReason === "paused" && autoSwitch.pausedUntil) {
     return resolve(
-      msg("Automatic switching paused until {time}: 5 switches in an hour.", {
-        time: formatTime(autoSwitch.pausedUntil),
-      }),
+      msg`Automatic switching paused until ${{ time: formatTime(autoSwitch.pausedUntil) }}: 5 switches in an hour.`,
     );
   }
   const ready = snapshot.accounts.filter((account) => account.state === "ready").length;
@@ -327,7 +305,7 @@ export function autoSwitchStatusText(
   }
   const next = snapshot.accounts.find((account) => account.id === autoSwitch.targetId);
   return next
-    ? resolve(msg("Next: {name}.", { name: next.name }))
+    ? resolve(msg`Next: ${{ name: next.name }}.`)
     : resolve(msg("No other account has room left."));
 }
 
@@ -335,12 +313,12 @@ export function autoSwitchStatusText(
 export function switchReasonText(
   entry: ProviderAccountSwitchEntry,
   ownClientId: string | null,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const reason =
     entry.reason === "usage_limit"
       ? entry.window
-        ? resolve(msg("out of usage: {window}", { window: entry.window }))
+        ? resolve(msg`out of usage: ${{ window: entry.window }}`)
         : resolve(msg("out of usage"))
       : entry.reason === "sign_in"
         ? resolve(msg("new sign-in"))
@@ -382,7 +360,7 @@ const MCP_MENU_LABELS: Record<McpMenuItem, string> = {
   remove: msg("Remove…"),
 };
 
-export const mcpMenuLabel = (item: McpMenuItem, resolve: MFunctionType = mFallback) =>
+export const mcpMenuLabel = (item: McpMenuItem, resolve: M = mFallback) =>
   resolve(MCP_MENU_LABELS[item]);
 
 export interface McpRowModel {
@@ -398,19 +376,17 @@ export function mcpServerRowModel(input: {
   readonly server: ProviderMcpServer;
   readonly projectPicked: boolean;
   readonly signingIn: boolean;
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }): McpRowModel {
   const { server } = input;
   const resolve = input.resolve ?? mFallback;
   const managedReason =
     server.scope === "plugin"
       ? resolve(
-          msg("Comes from the plugin {plugin}. Turn the plugin off in Claude to remove it.", {
-            plugin: server.scopeDetail ?? "",
-          }),
+          msg`Comes from the plugin ${{ plugin: server.scopeDetail ?? "" }}. Turn the plugin off in Claude to remove it.`,
         )
       : server.scope === "claudeai"
-        ? resolve(msg("Managed on claude.ai for {name}.", { name: server.scopeDetail ?? "" }))
+        ? resolve(msg`Managed on claude.ai for ${{ name: server.scopeDetail ?? "" }}.`)
         : server.scope === "managed"
           ? resolve(msg("Set by your organization."))
           : null;
@@ -432,9 +408,7 @@ export function mcpServerRowModel(input: {
       const count = server.tools?.length ?? 0;
       return {
         status: resolve(
-          msg("{count, plural, one {Connected · {count} tool} other {Connected · {count} tools}}", {
-            count,
-          }),
+          msg`${plural({ count }, { one: part`Connected · ${{ count }} tool`, other: part`Connected · ${{ count }} tools` })}`,
         ),
         tone: "success",
         action: null,
@@ -460,7 +434,7 @@ export function mcpServerRowModel(input: {
       };
     case "failed":
       return {
-        status: resolve(msg("Couldn't connect: {error}", { error: server.error ?? "" })),
+        status: resolve(msg`Couldn't connect: ${{ error: server.error ?? "" }}`),
         tone: "error",
         action: "retry",
         menu: ["check", ...edit, "copy", ...remove],
@@ -497,7 +471,7 @@ export type McpGroupId = ReturnType<typeof mcpServerGroups>[number]["id"];
 export function mcpGroupTitle(
   id: McpGroupId,
   activeAccountName: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   switch (id) {
     case "project":
@@ -507,7 +481,7 @@ export function mcpGroupTitle(
     case "plugin":
       return resolve(msg("From plugins"));
     case "claudeai":
-      return resolve(msg("From claude.ai · {name}", { name: activeAccountName }));
+      return resolve(msg`From claude.ai · ${{ name: activeAccountName }}`);
     case "managed":
       return resolve(msg("Set by your organization"));
     case "other":

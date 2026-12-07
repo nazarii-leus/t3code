@@ -70,7 +70,7 @@ export function useClaudeAccountSwitch() {
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     Dialog.alert(
-      gt("Couldn't switch the Claude account"),
+      gt`Couldn't switch the Claude account`,
       failure instanceof Error ? (errorDisplayMessage(failure, m) ?? failure.message) : undefined,
     );
   }
@@ -97,10 +97,10 @@ export function useClaudeAccountSwitch() {
       return;
     }
     Dialog.confirm({
-      title: gt("Switch Claude to {name}?", { name: target.account.name }),
+      title: gt`Switch Claude to ${{ name: target.account.name }}?`,
       message: lines.join("\n\n"),
-      cancelText: gt("Cancel"),
-      confirmText: gt("Switch"),
+      cancelText: gt`Cancel`,
+      confirmText: gt`Switch`,
       onConfirm: () => void doSwitch(target),
     });
   }

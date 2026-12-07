@@ -88,7 +88,7 @@ export function SettingsClaudeAccountsRouteScreen({
     .find((group) => group.key === selectedProjectKey)
     ?.members.find((member) => member.project.environmentId === environmentId)?.project;
   return (
-    <SettingsScreen title={gt("Claude")}>
+    <SettingsScreen title={gt`Claude`}>
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -134,7 +134,7 @@ function useRunner() {
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : gt("Something went wrong. Try again."),
+          : gt`Something went wrong. Try again.`,
       );
     }
     return false;
@@ -200,10 +200,10 @@ function AccountsSection({
         );
       case "rename":
         return Dialog.prompt({
-          title: gt("Rename {name}", { name: account.name }),
+          title: gt`Rename ${{ name: account.name }}`,
           initialValue: account.name,
-          cancelText: gt("Cancel"),
-          confirmText: gt("Save"),
+          cancelText: gt`Cancel`,
+          confirmText: gt`Save`,
           onConfirm: (value) => {
             const name = value.trim();
             if (name && name !== account.name) {
@@ -216,25 +216,19 @@ function AccountsSection({
         return;
       case "sign-out":
         return Dialog.confirm({
-          title: gt("Sign out?"),
-          message: gt(
-            "Sign out of Claude on {environment}? This stops running threads that share this sign-in. Thread history is kept.",
-            { environment: environmentId },
-          ),
-          cancelText: gt("Cancel"),
-          confirmText: gt("Sign out"),
+          title: gt`Sign out?`,
+          message: gt`Sign out of Claude on ${{ environment: environmentId }}? This stops running threads that share this sign-in. Thread history is kept.`,
+          cancelText: gt`Cancel`,
+          confirmText: gt`Sign out`,
           destructive: true,
           onConfirm: () => void run(() => logout({ environmentId, input: { instanceId } })),
         });
       case "remove":
         return Dialog.confirm({
-          title: gt("Remove {name}?", { name: account.name }),
-          message: gt(
-            "Remove {name} from T3? T3 signs it out on this computer. Threads and their history stay.",
-            { name: account.name },
-          ),
-          cancelText: gt("Cancel"),
-          confirmText: gt("Remove"),
+          title: gt`Remove ${{ name: account.name }}?`,
+          message: gt`Remove ${{ name: account.name }} from T3? T3 signs it out on this computer. Threads and their history stay.`,
+          cancelText: gt`Cancel`,
+          confirmText: gt`Remove`,
           destructive: true,
           onConfirm: () => void run(() => remove(target)),
         });
@@ -243,22 +237,17 @@ function AccountsSection({
 
   const banner =
     snapshot.lastError !== null
-      ? gt("The last switch failed: {reason}. {name} is still active.", {
-          reason: snapshot.lastError.message,
-          name: activeAccount?.name ?? "",
-        })
+      ? gt`The last switch failed: ${{ reason: snapshot.lastError.message }}. ${{ name: activeAccount?.name ?? "" }} is still active.`
       : !activeAccount && snapshot.accounts.length > 0
-        ? gt(
-            "No account is active, so Claude threads can't run. Use one of your accounts or sign in.",
-          )
+        ? gt`No account is active, so Claude threads can't run. Use one of your accounts or sign in.`
         : snapshot.switching && snapshot.switching.initiatorClientId !== mobileAccountsClientId
-          ? gt("Switching to {name}…", { name: nameOf(snapshot.switching.toId) })
+          ? gt`Switching to ${{ name: nameOf(snapshot.switching.toId) }}…`
           : null;
   const autoSwitchStatus = autoSwitchStatusText(snapshot, formatAccountTime, m);
 
   return (
     <>
-      <SettingsSection title={gt("Accounts")}>
+      <SettingsSection title={gt`Accounts`}>
         <Text className="px-4 pt-3 text-sm text-foreground-muted">
           <T>
             One account is active at a time. It runs every Claude thread and Claude in terminals on
@@ -290,11 +279,11 @@ function AccountsSection({
           });
           const actionLabel =
             model.action === "use"
-              ? gt("Use")
+              ? gt`Use`
               : model.action === "sign-in"
-                ? gt("Sign in")
+                ? gt`Sign in`
                 : model.action === "sign-in-again"
-                  ? gt("Sign in again")
+                  ? gt`Sign in again`
                   : null;
           const menuActions: MenuAction[] = model.menu.map((item) => ({
             id: item,
@@ -304,7 +293,7 @@ function AccountsSection({
               disabled: item === "use" && snapshot.switching !== null,
             },
           }));
-          const subtitle = [account.active ? gt("Active") : null, account.plan, model.status]
+          const subtitle = [account.active ? gt`Active` : null, account.plan, model.status]
             .filter(Boolean)
             .join(" · ");
           return (
@@ -344,7 +333,7 @@ function AccountsSection({
                   <Menu
                     accessible
                     accessibilityRole="button"
-                    accessibilityLabel={gt("{name} options", { name: account.name })}
+                    accessibilityLabel={gt`${{ name: account.name }} options`}
                     title={account.name}
                     actions={menuActions}
                     onPressAction={({ nativeEvent }) =>
@@ -353,7 +342,7 @@ function AccountsSection({
                   >
                     <ControlPill
                       icon="ellipsis"
-                      accessibilityLabel={gt("{name} options", { name: account.name })}
+                      accessibilityLabel={gt`${{ name: account.name }} options`}
                     />
                   </Menu>
                 ) : null}
@@ -377,10 +366,8 @@ function AccountsSection({
           <View className="border-t border-border-subtle">
             <ListActionRow
               icon="plus"
-              label={gt("Add account")}
-              description={gt(
-                "Claude's page signs in the account your browser is using. To add a different account, open the link in a private window.",
-              )}
+              label={gt`Add account`}
+              description={gt`Claude's page signs in the account your browser is using. To add a different account, open the link in a private window.`}
               disabled={flowActive}
               onPress={() => signIn(PROVIDER_ACCOUNT_ADD_METHOD_ID)}
             />
@@ -397,13 +384,11 @@ function AccountsSection({
           </Text>
         ) : null}
       </SettingsSection>
-      <SettingsSection title={gt("Switch accounts at usage limits")}>
+      <SettingsSection title={gt`Switch accounts at usage limits`}>
         <SettingsSwitchRow
           icon="arrow.left.arrow.right"
-          label={gt("Switch accounts at usage limits")}
-          subtitle={gt(
-            "When the active account runs out of usage, T3 moves every Claude thread to another signed-in account with room left and continues the stopped threads. This setting also applies to other providers' accounts.",
-          )}
+          label={gt`Switch accounts at usage limits`}
+          subtitle={gt`When the active account runs out of usage, T3 moves every Claude thread to another signed-in account with room left and continues the stopped threads. This setting also applies to other providers' accounts.`}
           value={switchEnabled}
           disabled={!canManage}
           onValueChange={(value) =>
@@ -484,17 +469,17 @@ function SignInFlow({
       {url && active ? (
         <ListActionRow
           icon="globe"
-          label={gt("Open sign-in page")}
+          label={gt`Open sign-in page`}
           onPress={() => void Linking.openURL(url).catch(() => undefined)}
         />
       ) : null}
       {url && active && flowId ? (
         <>
           <TextInput
-            accessibilityLabel={gt("Final localhost URL")}
+            accessibilityLabel={gt`Final localhost URL`}
             className="rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
             placeholderTextColorClassName="accent-foreground-muted"
-            placeholder={gt("Final localhost URL")}
+            placeholder={gt`Final localhost URL`}
             autoCapitalize="none"
             autoCorrect={false}
             value={callback}
@@ -503,14 +488,14 @@ function SignInFlow({
           <View className="flex-row justify-end gap-2">
             <ControlPill
               variant="pill"
-              label={gt("Cancel")}
+              label={gt`Cancel`}
               onPress={() =>
                 void run(() => cancel({ environmentId, input: { instanceId, flowId } }))
               }
             />
             <ControlPill
               variant="primary"
-              label={gt("Continue")}
+              label={gt`Continue`}
               disabled={!callback.trim()}
               onPress={() =>
                 void run(() =>
@@ -655,18 +640,15 @@ function McpSection({
         return;
       case "remove":
         return Dialog.confirm({
-          title: gt("Remove {name}?", { name: server.name }),
+          title: gt`Remove ${{ name: server.name }}?`,
           message:
             server.scope === "project"
-              ? gt(
-                  "It's removed from .mcp.json in {project}. Commit the change to remove it for others.",
-                  { project: project?.name ?? "" },
-                )
+              ? gt`It's removed from .mcp.json in ${{ project: project?.name ?? "" }}. Commit the change to remove it for others.`
               : server.scope === "local"
-                ? gt("It's removed from {project} for you.", { project: project?.name ?? "" })
-                : gt("It's removed from all your projects."),
-          cancelText: gt("Cancel"),
-          confirmText: gt("Remove"),
+                ? gt`It's removed from ${{ project: project?.name ?? "" }} for you.`
+                : gt`It's removed from all your projects.`,
+          cancelText: gt`Cancel`,
+          confirmText: gt`Remove`,
           destructive: true,
           onConfirm: () => void run(() => remove(target(server.key))),
         });
@@ -676,14 +658,14 @@ function McpSection({
   function submit(current: McpDraft) {
     const name = current.name.trim();
     if (current.mode === "add" && !/^[A-Za-z0-9_-]+$/.test(name)) {
-      return Dialog.alert(gt("Add MCP server"), gt("Use only letters, digits, '-' and '_'."));
+      return Dialog.alert(gt`Add MCP server`, gt`Use only letters, digits, '-' and '_'.`);
     }
     const url = URL.parse(current.url.trim());
     if (current.transport !== "stdio" && !(url && /^https?:$/.test(url.protocol))) {
-      return Dialog.alert(gt("Add MCP server"), gt("Enter an http or https URL."));
+      return Dialog.alert(gt`Add MCP server`, gt`Enter an http or https URL.`);
     }
     if (current.transport === "stdio" && !current.command.trim()) {
-      return Dialog.alert(gt("Add MCP server"), gt("Enter a command."));
+      return Dialog.alert(gt`Add MCP server`, gt`Enter a command.`);
     }
     const input: ProviderMcpServerInput =
       current.transport === "stdio"
@@ -715,17 +697,15 @@ function McpSection({
 
   const groups = mcpServerGroups(state?.servers ?? []);
   return (
-    <SettingsSection title={gt("MCP servers")}>
+    <SettingsSection title={gt`MCP servers`}>
       <Text className="px-4 pt-3 text-sm text-foreground-muted">
         {project
-          ? gt("Shared by all accounts. Showing {project} and your own servers.", {
-              project: project.name,
-            })
-          : gt("Shared by all accounts. Pick a project in the settings filter to see its servers.")}
+          ? gt`Shared by all accounts. Showing ${{ project: project.name }} and your own servers.`
+          : gt`Shared by all accounts. Pick a project in the settings filter to see its servers.`}
       </Text>
       {state?.error ? (
         <View className="px-4 pt-3">
-          <Notice message={gt("Couldn't check the servers: {error}", { error: state.error })} />
+          <Notice message={gt`Couldn't check the servers: ${{ error: state.error }}`} />
         </View>
       ) : null}
       {groups.length === 0 ? (
@@ -747,11 +727,11 @@ function McpSection({
             });
             const actionLabel =
               model.action === "sign-in"
-                ? gt("Sign in")
+                ? gt`Sign in`
                 : model.action === "retry"
-                  ? gt("Retry")
+                  ? gt`Retry`
                   : model.action === "turn-on"
-                    ? gt("Turn on")
+                    ? gt`Turn on`
                     : null;
             const actions: MenuAction[] = [
               ...model.menu.map((item) => ({
@@ -806,7 +786,7 @@ function McpSection({
                     <Menu
                       accessible
                       accessibilityRole="button"
-                      accessibilityLabel={gt("{name} options", { name: server.name })}
+                      accessibilityLabel={gt`${{ name: server.name }} options`}
                       title={server.name}
                       actions={actions}
                       onPressAction={({ nativeEvent }) => {
@@ -817,7 +797,7 @@ function McpSection({
                     >
                       <ControlPill
                         icon="ellipsis"
-                        accessibilityLabel={gt("{name} options", { name: server.name })}
+                        accessibilityLabel={gt`${{ name: server.name }} options`}
                       />
                     </Menu>
                   ) : null}
@@ -842,7 +822,7 @@ function McpSection({
       <View className="border-t border-border-subtle">
         <ListActionRow
           icon="arrow.clockwise"
-          label={gt("Check servers")}
+          label={gt`Check servers`}
           loading={state?.checking ?? false}
           onPress={() =>
             void run(() => check({ environmentId, input: { instanceId, projectId, key: null } }))
@@ -864,7 +844,7 @@ function McpSection({
           ) : (
             <ListActionRow
               icon="plus"
-              label={gt("Add server")}
+              label={gt`Add server`}
               onPress={() => setDraft(EMPTY_DRAFT)}
             />
           )}
@@ -929,18 +909,18 @@ function McpForm({
     <View className="gap-2">
       {draft.mode === "add" ? (
         <>
-          {field("name", gt("Name"))}
+          {field("name", gt`Name`)}
           {choice("scope", [
-            { value: "user", label: gt("All your projects") },
+            { value: "user", label: gt`All your projects` },
             ...(project
               ? [
                   {
                     value: "local" as const,
-                    label: gt("{project}, only you", { project: project.name }),
+                    label: gt`${{ project: project.name }}, only you`,
                   },
                   {
                     value: "project" as const,
-                    label: gt("{project}, shared with the team", { project: project.name }),
+                    label: gt`${{ project: project.name }}, shared with the team`,
                   },
                 ]
               : []),
@@ -952,26 +932,26 @@ function McpForm({
         </Text>
       )}
       {choice("transport", [
-        { value: "http", label: gt("Remote (HTTP)") },
-        { value: "sse", label: gt("Remote (SSE)") },
-        { value: "stdio", label: gt("Local command") },
+        { value: "http", label: gt`Remote (HTTP)` },
+        { value: "sse", label: gt`Remote (SSE)` },
+        { value: "stdio", label: gt`Local command` },
       ])}
       {draft.transport === "stdio" ? (
         <>
-          {field("command", gt("Command"))}
-          {field("args", gt("Arguments, one per line"))}
+          {field("command", gt`Command`)}
+          {field("args", gt`Arguments, one per line`)}
         </>
       ) : (
-        field("url", gt("URL"))
+        field("url", gt`URL`)
       )}
       <Text textRole="footnote" className="text-foreground-muted">
         <T>Headers, environment values and sign-in options are set in web or desktop Settings.</T>
       </Text>
       <View className="flex-row justify-end gap-2">
-        <ControlPill variant="pill" label={gt("Cancel")} onPress={onCancel} />
+        <ControlPill variant="pill" label={gt`Cancel`} onPress={onCancel} />
         <ControlPill
           variant="primary"
-          label={draft.mode === "add" ? gt("Add server") : gt("Save")}
+          label={draft.mode === "add" ? gt`Add server` : gt`Save`}
           onPress={() => onSubmit(draft)}
         />
       </View>

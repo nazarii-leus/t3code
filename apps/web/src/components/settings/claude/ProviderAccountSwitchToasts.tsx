@@ -35,7 +35,7 @@ export function startProviderAccountSwitchToasts(router: AnyRouter): () => void 
             }
             const where =
               presentations.size > 1
-                ? m(msg(" on {environment}", { environment: presentation.entry.target.label }))
+                ? m(msg` on ${{ environment: presentation.entry.target.label }}`)
                 : "";
             const openAccounts = () =>
               void router.navigate({
@@ -46,19 +46,16 @@ export function startProviderAccountSwitchToasts(router: AnyRouter): () => void 
             if (entry.reason === "usage_limit") {
               toastManager.add({
                 type: "info",
-                title: `${m(msg("Claude switched to {name}", { name: entry.toName }))}${where}`,
+                title: `${m(msg`Claude switched to ${{ name: entry.toName }}`)}${where}`,
                 description: m(
-                  msg("{name} ran out of usage ({window}).", {
-                    name: entry.fromName ?? "",
-                    window: entry.window ?? "",
-                  }),
+                  msg`${{ name: entry.fromName ?? "" }} ran out of usage (${{ window: entry.window ?? "" }}).`,
                 ),
                 actionProps: { children: m(msg("Accounts")), onClick: openAccounts },
               });
             } else if (entry.reason === "manual") {
               toastManager.add({
                 type: "info",
-                title: `${m(msg("Claude now uses {name}", { name: entry.toName }))}${where}`,
+                title: `${m(msg`Claude now uses ${{ name: entry.toName }}`)}${where}`,
                 description:
                   entry.initiator.kind === "mobile"
                     ? m(msg("From your phone."))

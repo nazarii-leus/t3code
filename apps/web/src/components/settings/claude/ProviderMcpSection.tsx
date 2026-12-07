@@ -19,7 +19,7 @@ import {
   type ProviderMcpServerInput,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   EyeIcon,
   MoreVertical,
@@ -172,7 +172,7 @@ export function ProviderMcpSection({
 
   async function openEdit(server: ProviderMcpServer) {
     const result = await getServer(target(server.key));
-    if (!outcome(result, gt("Couldn't read the server"))) return;
+    if (!outcome(result, gt`Couldn't read the server`)) return;
     const view = result.value;
     setSaveError(null);
     setDraft({
@@ -203,22 +203,16 @@ export function ProviderMcpSection({
   async function onMenu(server: ProviderMcpServer, item: McpMenuItem) {
     switch (item) {
       case "check":
-        return outcome(await check(target(server.key)), gt("Couldn't check the server"));
+        return outcome(await check(target(server.key)), gt`Couldn't check the server`);
       case "reconnect": {
         const result = await reconnect(target(server.key));
-        if (outcome(result, gt("Couldn't reconnect"))) {
+        if (outcome(result, gt`Couldn't reconnect`)) {
           toastManager.add({
             type: "success",
             title:
               result.value.reconnected === 0
-                ? gt("No running threads")
-                : gt(
-                    "{count, plural, one {Reconnected {name} in {count} thread} other {Reconnected {name} in {count} threads}}",
-                    {
-                      count: result.value.reconnected,
-                      name: server.name,
-                    },
-                  ),
+                ? gt`No running threads`
+                : gt`${plural({ count: result.value.reconnected }, { one: part`Reconnected ${{ name: server.name }} in ${{ count: result.value.reconnected }} thread`, other: part`Reconnected ${{ name: server.name }} in ${{ count: result.value.reconnected }} threads` })}`,
           });
         }
         return;
@@ -229,7 +223,7 @@ export function ProviderMcpSection({
             environmentId,
             input: { instanceId, methodId: `${PROVIDER_MCP_METHOD_PREFIX}${server.key}` },
           }),
-          gt("Could not start sign-in"),
+          gt`Could not start sign-in`,
         );
       case "sign-out":
         return outcome(
@@ -237,7 +231,7 @@ export function ProviderMcpSection({
             environmentId,
             input: { instanceId, methodId: `${PROVIDER_MCP_METHOD_PREFIX}${server.key}` },
           }),
-          gt("Couldn't sign out"),
+          gt`Couldn't sign out`,
         );
       case "turn-off":
       case "turn-on":
@@ -248,21 +242,15 @@ export function ProviderMcpSection({
               environmentId,
               input: { instanceId, projectId, key: server.key, enabled: item === "turn-on" },
             }),
-            gt("Couldn't change the server"),
+            gt`Couldn't change the server`,
           )
         ) {
           toastManager.add({
             type: "success",
             title:
               item === "turn-on"
-                ? gt("{name} is on in {project}", {
-                    name: server.name,
-                    project: project?.name ?? "",
-                  })
-                : gt("{name} is off in {project}", {
-                    name: server.name,
-                    project: project?.name ?? "",
-                  }),
+                ? gt`${{ name: server.name }} is on in ${{ project: project?.name ?? "" }}`
+                : gt`${{ name: server.name }} is off in ${{ project: project?.name ?? "" }}`,
           });
         }
         return;
@@ -270,33 +258,24 @@ export function ProviderMcpSection({
         return openEdit(server);
       case "copy":
         await writeTextToClipboard(server.target);
-        toastManager.add({ type: "success", title: gt("Address copied") });
+        toastManager.add({ type: "success", title: gt`Address copied` });
         return;
       case "remove": {
         const where =
           server.scope === "project"
-            ? gt(
-                "Remove {name}? It's removed from .mcp.json in {project}. Commit the change to remove it for others.",
-                {
-                  name: server.name,
-                  project: project?.name ?? "",
-                },
-              )
+            ? gt`Remove ${{ name: server.name }}? It's removed from .mcp.json in ${{ project: project?.name ?? "" }}. Commit the change to remove it for others.`
             : server.scope === "local"
-              ? gt("Remove {name}? It's removed from {project} for you.", {
-                  name: server.name,
-                  project: project?.name ?? "",
-                })
-              : gt("Remove {name}? It's removed from all your projects.", { name: server.name });
-        const message = server.signedIn ? `${where} ${gt("Its sign-in is deleted too.")}` : where;
+              ? gt`Remove ${{ name: server.name }}? It's removed from ${{ project: project?.name ?? "" }} for you.`
+              : gt`Remove ${{ name: server.name }}? It's removed from all your projects.`;
+        const message = server.signedIn ? `${where} ${gt`Its sign-in is deleted too.`}` : where;
         const confirmed = await ensureLocalApi().dialogs.confirm(message, {
           variant: "destructive",
         });
         if (
           confirmed &&
-          (await outcome(await remove(target(server.key)), gt("Couldn't remove the server")))
+          (await outcome(await remove(target(server.key)), gt`Couldn't remove the server`))
         ) {
-          toastManager.add({ type: "success", title: gt("Removed {name}", { name: server.name }) });
+          toastManager.add({ type: "success", title: gt`Removed ${{ name: server.name }}` });
         }
         return;
       }
@@ -307,22 +286,21 @@ export function ProviderMcpSection({
 
   function validate(current: Draft) {
     if (current.mode === "add") {
-      if (!current.name.trim()) return gt("Enter a name.");
-      if (!NAME.test(current.name.trim())) return gt("Use only letters, digits, '-' and '_'.");
+      if (!current.name.trim()) return gt`Enter a name.`;
+      if (!NAME.test(current.name.trim())) return gt`Use only letters, digits, '-' and '_'.`;
       if (
         state?.servers.some(
           (server) => server.name === current.name.trim() && server.scope === current.scope,
         )
       ) {
-        return gt("{name} already exists here.", { name: current.name.trim() });
+        return gt`${{ name: current.name.trim() }} already exists here.`;
       }
     }
-    if (current.transport === "stdio")
-      return current.command.trim() ? null : gt("Enter a command.");
+    if (current.transport === "stdio") return current.command.trim() ? null : gt`Enter a command.`;
     const url = URL.parse(current.url.trim());
     return url && (url.protocol === "http:" || url.protocol === "https:")
       ? null
-      : gt("Enter an http or https URL.");
+      : gt`Enter an http or https URL.`;
   }
 
   async function submit() {
@@ -377,14 +355,14 @@ export function ProviderMcpSection({
         type: "success",
         title:
           draft.mode === "add"
-            ? gt("Added {name}", { name: input.name })
-            : gt("Saved {name}", { name: input.name }),
+            ? gt`Added ${{ name: input.name }}`
+            : gt`Saved ${{ name: input.name }}`,
       });
       setDraft(null);
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setSaveError(
-        failure instanceof Error ? failure.message : gt("Claude couldn't save the server."),
+        failure instanceof Error ? failure.message : gt`Claude couldn't save the server.`,
       );
     }
   }
@@ -406,7 +384,7 @@ export function ProviderMcpSection({
   return (
     <SettingsSection
       id="claude-mcp-servers"
-      title={gt("MCP servers")}
+      title={gt`MCP servers`}
       headerAction={
         <div className="flex items-center gap-1">
           <Button
@@ -416,16 +394,16 @@ export function ProviderMcpSection({
             onClick={async () =>
               outcome(
                 await check({ environmentId, input: { instanceId, projectId, key: null } }),
-                gt("Couldn't check the servers"),
+                gt`Couldn't check the servers`,
               )
             }
           >
             {state?.checking ? <Spinner size="xs" /> : <RefreshCwIcon />}
             {state?.checking
-              ? gt("Checking…")
+              ? gt`Checking…`
               : checkedAt
-                ? gt("Checked {time}", { time: checkedAt })
-                : gt("Not checked yet")}
+                ? gt`Checked ${{ time: checkedAt }}`
+                : gt`Not checked yet`}
           </Button>
           {readOnly ? null : (
             <Button
@@ -446,14 +424,12 @@ export function ProviderMcpSection({
           Reconnect applies a sign-in to them now.
         </T>{" "}
         {project
-          ? gt("Showing {project} and your own servers.", { project: project.name })
-          : gt("Pick a project at the top of Settings to see its servers.")}
+          ? gt`Showing ${{ project: project.name }} and your own servers.`
+          : gt`Pick a project at the top of Settings to see its servers.`}
       </p>
       {state?.error ? (
         <Alert variant="warning" className="mx-3 mb-2">
-          <AlertTitle>
-            {gt("Couldn't check the servers: {error}", { error: state.error })}
-          </AlertTitle>
+          <AlertTitle>{gt`Couldn't check the servers: ${{ error: state.error }}`}</AlertTitle>
           <AlertAction>
             <Button
               size="xs"
@@ -461,7 +437,7 @@ export function ProviderMcpSection({
               onClick={async () =>
                 outcome(
                   await check({ environmentId, input: { instanceId, projectId, key: null } }),
-                  gt("Couldn't check the servers"),
+                  gt`Couldn't check the servers`,
                 )
               }
             >
@@ -503,13 +479,13 @@ export function ProviderMcpSection({
                 const dot = toneDot[model.tone];
                 const actionLabel =
                   model.action === "sign-in"
-                    ? gt("Sign in")
+                    ? gt`Sign in`
                     : model.action === "retry"
-                      ? gt("Retry")
+                      ? gt`Retry`
                       : model.action === "turn-on"
-                        ? gt("Turn on")
+                        ? gt`Turn on`
                         : model.action === "cancel"
-                          ? gt("Cancel")
+                          ? gt`Cancel`
                           : null;
                 const toolsOpen = openTools.has(server.key);
                 const tools = server.tools ?? [];
@@ -582,7 +558,7 @@ export function ProviderMcpSection({
                         ) : null}
                         {server.envNames.length > 0 ? (
                           <span className="font-mono text-2xs">
-                            · {gt("env: {names}", { names: server.envNames.join(", ") })}
+                            · {gt`env: ${{ names: server.envNames.join(", ") }}`}
                           </span>
                         ) : null}
                       </div>
@@ -595,11 +571,11 @@ export function ProviderMcpSection({
                             >
                               {tool.name}
                               {tool.readOnly ? (
-                                <EyeIcon aria-label={gt("Read-only")} className="size-3" />
+                                <EyeIcon aria-label={gt`Read-only`} className="size-3" />
                               ) : null}
                               {tool.destructive ? (
                                 <TriangleAlertIcon
-                                  aria-label={gt("Can change or delete data")}
+                                  aria-label={gt`Can change or delete data`}
                                   className="size-3 text-warning"
                                 />
                               ) : null}
@@ -653,7 +629,7 @@ export function ProviderMcpSection({
                               <Button
                                 size="icon-xs"
                                 variant="ghost-muted"
-                                aria-label={gt("{name} options", { name: server.name })}
+                                aria-label={gt`${{ name: server.name }} options`}
                               />
                             }
                           >
@@ -722,9 +698,7 @@ export function ProviderMcpSection({
             >
               <DialogHeader>
                 <DialogTitle>
-                  {draft.mode === "add"
-                    ? gt("Add MCP server")
-                    : gt("Edit {name}", { name: draft.name })}
+                  {draft.mode === "add" ? gt`Add MCP server` : gt`Edit ${{ name: draft.name }}`}
                 </DialogTitle>
                 <DialogDescription>
                   <T>Claude keeps it in its own settings. Threads started after this use it.</T>
@@ -764,15 +738,15 @@ export function ProviderMcpSection({
                         <SelectValue />
                       </SelectTrigger>
                       <SelectPopup>
-                        <SelectItem value="user">{gt("All your projects")}</SelectItem>
+                        <SelectItem value="user">{gt`All your projects`}</SelectItem>
                         {project ? (
                           <SelectItem value="local">
-                            {gt("{project}, only you", { project: project.name })}
+                            {gt`${{ project: project.name }}, only you`}
                           </SelectItem>
                         ) : null}
                         {project ? (
                           <SelectItem value="project">
-                            {gt("{project}, shared with the team", { project: project.name })}
+                            {gt`${{ project: project.name }}, shared with the team`}
                           </SelectItem>
                         ) : null}
                       </SelectPopup>
@@ -792,9 +766,9 @@ export function ProviderMcpSection({
                     value[0] && setDraft({ ...draft, transport: value[0] as Draft["transport"] })
                   }
                 >
-                  <ToggleGroupItem value="http">{gt("Remote (HTTP)")}</ToggleGroupItem>
-                  <ToggleGroupItem value="sse">{gt("Remote (SSE)")}</ToggleGroupItem>
-                  <ToggleGroupItem value="stdio">{gt("Local command")}</ToggleGroupItem>
+                  <ToggleGroupItem value="http">{gt`Remote (HTTP)`}</ToggleGroupItem>
+                  <ToggleGroupItem value="sse">{gt`Remote (SSE)`}</ToggleGroupItem>
+                  <ToggleGroupItem value="stdio">{gt`Local command`}</ToggleGroupItem>
                 </ToggleGroup>
                 {draft.transport === "stdio" ? (
                   <>
@@ -803,9 +777,9 @@ export function ProviderMcpSection({
                         <T>Command</T>
                       </span>
                       <Input
-                        placeholder={gt("npx my-mcp-server", {
-                          $context: "example command; keep the command as is",
-                        })}
+                        placeholder={gt({
+                          context: "example command; keep the command as is",
+                        })`npx my-mcp-server`}
                         value={draft.command}
                         onChange={(event) => setDraft({ ...draft, command: event.target.value })}
                       />
@@ -820,8 +794,8 @@ export function ProviderMcpSection({
                       />
                     </label>
                     <PairRows
-                      label={gt("Environment variables")}
-                      addLabel={gt("Add variable")}
+                      label={gt`Environment variables`}
+                      addLabel={gt`Add variable`}
                       rows={draft.env}
                       onChange={(env) => setDraft({ ...draft, env })}
                     />
@@ -839,8 +813,8 @@ export function ProviderMcpSection({
                       />
                     </label>
                     <PairRows
-                      label={gt("Headers")}
-                      addLabel={gt("Add header")}
+                      label={gt`Headers`}
+                      addLabel={gt`Add header`}
                       rows={draft.headers}
                       onChange={(headers) => setDraft({ ...draft, headers })}
                     />
@@ -854,7 +828,7 @@ export function ProviderMcpSection({
                       <CollapsiblePanel>
                         <div className="grid gap-2 pt-2">
                           <Input
-                            placeholder={gt("Client ID")}
+                            placeholder={gt`Client ID`}
                             value={draft.clientId}
                             onChange={(event) =>
                               setDraft({ ...draft, clientId: event.target.value })
@@ -862,14 +836,14 @@ export function ProviderMcpSection({
                           />
                           <SecretInput
                             value={draft.clientSecret}
-                            placeholder={gt("Client secret")}
+                            placeholder={gt`Client secret`}
                             onChange={(event) =>
                               setDraft({ ...draft, clientSecret: event.target.value })
                             }
                           />
                           <Input
                             inputMode="numeric"
-                            placeholder={gt("Callback port")}
+                            placeholder={gt`Callback port`}
                             value={draft.callbackPort}
                             onChange={(event) =>
                               setDraft({ ...draft, callbackPort: event.target.value })
@@ -890,7 +864,7 @@ export function ProviderMcpSection({
                 ) : null}
                 {saveError ? (
                   <Alert variant="error" role="alert">
-                    {gt("Claude couldn't save the server: {message}", { message: saveError })}
+                    {gt`Claude couldn't save the server: ${{ message: saveError }}`}
                   </Alert>
                 ) : null}
               </div>
@@ -899,7 +873,7 @@ export function ProviderMcpSection({
                   <T>Cancel</T>
                 </Button>
                 <Button type="submit" disabled={saving}>
-                  {saving ? gt("Saving…") : draft.mode === "add" ? gt("Add server") : gt("Save")}
+                  {saving ? gt`Saving…` : draft.mode === "add" ? gt`Add server` : gt`Save`}
                 </Button>
               </DialogFooter>
             </form>
@@ -932,7 +906,7 @@ function PairRows({
         >
           <Input
             value={row.name}
-            placeholder={gt("Name")}
+            placeholder={gt`Name`}
             onChange={(event) =>
               onChange(
                 rows.map((other, at) =>
@@ -944,9 +918,7 @@ function PairRows({
           <SecretInput
             value={row.value}
             configured={row.stored && !row.value}
-            placeholder={
-              row.stored ? gt("Stored secret, enter a new value to replace") : gt("Value")
-            }
+            placeholder={row.stored ? gt`Stored secret, enter a new value to replace` : gt`Value`}
             onChange={(event) =>
               onChange(
                 rows.map((other, at) =>
@@ -959,7 +931,7 @@ function PairRows({
             type="button"
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Remove {name}", { name: row.name || label })}
+            aria-label={gt`Remove ${{ name: row.name || label }}`}
             onClick={() => onChange(rows.filter((_, at) => at !== index))}
           >
             <XIcon />

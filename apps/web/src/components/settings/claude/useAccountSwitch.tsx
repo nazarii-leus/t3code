@@ -98,10 +98,10 @@ export function useAccountSwitch() {
         ...(providerAccountsClientId ? { clientId: providerAccountsClientId } : {}),
       },
     });
-    if (commandSucceeded(result, gt("Couldn't switch the Claude account"), m)) {
+    if (commandSucceeded(result, gt`Couldn't switch the Claude account`, m)) {
       toastManager.add({
         type: "success",
-        title: gt("Claude now uses {name}", { name: account.name }),
+        title: gt`Claude now uses ${{ name: account.name }}`,
       });
     }
   }
@@ -132,7 +132,7 @@ export function useAccountSwitch() {
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {gt("Switch Claude to {name}?", { name: confirm?.target.account.name ?? "" })}
+            {gt`Switch Claude to ${{ name: confirm?.target.account.name ?? "" }}?`}
           </AlertDialogTitle>
           <AlertDialogDescription render={<div className="grid gap-2" />}>
             {confirm?.lines.map((line) => (

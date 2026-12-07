@@ -30,7 +30,7 @@ export function ComposerUsageLimits({
   const accountSwitch = useClaudeAccountSwitch();
   const close = (
     <Pressable
-      accessibilityLabel={gt("Dismiss usage limits")}
+      accessibilityLabel={gt`Dismiss usage limits`}
       accessibilityRole="button"
       hitSlop={12}
       onPress={onClose}
@@ -63,8 +63,8 @@ export function ComposerUsageLimits({
             provider && switchTarget ? (
               <ControlPill
                 variant="pill"
-                label={gt("Use")}
-                accessibilityLabel={gt("Use {name}", { name: switchTarget.name })}
+                label={gt`Use`}
+                accessibilityLabel={gt`Use ${{ name: switchTarget.name }}`}
                 disabled={provider.accounts?.switching != null}
                 onPress={() =>
                   accountSwitch.requestSwitch({ environmentId, provider, account: switchTarget })
@@ -91,7 +91,7 @@ export function ComposerUsageLimits({
               }
               detail={
                 account.providerAccount?.active
-                  ? [account.plan, gt("Active")].filter(Boolean).join(" · ")
+                  ? [account.plan, gt`Active`].filter(Boolean).join(" · ")
                   : account.plan
               }
               limits={account.limits}

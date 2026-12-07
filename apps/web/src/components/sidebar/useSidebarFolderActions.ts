@@ -74,11 +74,11 @@ export function useSidebarFolderActions(input: {
   const sortChoices = (sort: SidebarFolderSort): ContextMenuItem<`sort:${SidebarFolderSort}`>[] =>
     (
       [
-        ["state", gt("State"), gt("needs you first")],
-        ["activity", gt("Last activity"), gt("latest first")],
-        ["created", gt("Created"), gt("newest first")],
-        ["title", gt("Title"), gt("A to Z")],
-        ["manual", gt("My order"), gt("drag to arrange")],
+        ["state", gt`State`, gt`needs you first`],
+        ["activity", gt`Last activity`, gt`latest first`],
+        ["created", gt`Created`, gt`newest first`],
+        ["title", gt`Title`, gt`A to Z`],
+        ["manual", gt`My order`, gt`drag to arrange`],
       ] as const
     ).map(([value, label, detail]) => ({
       id: `sort:${value}` as const,
@@ -114,11 +114,8 @@ export function useSidebarFolderActions(input: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not move {failed} of {total} threads", {
-            failed,
-            total: moves.length,
-          }),
-          description: gt("The others moved. Try again when the connection is back."),
+          title: gt`Could not move ${{ failed }} of ${{ total: moves.length }} threads`,
+          description: gt`The others moved. Try again when the connection is back.`,
         }),
       );
     }
@@ -160,10 +157,8 @@ export function useSidebarFolderActions(input: {
   const refuseName = () =>
     toastManager.add({
       type: "warning",
-      title: gt("Folder name not used"),
-      description: gt(
-        "A name has 1 to 60 characters. Folders go two levels deep: Top, or Top/Sub for a new folder.",
-      ),
+      title: gt`Folder name not used`,
+      description: gt`A name has 1 to 60 characters. Folders go two levels deep: Top, or Top/Sub for a new folder.`,
     });
 
   const startEdit = (target: SidebarFolderEditTarget, value: string) => {
@@ -300,10 +295,10 @@ export function useSidebarFolderActions(input: {
         ok: true,
         label:
           zone === "into"
-            ? gt("Move into {folder}", { folder: name })
+            ? gt`Move into ${{ folder: name }}`
             : zone === "before"
-              ? gt("Place before {folder}", { folder: name })
-              : gt("Place after {folder}", { folder: name }),
+              ? gt`Place before ${{ folder: name }}`
+              : gt`Place after ${{ folder: name }}`,
       };
     }
     const fromName = from.split("/").at(-1) ?? from;
@@ -311,15 +306,15 @@ export function useSidebarFolderActions(input: {
       zone === "into" &&
       (to.includes("/") || knownPaths.some((path) => path.startsWith(`${from}/`)))
     ) {
-      return { ok: false, label: gt("Folders go two levels deep") };
+      return { ok: false, label: gt`Folders go two levels deep` };
     }
     if (zone === "into" && knownPaths.includes(`${to}/${fromName}`)) {
       return {
         ok: false,
-        label: gt("{folder} already has a folder {name}", { folder: name, name: fromName }),
+        label: gt`${{ folder: name }} already has a folder ${{ name: fromName }}`,
       };
     }
-    return { ok: false, label: gt("Cannot go here") };
+    return { ok: false, label: gt`Cannot go here` };
   };
 
   // Where a folder sits among its siblings: the top folders, or its parent's subfolders.
@@ -367,14 +362,14 @@ export function useSidebarFolderActions(input: {
         const otherTops = topPaths.filter((top) => top !== (isTop ? path : parsed.top));
         const items: ContextMenuItem<FolderMenuId>[] = [
           ...(input.onNewThreadInFolder
-            ? [{ id: "new-thread" as const, label: gt("New thread here") }]
+            ? [{ id: "new-thread" as const, label: gt`New thread here` }]
             : []),
           ...(isTop
             ? [
-                { id: "new-subfolder" as const, label: gt("New subfolder…"), disabled: !writable },
+                { id: "new-subfolder" as const, label: gt`New subfolder…`, disabled: !writable },
                 {
                   id: `sort:${sort}` as const,
-                  label: gt("Sort threads by"),
+                  label: gt`Sort threads by`,
                   disabled: !writable,
                   separatorBefore: true,
                   children: sortChoices(sort),
@@ -383,22 +378,22 @@ export function useSidebarFolderActions(input: {
                   ? [
                       {
                         id: "sort-subfolders" as const,
-                        label: gt("Sort subfolders A to Z"),
+                        label: gt`Sort subfolders A to Z`,
                         disabled: !writable,
                       },
                     ]
                   : []),
               ]
             : []),
-          { id: "rename", label: gt("Rename…"), detail: "F2", separatorBefore: true },
+          { id: "rename", label: gt`Rename…`, detail: "F2", separatorBefore: true },
           ...(isTop
             ? [
                 {
                   id: "icon:" as const,
-                  label: gt("Icon"),
+                  label: gt`Icon`,
                   disabled: !writable,
                   children: [
-                    { id: "icon:" as const, label: gt("None"), checked: entry?.icon === undefined },
+                    { id: "icon:" as const, label: gt`None`, checked: entry?.icon === undefined },
                     ...Object.keys(SIDEBAR_FOLDER_ICONS).map((name) => ({
                       id: `icon:${name}` as const,
                       label: name.charAt(0).toUpperCase() + name.slice(1).replaceAll("-", " "),
@@ -410,13 +405,13 @@ export function useSidebarFolderActions(input: {
             : []),
           {
             id: "move-up",
-            label: gt("Move up"),
+            label: gt`Move up`,
             detail: "Alt+↑",
             disabled: !writable || index <= 0,
           },
           {
             id: "move-down",
-            label: gt("Move down"),
+            label: gt`Move down`,
             detail: "Alt+↓",
             disabled: !writable || index < 0 || index >= siblings.length - 1,
           },
@@ -426,7 +421,7 @@ export function useSidebarFolderActions(input: {
               : [
                   {
                     id: "move-into:" as const,
-                    label: gt("Move into"),
+                    label: gt`Move into`,
                     disabled: otherTops.length === 0,
                     children: otherTops.map((top) => ({
                       id: `move-into:${top}` as const,
@@ -437,18 +432,18 @@ export function useSidebarFolderActions(input: {
             : [
                 {
                   id: "move-to" as const,
-                  label: gt("Move to", { $context: "move a subfolder to another folder" }),
+                  label: gt({ context: "move a subfolder to another folder" })`Move to`,
                   children: [
                     ...otherTops.map((top) => ({ id: `move-into:${top}` as const, label: top })),
                     {
                       id: "move-to-top" as const,
-                      label: gt("Top level"),
+                      label: gt`Top level`,
                       separatorBefore: otherTops.length > 0,
                     },
                   ],
                 },
               ]),
-          { id: "remove", label: gt("Remove folder…"), destructive: true, separatorBefore: true },
+          { id: "remove", label: gt`Remove folder…`, destructive: true, separatorBefore: true },
         ];
         const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
         if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -493,9 +488,7 @@ export function useSidebarFolderActions(input: {
             if (
               count > 0 &&
               !(await api.dialogs.confirm(
-                gt('Remove folder "{folder}"? Its threads stay, without a folder.', {
-                  folder: path,
-                }),
+                gt`Remove folder "${{ folder: path }}"? Its threads stay, without a folder.`,
               ))
             ) {
               return;

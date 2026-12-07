@@ -19,7 +19,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { MoreVertical, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -115,7 +115,7 @@ export function ProviderAccountsSection({
     if (methodId === PROVIDER_ACCOUNT_ADD_METHOD_ID) setAddOpen(true);
     await outcome(
       await start({ environmentId, input: { instanceId, methodId } }),
-      gt("Could not start sign-in"),
+      gt`Could not start sign-in`,
     );
   }
 
@@ -127,7 +127,7 @@ export function ProviderAccountsSection({
       case "check-usage":
         return outcome(
           await checkUsage({ environmentId, input: { instanceId, accountId: account.id } }),
-          gt("Couldn't check usage"),
+          gt`Couldn't check usage`,
         );
       case "sign-in":
       case "sign-in-again":
@@ -139,7 +139,7 @@ export function ProviderAccountsSection({
             ...target,
             input: { ...target.input, enabled: item === "auto-switch-on" },
           }),
-          gt("Couldn't change automatic switching"),
+          gt`Couldn't change automatic switching`,
         );
       case "rename":
         setRenameError(null);
@@ -147,38 +147,30 @@ export function ProviderAccountsSection({
       case "copy-email":
         if (account.email) {
           await writeTextToClipboard(account.email);
-          toastManager.add({ type: "success", title: gt("Email copied") });
+          toastManager.add({ type: "success", title: gt`Email copied` });
         }
         return;
       case "sign-out": {
         const confirmed = await ensureLocalApi().dialogs.confirm(
-          gt(
-            "Sign out of Claude on {environment}? This stops running threads that share this sign-in. Thread history is kept.",
-            { environment: environmentLabel },
-          ),
+          gt`Sign out of Claude on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`,
           { variant: "destructive" },
         );
         if (confirmed)
           await outcome(
             await logout({ environmentId, input: { instanceId } }),
-            gt("Couldn't sign out"),
+            gt`Couldn't sign out`,
           );
         return;
       }
       case "remove": {
         const confirmed = await ensureLocalApi().dialogs.confirm(
-          gt(
-            "Remove {name} from T3? T3 signs it out on this computer. Threads and their history stay.",
-            {
-              name: account.name,
-            },
-          ),
+          gt`Remove ${{ name: account.name }} from T3? T3 signs it out on this computer. Threads and their history stay.`,
           { variant: "destructive" },
         );
-        if (confirmed && (await outcome(await remove(target), gt("Couldn't remove the account")))) {
+        if (confirmed && (await outcome(await remove(target), gt`Couldn't remove the account`))) {
           toastManager.add({
             type: "success",
-            title: gt("Removed {name}", { name: account.name }),
+            title: gt`Removed ${{ name: account.name }}`,
           });
         }
         return;
@@ -196,7 +188,7 @@ export function ProviderAccountsSection({
 
   if (!snapshot.supported && snapshot.accounts.length <= 1) {
     return (
-      <SettingsSection id="claude-accounts" title={gt("Accounts")}>
+      <SettingsSection id="claude-accounts" title={gt`Accounts`}>
         <Alert variant="info" className="m-3">
           {snapshot.unsupportedReason}
         </Alert>
@@ -214,7 +206,7 @@ export function ProviderAccountsSection({
   return (
     <SettingsSection
       id="claude-accounts"
-      title={gt("Accounts")}
+      title={gt`Accounts`}
       headerAction={
         <div className="flex items-center gap-1">
           <Button
@@ -225,13 +217,13 @@ export function ProviderAccountsSection({
               setChecking(true);
               await outcome(
                 await checkUsage({ environmentId, input: { instanceId, accountId: null } }),
-                gt("Couldn't check usage"),
+                gt`Couldn't check usage`,
               );
               setChecking(false);
             }}
           >
             {checking ? <Spinner size="xs" /> : <RefreshCwIcon />}
-            {checking ? gt("Checking…") : gt("Check usage")}
+            {checking ? gt`Checking…` : gt`Check usage`}
           </Button>
           {readOnly ? null : (
             <Button
@@ -261,10 +253,7 @@ export function ProviderAccountsSection({
       {snapshot.lastError && dismissedError !== errorKey ? (
         <Alert variant="warning" className="mx-3 mb-2">
           <AlertTitle>
-            {gt("The last switch failed: {reason}. {name} is still active.", {
-              reason: snapshot.lastError.message,
-              name: activeAccount?.name ?? "",
-            })}
+            {gt`The last switch failed: ${{ reason: snapshot.lastError.message }}. ${{ name: activeAccount?.name ?? "" }} is still active.`}
           </AlertTitle>
           <AlertAction>
             <Button size="xs" variant="ghost" onClick={() => setDismissedError(errorKey)}>
@@ -281,7 +270,7 @@ export function ProviderAccountsSection({
       ) : snapshot.switching &&
         snapshot.switching.initiatorClientId !== providerAccountsClientId ? (
         <Alert variant="info" className="mx-3 mb-2">
-          {gt("Switching to {name}…", { name: nameOf(snapshot.switching.toId) })}
+          {gt`Switching to ${{ name: nameOf(snapshot.switching.toId) }}…`}
         </Alert>
       ) : null}
       {snapshot.accounts.length === 0 && !showFlow(PROVIDER_ACCOUNT_ADD_METHOD_ID) && !addOpen ? (
@@ -318,13 +307,13 @@ export function ProviderAccountsSection({
             const dot = toneDot[model.tone];
             const actionLabel =
               model.action === "use"
-                ? gt("Use")
+                ? gt`Use`
                 : model.action === "sign-in"
-                  ? gt("Sign in")
+                  ? gt`Sign in`
                   : model.action === "sign-in-again"
-                    ? gt("Sign in again")
+                    ? gt`Sign in again`
                     : model.action === "cancel"
-                      ? gt("Cancel")
+                      ? gt`Cancel`
                       : null;
             const actionDisabled =
               readOnly ||
@@ -349,7 +338,7 @@ export function ProviderAccountsSection({
                           autoFocus
                           className="w-full max-w-56"
                           maxLength={40}
-                          aria-label={gt("Rename {name}", { name: account.name })}
+                          aria-label={gt`Rename ${{ name: account.name }}`}
                           value={account.name}
                           onCommit={async (next) => {
                             const trimmed = next.trim();
@@ -362,7 +351,7 @@ export function ProviderAccountsSection({
                             else if (!isAtomCommandInterrupted(result)) {
                               const failure = squashAtomCommandFailure(result);
                               setRenameError(
-                                failure instanceof Error ? failure.message : gt("Couldn't rename."),
+                                failure instanceof Error ? failure.message : gt`Couldn't rename.`,
                               );
                             }
                           }}
@@ -405,9 +394,9 @@ export function ProviderAccountsSection({
                       <>
                         <RedactedSensitiveText
                           value={account.email}
-                          ariaLabel={gt("Toggle account email visibility")}
-                          revealTooltip={gt("Click to reveal email")}
-                          hideTooltip={gt("Click to hide email")}
+                          ariaLabel={gt`Toggle account email visibility`}
+                          revealTooltip={gt`Click to reveal email`}
+                          hideTooltip={gt`Click to hide email`}
                           className="max-w-64 truncate"
                         />
                         <span aria-hidden>·</span>
@@ -421,19 +410,12 @@ export function ProviderAccountsSection({
                     {model.signInEndsInDays !== null ? (
                       <span className="text-warning">
                         {model.signInEndsInDays === 0
-                          ? gt("· sign-in ends today")
-                          : gt(
-                              "{count, plural, one {· sign-in ends in {count} day} other {· sign-in ends in {count} days}}",
-                              {
-                                count: model.signInEndsInDays,
-                              },
-                            )}
+                          ? gt`· sign-in ends today`
+                          : gt`${plural({ count: model.signInEndsInDays }, { one: part`· sign-in ends in ${{ count: model.signInEndsInDays }} day`, other: part`· sign-in ends in ${{ count: model.signInEndsInDays }} days` })}`}
                       </span>
                     ) : null}
                     {model.usageStale && account.usageCheckedAt ? (
-                      <span>
-                        · {gt("checked {time}", { time: formatTime(account.usageCheckedAt) })}
-                      </span>
+                      <span>· {gt`checked ${{ time: formatTime(account.usageCheckedAt) }}`}</span>
                     ) : null}
                   </div>
                   {account.usageLimits && account.usageLimits.windows.length > 0 ? (
@@ -493,7 +475,7 @@ export function ProviderAccountsSection({
                           <Button
                             size="icon-xs"
                             variant="ghost-muted"
-                            aria-label={gt("{name} options", { name: account.name })}
+                            aria-label={gt`${{ name: account.name }} options`}
                           />
                         }
                       >
@@ -555,7 +537,7 @@ export function ProviderAccountsSection({
                   readOnly={readOnly}
                   connection={{
                     id: PROVIDER_ACCOUNT_ADD_METHOD_ID,
-                    name: gt("New account"),
+                    name: gt`New account`,
                     description: null,
                     type: "connection",
                   }}
@@ -569,10 +551,8 @@ export function ProviderAccountsSection({
             </div>
           ) : null}
           <SettingsRow
-            title={gt("Switch accounts at usage limits")}
-            description={gt(
-              "When the active account runs out of usage, T3 moves every Claude thread to another signed-in account with room left and continues the stopped threads. This setting also applies to other providers' accounts.",
-            )}
+            title={gt`Switch accounts at usage limits`}
+            description={gt`When the active account runs out of usage, T3 moves every Claude thread to another signed-in account with room left and continues the stopped threads. This setting also applies to other providers' accounts.`}
             status={
               <span className="flex flex-wrap items-center gap-1">
                 {snapshot.autoSwitch.blockedReason === "paused" ? (
@@ -584,7 +564,7 @@ export function ProviderAccountsSection({
                       onClick={async () =>
                         outcome(
                           await resume({ environmentId, input: { instanceId } }),
-                          gt("Couldn't resume"),
+                          gt`Couldn't resume`,
                         )
                       }
                     >
@@ -597,11 +577,7 @@ export function ProviderAccountsSection({
                 {lastSwitch ? (
                   <>
                     <span>
-                      {gt("Last switch {time}: {accounts} ({reason})", {
-                        time: formatTime(lastSwitch.at),
-                        accounts: switchAccountsText(lastSwitch),
-                        reason: switchReasonText(lastSwitch, providerAccountsClientId, m),
-                      })}
+                      {gt`Last switch ${{ time: formatTime(lastSwitch.at) }}: ${{ accounts: switchAccountsText(lastSwitch) }} (${{ reason: switchReasonText(lastSwitch, providerAccountsClientId, m) }})`}
                     </span>
                     <Popover>
                       <PopoverTrigger render={<Button size="xs" variant="link" />}>
@@ -631,7 +607,7 @@ export function ProviderAccountsSection({
                 onCheckedChange={(checked) =>
                   updateSettings({ switchAccountsAtUsageLimits: Boolean(checked) })
                 }
-                aria-label={gt("Switch accounts at usage limits")}
+                aria-label={gt`Switch accounts at usage limits`}
               />
             }
           />

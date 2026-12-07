@@ -41,7 +41,7 @@ export function AccountChip({
   return (
     <span
       role="img"
-      aria-label={gt("Account {initials}", { initials })}
+      aria-label={gt`Account ${{ initials }}`}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-full leading-none font-semibold",
         className,

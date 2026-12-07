@@ -1,7 +1,7 @@
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -37,16 +37,16 @@ function AccountSummary({ account }: { readonly account: UsageLimitsReport["acco
         <RedactedSensitiveText
           key={label}
           value={label}
-          ariaLabel={gt("Toggle account label visibility")}
-          revealTooltip={gt("Click to reveal account")}
-          hideTooltip={gt("Click to hide account")}
+          ariaLabel={gt`Toggle account label visibility`}
+          revealTooltip={gt`Click to reveal account`}
+          hideTooltip={gt`Click to hide account`}
           className="max-w-full truncate align-bottom font-sans text-xs leading-normal"
         />
       ) : (
         label
       )}
       {account.plan ? ` · ${account.plan}` : null}
-      {account.providerAccount?.active ? ` · ${gt("Active")}` : null}
+      {account.providerAccount?.active ? ` · ${gt`Active`}` : null}
     </>
   );
 }
@@ -64,9 +64,13 @@ export function usageLimitsBannerItem(
     <AccountSummary account={single} />
   ) : (
     resolve(
-      msg("{count, plural, one {{count} account} other {{count} accounts}}", {
-        count: report.accounts.length,
-      }),
+      msg`${plural(
+        { count: report.accounts.length },
+        {
+          one: part`${{ count: report.accounts.length }} account`,
+          other: part`${{ count: report.accounts.length }} accounts`,
+        },
+      )}`,
     )
   );
   return {
@@ -105,11 +109,10 @@ export function modelFallbackBannerItem(
     id: "fallback-model",
     variant: "info",
     icon: <GaugeIcon />,
-    title: resolve(msg("Using {model}", { model: fallbackModelName })),
+    title: resolve(msg`Using ${{ model: fallbackModelName }}`),
     description: resetsAt
       ? resolve(
-          msg("{provider} is out of usage · resets {time}", {
-            provider: defaultProviderName,
+          msg`${{ provider: defaultProviderName }} is out of usage · resets ${{
             time: formatUpcomingTimestamp(
               resetsAt,
               timestampFormat,
@@ -117,12 +120,12 @@ export function modelFallbackBannerItem(
               undefined,
               resolve,
             ),
-          }),
+          }}`,
         )
-      : resolve(msg("{provider} is out of usage", { provider: defaultProviderName })),
+      : resolve(msg`${{ provider: defaultProviderName }} is out of usage`),
     actions: (
       <Button size="xs" variant="ghost" onClick={onUseDefault}>
-        {resolve(msg("Use {model}", { model: defaultModelName }))}
+        {resolve(msg`Use ${{ model: defaultModelName }}`)}
       </Button>
     ),
     dismissLabel: resolve(msg("Dismiss fallback model notice")),
@@ -156,12 +159,9 @@ export function limitSwitchBannerItem(
 ): ComposerBannerStackItem {
   const outOfUsage = resetsAt
     ? resolve(
-        msg("{provider} is out of usage · resets {time}", {
-          provider: fromName,
-          time: formatUpcomingTimestamp(resetsAt, timestampFormat, Date.now(), undefined, resolve),
-        }),
+        msg`${{ provider: fromName }} is out of usage · resets ${{ time: formatUpcomingTimestamp(resetsAt, timestampFormat, Date.now(), undefined, resolve) }}`,
       )
-    : resolve(msg("{provider} is out of usage", { provider: fromName }));
+    : resolve(msg`${{ provider: fromName }} is out of usage`);
   return {
     id: "limit-switch",
     variant: "info",
@@ -170,12 +170,9 @@ export function limitSwitchBannerItem(
       ? {
           title: providerName
             ? resolve(
-                msg("Next message switches {provider} to {account}", {
-                  provider: providerName,
-                  account: toName,
-                }),
+                msg`Next message switches ${{ provider: providerName }} to ${{ account: toName }}`,
               )
-            : resolve(msg("Next message runs on {account}", { account: toName })),
+            : resolve(msg`Next message runs on ${{ account: toName }}`),
           description: outOfUsage,
         }
       : {
@@ -183,13 +180,8 @@ export function limitSwitchBannerItem(
           actions: (
             <Button size="xs" variant="ghost" onClick={onSwitch}>
               {providerName
-                ? resolve(
-                    msg("Switch {provider} to {account}", {
-                      provider: providerName,
-                      account: toName,
-                    }),
-                  )
-                : resolve(msg("Switch to {account}", { account: toName }))}
+                ? resolve(msg`Switch ${{ provider: providerName }} to ${{ account: toName }}`)
+                : resolve(msg`Switch to ${{ account: toName }}`)}
             </Button>
           ),
         }),
@@ -224,18 +216,11 @@ export function accountModelUnavailableBannerItem(
     id: "account-model-unavailable",
     variant: "warning",
     icon: <GaugeIcon />,
-    title: resolve(
-      msg("{model} isn't available on {account}", { model: modelName, account: accountName }),
-    ),
+    title: resolve(msg`${{ model: modelName }} isn't available on ${{ account: accountName }}`),
     actions: (
       <Button size="xs" variant="ghost" onClick={switchToName ? onSwitch : onChooseModel}>
         {switchToName
-          ? resolve(
-              msg("Switch {provider} to {account}", {
-                provider: providerName,
-                account: switchToName,
-              }),
-            )
+          ? resolve(msg`Switch ${{ provider: providerName }} to ${{ account: switchToName }}`)
           : resolve(msg("Choose another model"))}
       </Button>
     ),

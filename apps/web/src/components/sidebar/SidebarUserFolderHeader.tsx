@@ -281,11 +281,11 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     props.sort === undefined
       ? null
       : {
-          state: gt("State"),
-          activity: gt("Last activity"),
-          created: gt("Created"),
-          title: gt("Title"),
-          manual: gt("My order"),
+          state: gt`State`,
+          activity: gt`Last activity`,
+          created: gt`Created`,
+          title: gt`Title`,
+          manual: gt`My order`,
         }[props.sort];
   const showSort =
     props.depth === 0 && !collapsed && !props.edit && props.onSortMenu && sortLabel !== null;
@@ -300,7 +300,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       />
       {Icon ? <Icon aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" /> : null}
       {props.edit ? (
-        <FolderNameInput {...props.edit} label={gt("Folder name")} />
+        <FolderNameInput {...props.edit} label={gt`Folder name`} />
       ) : (
         <span
           className={cn(
@@ -371,7 +371,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
         <button
           type="button"
           data-sidebar-action-for={props.rowId}
-          aria-label={gt("Order: {order}", { order: sortLabel })}
+          aria-label={gt`Order: ${{ order: sortLabel }}`}
           className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={(event) => {
             const bounds = event.currentTarget.getBoundingClientRect();
@@ -401,7 +401,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
                   data-sidebar-action-for={props.rowId}
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("New thread in {folder}", { folder: name })}
+                  aria-label={gt`New thread in ${{ folder: name }}`}
                   onClick={() => props.onNewThread?.(path)}
                 />
               }
@@ -419,7 +419,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
               data-sidebar-action-for={props.rowId}
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={gt("Actions for {folder}", { folder: name })}
+              aria-label={gt`Actions for ${{ folder: name }}`}
               onClick={(event) => {
                 const bounds = event.currentTarget.getBoundingClientRect();
                 props.onContextMenu?.(

@@ -12,6 +12,7 @@ const baseState: ThreadActionMenuState = {
   canSnoozeNow: true,
   isRegeneratingTitle: false,
   isRunning: false,
+  hasCompletedRun: true,
   supports: {
     settlement: true,
     autoSettleOptOut: true,
@@ -105,17 +106,16 @@ describe("buildThreadActionMenuItems", () => {
     expect(items[2]?.detail).toBeUndefined();
   });
 
-  it("disables archive and turning into a project while the thread is running", () => {
+  it("disables archive, moving and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
       isRunning: true,
       canTurnIntoProject: true,
+      canContinueElsewhere: true,
     });
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
-    expect(
-      items
-        .find((item) => item.id === "more")
-        ?.children?.find((child) => child.id === "turn-into-project")?.disabled,
-    ).toBe(true);
+    const more = items.find((item) => item.id === "more")?.children;
+    expect(more?.find((child) => child.id === "turn-into-project")?.disabled).toBe(true);
+    expect(more?.find((child) => child.id === "continue-elsewhere")?.disabled).toBe(true);
   });
 });
