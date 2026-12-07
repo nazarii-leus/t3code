@@ -22,7 +22,7 @@ One Claude folder (`~/.claude`, or the provider's **Claude folder**) can hold se
 
 Switching needs Claude Code 2.1.328 or a later 2.1 release, on Linux. On macOS Claude keeps its login in the Keychain, and on Windows T3 Code can't sign Claude in yet, so there T3 Code manages one Claude account and the list shows why. On mobile, **Settings → Providers → Claude** offers the same list.
 
-Earlier versions of this fork kept each extra account in its own folder under `~/.claude-accounts`. On the first start on Linux, each such account becomes an entry of the main Claude provider's list, keeping its name; its old provider id keeps working for existing threads, and the previous settings are saved next to `settings.json` as `settings.json.bak-claude-accounts`.
+Earlier versions of this fork kept each extra account in its own folder under `~/.claude-accounts`. On the first start on Linux, each such account becomes an entry of the main Claude provider's list, keeping its name; its old provider id keeps working for existing threads, and the previous settings are saved next to `settings.json` as `settings.json.bak-claude-accounts`. An account whose login can't be moved at that moment stays a separate provider until the next start.
 
 ## MCP servers
 
