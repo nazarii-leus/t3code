@@ -1945,7 +1945,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
-            {inFolder && props.showProject && props.projectDisplayName ? (
+            {inFolder && props.showProject && props.projectDisplayName && shows("projectName") ? (
               <span className="max-w-24 shrink truncate text-xs text-sidebar-muted-foreground">
                 {props.projectDisplayName}
               </span>

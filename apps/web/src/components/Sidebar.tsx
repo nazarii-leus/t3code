@@ -2683,18 +2683,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) /
       16;
     // dnd-kit compensates for the headers above the lifted row once, on pickup.
-    // Folder drags keep the viewport too: the list scrolls itself near its edges.
-    dragScrollRef.current = viewport
-      ? {
-          viewport,
-          top: viewport.scrollTop,
-          labelHeight:
-            projectFolders === null && activeSection !== "working"
-              ? labelHeight * (activeSection === "pinned" ? 1 : 2)
-              : 0,
-          outside: false,
-        }
-      : null;
+    // Folder drags keep the viewport too, without labels: the list scrolls itself near its edges.
+    dragScrollRef.current =
+      viewport && (projectFolders !== null || activeSection !== "working")
+        ? {
+            viewport,
+            top: viewport.scrollTop,
+            labelHeight:
+              projectFolders === null ? labelHeight * (activeSection === "pinned" ? 1 : 2) : 0,
+            outside: false,
+          }
+        : null;
     const header = list?.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]');
     if (list && header) {
       const listRect = list.getBoundingClientRect();
@@ -3798,6 +3797,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       if (isInsideKeybindingCapture(event.target)) return;
       if (
+        !capture &&
         event.key === "Escape" &&
         (attentionFilter !== null || recentOpen) &&
         event.target instanceof Element &&
