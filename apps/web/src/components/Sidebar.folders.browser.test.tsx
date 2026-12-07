@@ -198,6 +198,23 @@ describe("sidebar folders", () => {
     ]);
   });
 
+  it("lists every session of a folder, with no preview cap", async () => {
+    const tasks = [1, 2, 3, 4, 5, 6, 7, 8].map((index) =>
+      thread(index, `Task ${index}`, { tags: ["in:Tasks"] }),
+    );
+    const { stack } = setup({
+      threads: [...tasks, thread(9, "Loose")],
+      layout: [],
+      routeThread: 9,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Task 1", { exact: true })).toBeInTheDocument();
+    expect(
+      treeRows(screen.container).filter((row) => row.endsWith("<ufolder:Tasks>")),
+    ).toHaveLength(8);
+  });
+
   it("shows a folder's order on its heading and changes it from there", async () => {
     const { stack, show, save } = setup({
       threads: THREADS,
