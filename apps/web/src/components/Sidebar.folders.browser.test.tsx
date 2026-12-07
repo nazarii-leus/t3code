@@ -215,6 +215,17 @@ describe("sidebar folders", () => {
     ).toHaveLength(8);
   });
 
+  it("lists every session of a project folder, with no preview cap", async () => {
+    const loose = [1, 2, 3, 4, 5, 6, 7, 8].map((index) => thread(index, `Loose ${index}`));
+    const { stack } = setup({ threads: loose, layout: [], routeThread: 1 });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Loose 1", { exact: true })).toBeInTheDocument();
+    expect(
+      treeRows(screen.container).filter((row) => row.endsWith("<folder:project>")),
+    ).toHaveLength(8);
+  });
+
   it("shows a folder's order on its heading and changes it from there", async () => {
     const { stack, show, save } = setup({
       threads: THREADS,
