@@ -117,7 +117,9 @@ lines.on("line", (line) => {
           available_output_styles: ["default"],
           account: signedOut
             ? { tokenSource: "none", apiProvider: "firstParty" }
-            : { email: "test@example.com", subscriptionType: "pro", tokenSource: "oauth" },
+            : process.env.T3_CLAUDE_API_KEY_SOURCE
+              ? { apiKeySource: process.env.T3_CLAUDE_API_KEY_SOURCE, apiProvider: "firstParty" }
+              : { email: "test@example.com", subscriptionType: "pro", tokenSource: "oauth" },
         },
       },
     }) + "\n",

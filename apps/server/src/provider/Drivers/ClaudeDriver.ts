@@ -336,13 +336,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     const signInAvailable = (yield* HostProcess.Platform) !== "win32";
-    // `claude auth login` cannot replace an API key, Bedrock or a custom endpoint.
+    // `claude auth login` cannot replace an API key, Bedrock or a custom endpoint, so those offer no sign-in.
     const withSignIn = (provider: ServerProvider): ServerProvider =>
       !signInAvailable || ["apiKey", "bedrock", "customEndpoint"].includes(provider.auth.type ?? "")
-        ? provider
+        ? {
+            ...provider,
+            ...(provider.setup ? { setup: { ...provider.setup, canAuthenticate: false } } : {}),
+          }
         : {
             ...provider,
-            setup: { canInstall: false, ...provider.setup, canAuthenticate: true },
             ...(provider.auth.status === "unauthenticated"
               ? { message: "Sign in to use this account." }
               : {}),

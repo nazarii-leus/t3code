@@ -471,6 +471,42 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("offers Claude sign-in only where `claude auth login` can sign in", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+
+      const setupOf = Effect.fn(function* (apiKeySource: string | null) {
+        const fixtures = yield* makeTildeProviderFixtures();
+        const claudeId = ProviderInstanceId.make(apiKeySource ? "claude_api_key" : "claude_oauth");
+        const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+          drivers: [ClaudeDriver],
+          configMap: {
+            [claudeId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              environment: apiKeySource
+                ? [{ name: "T3_CLAUDE_API_KEY_SOURCE", value: apiKeySource, sensitive: false }]
+                : [],
+              config: makeClaudeConfig({
+                enabled: true,
+                binaryPath: fixtures.claudeBinaryPath,
+                homePath: fixtures.claudeHomePath,
+              }),
+            },
+          },
+        });
+        const snapshot = yield* (yield* registry.getInstance(claudeId))!.snapshot.refresh;
+        return { type: snapshot.auth.type, canAuthenticate: snapshot.setup?.canAuthenticate };
+      });
+
+      expect(yield* setupOf(null)).toEqual({ type: "pro", canAuthenticate: true });
+      expect(yield* setupOf("ANTHROPIC_API_KEY")).toEqual({
+        type: "apiKey",
+        canAuthenticate: false,
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("scopes Claude's one-probe fallback to the logged-in organization", () =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;
