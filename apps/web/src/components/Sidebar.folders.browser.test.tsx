@@ -86,6 +86,10 @@ function thread(
     archived?: boolean;
     /** A subagent of this thread, started by T3's delegate tool ("mcp") or the provider. */
     childOf?: { readonly parent: number; readonly by: "mcp" | "provider" };
+    /** Running now, as the server marks a live subagent. */
+    live?: boolean;
+    /** What a subagent below asks, as the client lifts it to this thread. */
+    childAsks?: boolean;
   } = {},
 ): EnvironmentThreadShell {
   const id = ThreadId.make(`thread-${index}`);
@@ -122,10 +126,12 @@ function thread(
   });
   return {
     ...fixture,
+    ...(options.childAsks ? { pendingSubagentRequest: "approval" as const } : {}),
     source: {
       ...fixture.source,
       tags: [...(options.tags ?? [])],
       ...(options.childOf === undefined ? {} : { creationSource: options.childOf.by }),
+      ...(options.live ? { activityRunStatus: "running" as const } : {}),
     },
   };
 }
@@ -427,6 +433,83 @@ describe("sidebar folders", () => {
     await userEvent.click(screen.getByText("Team approval"), { button: "right" });
     await vi.waitFor(() => expect(show).toHaveBeenCalled());
     expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain("Settle (2)");
+  });
+
+  it("acts on a delegated child a counter's filter draws in a folded folder", async () => {
+    const { stack, show } = setup({
+      threads: [
+        ...THREADS,
+        thread(7, "Lead", { tags: ["in:Team"], childAsks: true }),
+        thread(8, "Worker", {
+          tags: ["in:Team"],
+          childOf: { parent: 7, by: "mcp" },
+          live: true,
+          hasPendingApprovals: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 6,
+    });
+    using _stack = stack;
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:Team": false } });
+    await using screen = await renderSidebar();
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Needs you · 3 threads")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Brummer update"), { modifiers: ["Control"] });
+    await userEvent.click(screen.getByText("Worker"), { modifiers: ["Shift"] });
+    await vi.waitFor(() =>
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toContain("local:thread-8"),
+    );
+    const selected = useThreadSelectionStore.getState().selectedThreadKeys.size;
+    await userEvent.click(screen.getByText("Worker"), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalled());
+    expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain(`Delete (${selected})`);
+  });
+
+  it("acts only on selected rows still drawn after their folder folds", async () => {
+    const { stack, show } = setup({ threads: THREADS, layout: [], routeThread: 6 });
+    using _stack = stack;
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    await using screen = await renderSidebar();
+    await userEvent.click(screen.getByText("Daily plan"), { modifiers: ["Control"] });
+    await userEvent.click(screen.getByText("Brummer camera", { exact: true }), {
+      modifiers: ["Control"],
+    });
+    await vi.waitFor(() =>
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toContain("local:thread-3"),
+    );
+    const selected = useThreadSelectionStore.getState().selectedThreadKeys;
+    expect(selected).toContain("local:thread-1");
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:Team": false } });
+    await vi.waitFor(() => expect(screen.getByText("Daily plan").query()).toBeNull());
+    await userEvent.click(screen.getByText("Brummer camera", { exact: true }), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalled());
+    // The folded folder hides one of them: the menu leaves it out.
+    expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain(`Delete (${selected.size - 1})`);
+  });
+
+  it("counts a delegated child under a pinned parent through its parent", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"], pinned: true, childAsks: true }),
+        thread(3, "Worker", {
+          tags: ["in:Team"],
+          childOf: { parent: 1, by: "mcp" },
+          live: true,
+          hasPendingApprovals: true,
+        }),
+        thread(5, "Daily plan", { tags: ["in:Team"] }),
+      ],
+      layout: [],
+      routeThread: 5,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    // The pinned lead asks for its child, so the strip counts one row, the one it can show.
+    await expect.element(screen.getByRole("button", { name: "Needs you1" })).toBeInTheDocument();
   });
 
   it("lists the threads used last under Recent, without the open one, with their folder", async () => {

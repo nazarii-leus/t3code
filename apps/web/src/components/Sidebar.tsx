@@ -888,7 +888,7 @@ function useSidebarThreads(input: {
     folderKeySets.length > 0 &&
     folderKeySets.every((keys) => !resolveProjectExpanded(projectExpandedById, keys));
   // F8 visits threads in menu order, folded folders included.
-  const attentionOrderedKeys = [
+  const attentionOrderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null || folderTree === null
       ? activeThreads
@@ -903,7 +903,8 @@ function useSidebarThreads(input: {
           ...(unfiled?.allRows.map((row) => row.thread) ?? []),
           ...projectFolders.flatMap((folder) => folderRowThreads(folder.allRows)),
         ]),
-  ].map(threadShellKey);
+  ];
+  const attentionOrderedKeys = attentionOrderedThreads.map(threadShellKey);
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [pinnedThreads, "pinned"],
@@ -948,6 +949,7 @@ function useSidebarThreads(input: {
     folderTree,
     userFolderRows,
     classByKey,
+    attentionOrderedThreads,
     attentionOrderedKeys,
     toggleUserFolder: (path: string) => {
       const keys = [sidebarUserFolderExpansionKey(path)];
@@ -1750,6 +1752,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderTree,
     userFolderRows,
     classByKey,
+    attentionOrderedThreads,
     attentionOrderedKeys,
     toggleUserFolder,
     toggleChildren: toggleChildrenNow,
@@ -1881,7 +1884,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     onNewThreadInFolder: startThreadInUserFolder,
     projects: folderProjectChoices,
   });
-  const attentionCounts = countSidebarThreadsByClass([...classByKey.values()], (cls) => cls);
+  // Only rows the menu can show: a delegated child under a pinned parent counts through its parent.
+  const attentionCounts = countSidebarThreadsByClass(
+    attentionOrderedKeys.flatMap((key) => classByKey.get(key) ?? []),
+    (cls) => cls,
+  );
   const showAttentionStrip =
     projectFolders !== null && (userFolderRows.length > 0 || classByKey.size >= 13);
   const selectAttentionClass = (cls: SidebarAttentionFilterClass) => {
@@ -1936,11 +1943,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attentionFilterKeys === null
       ? orderedThreadKeys
       : attentionOrderedKeys.filter((key) => attentionFilterKeys.has(key));
-  // Selected rows a counter's filter draws may sit in folded folders, outside threadByKey.
-  const listedThreadByKey = new Map([
-    ...threadByKey,
-    ...searchableThreads.map((thread) => [threadShellKey(thread), thread] as const),
-  ]);
+  // Actions reach drawn rows only; a counter's filter also draws rows of folded folders.
+  const listedThreadByKey =
+    attentionFilterKeys === null
+      ? threadByKey
+      : new Map([
+          ...threadByKey,
+          ...attentionOrderedThreads.flatMap((thread) => {
+            const key = threadShellKey(thread);
+            return attentionFilterKeys.has(key) ? [[key, thread] as const] : [];
+          }),
+        ]);
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
