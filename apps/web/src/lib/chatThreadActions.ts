@@ -154,13 +154,18 @@ export function startNewThreadInFolder(
   return Promise.resolve();
 }
 
+/** The folder of the chat on screen, where a chat started from it goes. */
+export const contextThreadFolder = (
+  context: Pick<ChatThreadActionContext, "activeThread" | "activeDraftThread">,
+) =>
+  threadFolderOf(
+    context.activeThread ? context.activeThread.source?.tags : context.activeDraftThread?.tags,
+  );
+
 export async function startNewThreadFromContext(
   context: ChatThreadActionContext,
 ): Promise<boolean> {
-  // A chat started from one in a folder goes into that folder.
-  const folder = threadFolderOf(
-    context.activeThread ? context.activeThread.source?.tags : context.activeDraftThread?.tags,
-  );
+  const folder = contextThreadFolder(context);
   if (folder !== null) {
     await startNewThreadInFolder(folder.path, context);
     return true;

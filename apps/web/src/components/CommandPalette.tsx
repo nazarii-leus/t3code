@@ -175,6 +175,7 @@ import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { hasAnyThreadSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import {
+  contextThreadFolder,
   resolveThreadActionProjectRef,
   startNewThreadFromContext,
   threadHasStarted,
@@ -660,6 +661,9 @@ function OpenCommandPaletteDialog(props: {
   const [isCreatingNewProject, setIsCreatingNewProject] = useState(false);
   // State lags a render behind, so a repeated Enter could start a second create.
   const newProjectSubmittingRef = useRef(false);
+  // Opened from a folder that names no project: the picked project's thread goes into the folder.
+  const newThreadTags =
+    props.openIntent?.kind === "new-thread-in" ? props.openIntent.tags : undefined;
   // "Add project" from a draft's project picker picks the new project for that draft.
   const [addProjectDraftId] = useState(() =>
     props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null,
@@ -710,7 +714,7 @@ function OpenCommandPaletteDialog(props: {
   const openProjectNewThread = (projectRef: ScopedProjectRef) => {
     const kept =
       addProjectDraftId === null
-        ? undefined
+        ? newThreadTags && { tags: newThreadTags }
         : keptOnProjectChange(useComposerDraftStore.getState().getDraftSession(addProjectDraftId));
     return kept ? handleNewThread(projectRef, kept) : handleNewThread(projectRef);
   };
@@ -1079,9 +1083,6 @@ function OpenCommandPaletteDialog(props: {
     true,
   );
 
-  // Opened from a folder that names no project: the picked project's thread goes into the folder.
-  const newThreadTags =
-    props.openIntent?.kind === "new-thread-in" ? props.openIntent.tags : undefined;
   const openingOrderThreadItems = useOrderWhileOpen(
     (() => {
       const isScratch = (project: CommandPaletteProject) =>
@@ -1137,7 +1138,11 @@ function OpenCommandPaletteDialog(props: {
           title: gt`No project`,
           icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
           shortcutCommand: "chat.newWithoutProject" as const,
-          run: () => startScratchThread(scratchTargetEnvironmentId),
+          run: () =>
+            startScratchThread(
+              scratchTargetEnvironmentId,
+              newThreadTags ? { tags: newThreadTags } : undefined,
+            ),
         },
         ...projectItems.slice(noProjectIndex),
       ];
@@ -1557,7 +1562,9 @@ function OpenCommandPaletteDialog(props: {
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
   if (projects.length > 0) {
+    // A chat in a folder starts its next one in that folder, and in the folder's project.
     const activeProjectTitle =
+      contextThreadFolder({ activeThread: activeThread ?? undefined, activeDraftThread })?.path ??
       projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
       currentProject?.title ??
       null;

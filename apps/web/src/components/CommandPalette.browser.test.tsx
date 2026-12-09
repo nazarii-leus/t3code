@@ -42,6 +42,27 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
     }),
   };
 });
+// Set per test: a scratch home for "No project", whose start is only recorded.
+const scratch = vi.hoisted(() => ({
+  environmentId: null as string | null,
+  start: vi.fn(async () => undefined),
+}));
+vi.mock("../hooks/useScratchProject", async (original) => {
+  const actual = await original<typeof import("../hooks/useScratchProject")>();
+  return {
+    ...actual,
+    useScratchProject: () => {
+      const real = actual.useScratchProject();
+      return scratch.environmentId === null
+        ? real
+        : {
+            ...real,
+            scratchEnvironmentId: () => scratch.environmentId as never,
+            startScratchThread: scratch.start,
+          };
+    },
+  };
+});
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
@@ -57,6 +78,8 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
   entities.handleNewThread.mockClear();
+  scratch.environmentId = null;
+  scratch.start.mockClear();
 }
 
 function makeProject(title: string): Project {
@@ -177,6 +200,36 @@ describe("CommandPalette open intents", () => {
         { environmentId: EnvironmentId.make("local"), projectId: ProjectId.make("lima") },
         { tags: ["in:Customers/PuL"] },
       ),
+    );
+  });
+
+  it("names the folder of the chat on screen in its New thread row", async () => {
+    const onScreen = makeThreadFixture({
+      environmentId: EnvironmentId.make("local"),
+      projectId: ProjectId.make("lima"),
+    });
+    setup({
+      projects: [makeProject("lima")],
+      activeThread: { ...onScreen, source: { ...onScreen.source, tags: ["in:Customers/PuL"] } },
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "new thread" });
+    await expect
+      .element(page.getByRole("option", { name: /New thread in Customers\/PuL/ }))
+      .toBeInTheDocument();
+  });
+
+  it("starts a thread without a project in the folder it was picked for", async () => {
+    setup({ projects: [makeProject("lima")] });
+    scratch.environmentId = "local";
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in", tags: ["in:Customers/PuL"] });
+    await page.getByRole("option", { name: /No project/ }).click();
+
+    await vi.waitFor(() =>
+      expect(scratch.start).toHaveBeenCalledWith("local", { tags: ["in:Customers/PuL"] }),
     );
   });
 
