@@ -451,6 +451,26 @@ describe("settled sessions in folders", () => {
   });
 });
 
+describe("delegated children", () => {
+  const delegated = (id: string, minute: number, parent: string): TestThread => ({
+    ...thread(id, minute, { tags: ["in:Other"] }),
+    lineage: {
+      parentThreadId: ThreadId.make(parent),
+      relationshipToParent: "subagent",
+      rootThreadId: ThreadId.make(parent),
+    },
+  });
+
+  it("nests a delegated child under the thread that started it, and drops one whose parent is not drawn", () => {
+    const result = build([
+      thread("lead", 1, { tags: ["in:Tasks"] }),
+      delegated("worker", 2, "lead"),
+      delegated("stray", 3, "gone"),
+    ]);
+    expect(summarize(result)).toEqual({ folders: ["Tasks: lead(worker)"], unfiled: [] });
+  });
+});
+
 describe("resolveAdjacentAttentionKey", () => {
   const classByKey = new Map<string, SidebarAttentionClass>([
     ["a", "done"],

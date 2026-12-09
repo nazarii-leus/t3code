@@ -87,6 +87,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  isLiveSubagentShell,
   type ContextMenuItem,
   type ContextMenuSource,
   type KeybindingCommand,
@@ -671,8 +672,20 @@ function useSidebarThreads(input: {
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
+  // Children T3's delegate tool started: drawn under their parent in folders, with the active
+  // threads while they run and with the settled ones after.
+  const delegatedChildren =
+    folderGroups === null
+      ? EMPTY_THREADS
+      : threads.filter(
+          (thread) =>
+            thread.archivedAt === null &&
+            thread.lineage.relationshipToParent === "subagent" &&
+            thread.source.creationSource === "mcp",
+        );
+  const liveDelegated = delegatedChildren.filter((thread) => isLiveSubagentShell(thread.source));
   const classByKey = new Map<string, SidebarAttentionClass>(
-    [...pinnedThreads, ...activeThreads].map((thread) => {
+    [...pinnedThreads, ...activeThreads, ...liveDelegated].map((thread) => {
       const key = threadShellKey(thread);
       return [
         key,
@@ -698,8 +711,11 @@ function useSidebarThreads(input: {
     folderGroups === null
       ? null
       : buildSidebarUserFolders({
-          threads: activeThreads,
-          settled: settledThreads,
+          threads: [...activeThreads, ...liveDelegated],
+          settled: [
+            ...settledThreads,
+            ...delegatedChildren.filter((thread) => !liveDelegated.includes(thread)),
+          ],
           layout: folderLayout,
           classOf,
           activityOf: resolveThreadActivityTimestamp,

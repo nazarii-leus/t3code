@@ -81,6 +81,8 @@ function thread(
     forkOf?: number;
     hasPendingApprovals?: boolean;
     settled?: boolean;
+    /** A subagent of this thread, started by T3's delegate tool ("mcp") or the provider. */
+    childOf?: { readonly parent: number; readonly by: "mcp" | "provider" };
   } = {},
 ): EnvironmentThreadShell {
   const id = ThreadId.make(`thread-${index}`);
@@ -103,8 +105,24 @@ function thread(
             relationshipToParent: "fork" as const,
           },
         }),
+    ...(options.childOf === undefined
+      ? {}
+      : {
+          lineage: {
+            rootThreadId: ThreadId.make(`thread-${options.childOf.parent}`),
+            parentThreadId: ThreadId.make(`thread-${options.childOf.parent}`),
+            relationshipToParent: "subagent" as const,
+          },
+        }),
   });
-  return { ...fixture, source: { ...fixture.source, tags: [...(options.tags ?? [])] } };
+  return {
+    ...fixture,
+    source: {
+      ...fixture.source,
+      tags: [...(options.tags ?? [])],
+      ...(options.childOf === undefined ? {} : { creationSource: options.childOf.by }),
+    },
+  };
 }
 
 const THREADS = [
@@ -530,6 +548,29 @@ describe("sidebar folders", () => {
         ].map((element) => element.dataset.sidebarRow),
       ).toEqual(["local:thread-8"]),
     );
+  });
+
+  it("lists a delegated child under the thread that started it, but not a provider's own subagent", async () => {
+    const { stack } = setup({
+      threads: [
+        ...THREADS,
+        thread(7, "Worker", { tags: ["in:Customers/PuL"], childOf: { parent: 1, by: "mcp" } }),
+        thread(8, "Explore", { tags: ["in:Team"], childOf: { parent: 1, by: "provider" } }),
+      ],
+      layout: [],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await vi.waitFor(() => {
+      const rows = treeRows(screen.container);
+      const parent = rows.indexOf("local:thread-1 <ufolder:Team>");
+      expect(rows.slice(parent, parent + 2)).toEqual([
+        "local:thread-1 <ufolder:Team>",
+        "local:thread-7 <local:thread-1>",
+      ]);
+    });
+    expect(screen.container.querySelector('[data-sidebar-row="local:thread-8"]')).toBeNull();
   });
 
   it("files a dragged row into the folder it is dropped on, and out again on Unfiled", async () => {

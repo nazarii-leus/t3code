@@ -66,10 +66,11 @@ const threadKeyOf = (thread: Pick<SidebarFolderThread, "environmentId" | "id">) 
 const compareNames = (left: string, right: string) =>
   left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
 
-/** A fork names its parent in its lineage; a fresh sub-session in a `parent:` tag. */
+/** A fork or delegated child names its parent in its lineage; a fresh sub-session in a tag. */
 function effectiveParentKey(thread: SidebarFolderThread): string | null {
   const parentId =
-    thread.lineage.relationshipToParent === "fork"
+    thread.lineage.relationshipToParent === "fork" ||
+    thread.lineage.relationshipToParent === "subagent"
       ? thread.lineage.parentThreadId
       : threadParentTagOf(thread.source.tags);
   return parentId === null ? null : `${thread.environmentId}:${parentId}`;
@@ -231,6 +232,8 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   const children = new Map<string, T[]>();
   for (const thread of everyThread) {
     const top = topParentKey(thread);
+    // A delegated child is drawn only under its parent.
+    if (top === null && thread.lineage.relationshipToParent === "subagent") continue;
     if (top === null) roots.push(thread);
     else if (children.has(top)) children.get(top)!.push(thread);
     else children.set(top, [thread]);
