@@ -81,7 +81,7 @@ export function renameThreadFolderPath(path: string, from: string, to: string): 
 }
 
 /** A folder name as one customer: case, accents, hyphens and spaces ignored. */
-const folderNameKey = (name: string) =>
+export const folderNameKey = (name: string) =>
   name
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
@@ -157,6 +157,23 @@ export const SidebarFolderLayout = Schema.Array(Schema.Unknown).pipe(
 
 // Folder layout edits, shared by the sidebar and the agents' `t3_folder` tool.
 type Layout = ReadonlyArray<SidebarFolderEntry>;
+
+/** Every folder the sidebar shows: saved in the layout, or named by a thread's tag. */
+export function knownThreadFolders(
+  shells: ReadonlyArray<{ readonly tags?: ReadonlyArray<string> | undefined }>,
+  layout: Layout,
+): string[] {
+  const paths = new Set<string>();
+  for (const entry of layout) {
+    const parsed = parseThreadFolderPath(entry.path);
+    if (parsed !== null) paths.add(parsed.path);
+  }
+  for (const shell of shells) {
+    const folder = threadFolderOf(shell.tags);
+    if (folder !== null) paths.add(folder.path);
+  }
+  return [...paths];
+}
 
 const updateEntry = (
   layout: Layout,

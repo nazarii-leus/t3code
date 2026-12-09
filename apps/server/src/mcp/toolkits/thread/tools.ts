@@ -32,6 +32,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as Project from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
@@ -269,14 +270,23 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 
 const FolderTool = Tool.make("t3_folder", {
   description:
-    "List, create, rename, reorder or remove sidebar folders. A folder holds threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` returns its threads to their projects. `reorder` puts a top folder before `before`, or last. Returns the folders after the change.",
+    "List, create, rename, reorder or remove sidebar folders, set a top folder's icon, or set the project new threads in a folder start in. A folder holds threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` returns its threads to their projects. `reorder` puts a top folder before `before`, or last. `set_project` takes `project` (an open project's id or title, or `none`: a subfolder then uses its top folder's). Returns the folders after the change.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    action: Schema.Literals(["list", "create", "rename", "remove", "reorder", "set_icon"]),
+    action: Schema.Literals([
+      "list",
+      "create",
+      "rename",
+      "remove",
+      "reorder",
+      "set_icon",
+      "set_project",
+    ]),
     path: Schema.optional(Schema.String),
     to: Schema.optional(Schema.String),
     before: Schema.optional(Schema.String),
     icon: Schema.optional(Schema.String),
+    project: Schema.optional(Schema.String),
   }),
   success: Schema.Struct({
     folders: Schema.Array(
@@ -297,6 +307,7 @@ const FolderTool = Tool.make("t3_folder", {
     ThreadManagementService.ThreadManagementService,
     SecureRandom.SecureRandom,
     ServerSettings.ServerSettingsService,
+    Project.ProjectService,
   ],
 })
   .annotate(Tool.Title, "Manage sidebar folders")

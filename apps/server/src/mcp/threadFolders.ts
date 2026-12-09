@@ -1,10 +1,10 @@
 import {
+  knownThreadFolders,
   matchKnownThreadFolder,
   type OrchestrationV2ThreadShell,
   OrchestratorMcpFailure,
   parseThreadFolderPath,
   planThreadFolderTagChanges,
-  type SidebarFolderEntry,
   type ThreadId,
   threadFolderOf,
   threadFolderTag,
@@ -20,23 +20,6 @@ type Threads = Pick<
   ThreadManagement.ThreadManagementService["Service"],
   "dispatch" | "getShellSnapshot"
 >;
-
-/** Every folder the sidebar shows: saved in the layout, or named by a thread's tag. */
-export function knownThreadFolders(
-  shells: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "tags">>,
-  layout: ReadonlyArray<SidebarFolderEntry>,
-): string[] {
-  const paths = new Set<string>();
-  for (const entry of layout) {
-    const parsed = parseThreadFolderPath(entry.path);
-    if (parsed !== null) paths.add(parsed.path);
-  }
-  for (const shell of shells) {
-    const folder = threadFolderOf(shell.tags);
-    if (folder !== null) paths.add(folder.path);
-  }
-  return [...paths];
-}
 
 export const readThreadFolders = Effect.fn("ThreadFolders.read")(function* (threads: Threads) {
   const settings = yield* ServerSettings.ServerSettingsService;

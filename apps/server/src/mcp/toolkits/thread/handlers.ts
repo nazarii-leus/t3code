@@ -1,4 +1,5 @@
 import {
+  knownThreadFolders,
   type CommandId,
   type RuntimeRequestId,
   ThreadId,
@@ -13,6 +14,7 @@ import {
   renameSidebarFolder,
   renameThreadFolderPath,
   setSidebarFolderIcon,
+  setSidebarFolderProject,
   sidebarFolderProject,
   SIDEBAR_FOLDER_ICON_NAMES,
   type SidebarFolderEntry,
@@ -43,12 +45,8 @@ import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import {
-  knownThreadFolders,
-  readThreadFolders,
-  resolveThreadFolder,
-  setThreadFolder,
-} from "../../threadFolders.ts";
+import * as Project from "../../../project/ProjectService.ts";
+import { readThreadFolders, resolveThreadFolder, setThreadFolder } from "../../threadFolders.ts";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -606,6 +604,29 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             return yield* refuse(`\`before\` must be a top folder: ${tops.join(", ")}.`);
           }
           next = moveSidebarTopFolder(layout, tops, target, before);
+          break;
+        }
+        case "set_project": {
+          const target = yield* existing();
+          const named = yield* required(input.project, "project");
+          let project: string | null = null;
+          if (named !== "none") {
+            const open = (yield* Project.ProjectService.pipe(
+              Effect.flatMap((projects) => projects.snapshot),
+              Effect.mapError(unavailable),
+            )).projects.filter((entry) => entry.deletedAt === null && entry.archivedAt == null);
+            const byId = open.find((entry) => entry.id === named);
+            const byTitle = open.filter((entry) => entry.title === named);
+            if (byId === undefined && byTitle.length !== 1) {
+              return yield* refuse(
+                byTitle.length > 1
+                  ? `${byTitle.length} open projects are titled "${named}"; pass the project's id.`
+                  : `No open project is "${named}". Open projects: ${open.map((entry) => entry.title).join(", ")}.`,
+              );
+            }
+            project = (byId ?? byTitle[0]!).id;
+          }
+          next = setSidebarFolderProject(layout, target, project);
           break;
         }
         case "set_icon": {

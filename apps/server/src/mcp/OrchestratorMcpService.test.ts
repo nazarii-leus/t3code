@@ -4225,6 +4225,8 @@ describe("OrchestratorMcpService thread list", () => {
         { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
       ],
     },
+    { ...shell("thread:c-customers", "project:c", false), tags: ["in:Customers"] },
+    { ...shell("thread:c-team", "project:c", false), tags: ["in:Team"] },
   ];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
@@ -4342,6 +4344,34 @@ describe("OrchestratorMcpService thread list", () => {
         [["thread:a-awaiting-command", true]],
       );
     }).pipe(Effect.provide(service)),
+  );
+
+  it.effect(
+    "lists one sidebar folder with its subfolders, across projects unless one is named",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const ids = (input: Parameters<typeof mcp.listThreads>[1]) =>
+          mcp
+            .listThreads(client, input)
+            .pipe(Effect.map((listed) => listed.threads.map((thread) => String(thread.threadId))));
+        assert.deepStrictEqual(yield* ids({ folder: "customers" }), [
+          "thread:b-snoozed",
+          "thread:c-customers",
+        ]);
+        assert.deepStrictEqual(yield* ids({ folder: "Customers/PuL" }), ["thread:b-snoozed"]);
+        assert.deepStrictEqual(
+          yield* ids({ folder: "Customers", projectId: ProjectId.make("project:c") }),
+          ["thread:c-customers"],
+        );
+        // A chip of a folder renamed since names a folder that no longer exists.
+        const unknown = yield* mcp
+          .listThreads(client, { folder: "Customers/Brummer" })
+          .pipe(Effect.flip);
+        assert.equal(unknown.code, "invalid_request");
+        assert.include(unknown.message, 'There is no folder "Customers/Brummer".');
+        assert.include(unknown.message, "Customers, Customers/PuL, Team");
+      }).pipe(Effect.provide(service)),
   );
 
   it.effect("builds shells only for the threads on the page", () =>

@@ -1,4 +1,6 @@
 import {
+  renameThreadFolderPath,
+  knownThreadFolders,
   CommandId,
   ProviderDriverKind,
   type RunId,
@@ -129,7 +131,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { knownThreadFolders, threadCreationTags } from "./threadFolders.ts";
+import { resolveThreadFolder, threadCreationTags } from "./threadFolders.ts";
 import {
   clientModeCeiling,
   type McpInvocationScope,
@@ -1505,6 +1507,32 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  // The threads filed in `folder` or below it, by the name rules `move` uses; an unknown folder
+  // is refused with the known ones, as a chip of a folder renamed since would name one.
+  const threadsInFolder = Effect.fn("OrchestratorMcpService.threadsInFolder")(function* (
+    folder: string,
+    listFailure: (error: unknown) => OrchestratorMcpFailure,
+  ) {
+    const index = yield* threadManagement.listActiveShellIndex().pipe(Effect.mapError(listFailure));
+    const layout = (yield* serverSettings.getSettings.pipe(Effect.mapError(listFailure)))
+      .sidebarFolders;
+    const known = knownThreadFolders(index, layout);
+    const path = yield* resolveThreadFolder(folder, known);
+    if (!known.includes(path)) {
+      return yield* failure(
+        "invalid_request",
+        `There is no folder "${path}". Folders: ${known.toSorted().join(", ") || "none"}.`,
+      );
+    }
+    return new Set(
+      index.flatMap((entry) => {
+        const filed = threadFolderOf(entry.tags)?.path;
+        return filed !== undefined && renameThreadFolderPath(filed, path, path) !== null
+          ? [entry.id]
+          : [];
+      }),
+    );
+  });
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
   const requireProject = (projectId: ProjectId) =>
@@ -3808,18 +3836,22 @@ const make = Effect.gen(function* () {
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       const { parent } = yield* loadCaller(scope, []);
-      const projectId = input.allProjects
-        ? null
-        : yield* resolveProjectTarget(
-            parent,
-            input.projectId,
-            "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T3 thread.",
-          );
+      const listFailure = (error: unknown) =>
+        failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+      // A folder spans projects, so it lists every project unless one is named.
+      const folderThreadIds =
+        input.folder === undefined ? null : yield* threadsInFolder(input.folder, listFailure);
+      const projectId =
+        input.allProjects || (folderThreadIds !== null && input.projectId === undefined)
+          ? null
+          : yield* resolveProjectTarget(
+              parent,
+              input.projectId,
+              "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T3 thread.",
+            );
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
       }
-      const listFailure = (error: unknown) =>
-        failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
       const projectThreads = yield* threadManagement
         .listProjectThreads({
           projectId: projectId ?? undefined,
@@ -3847,6 +3879,7 @@ const make = Effect.gen(function* () {
             )
           : null;
       const candidates = projectThreads
+        .filter((thread) => folderThreadIds === null || folderThreadIds.has(thread.id))
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
           (thread) =>

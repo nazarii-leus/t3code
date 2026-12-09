@@ -10,6 +10,7 @@ import {
   EnvironmentId,
   NodeId,
   OrchestratorMcpThreadReadResult,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
@@ -74,7 +75,7 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 
-const layerThreadToolkitWithoutSettings = McpHttpServer.layerThreadToolkit.pipe(
+const layerThreadToolkitWithoutProjects = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
@@ -84,6 +85,9 @@ const layerThreadToolkitWithoutSettings = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   ),
+);
+const layerThreadToolkitWithoutSettings = layerThreadToolkitWithoutProjects.pipe(
+  Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
 );
 const layerThreadToolkit = layerThreadToolkitWithoutSettings.pipe(
   Layer.provide(ServerSettings.layerTest()),
@@ -488,6 +492,94 @@ it.effect("renames a folder for agents by retagging its threads and saving the l
               dispatched.push(command as never);
               return Effect.succeed({ sequence: 1 } as never);
             },
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect("sets the project new threads in a folder start in, by project id or title", () => {
+  const project = (id: string, title: string, archivedAt: string | null = null) => ({
+    id: ProjectId.make(id),
+    title,
+    workspaceRoot: `/projects/${id}`,
+    defaultModelSelection: null,
+    scripts: [],
+    archivedAt,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    deletedAt: null,
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const setProject = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_folder", arguments: { action: "set_project", ...args } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const byTitle = yield* setProject({ path: "customers/pul", project: "PuL" });
+    expect(byTitle.isError).toBe(false);
+    expect(byTitle.structuredContent).toMatchObject({
+      folders: expect.arrayContaining([
+        expect.objectContaining({ path: "Customers/PuL", project: "project:pul" }),
+      ]),
+    });
+    yield* setProject({ path: "Customers", project: "project:team" });
+    // "none" on a subfolder: the same project as its top folder, as the folder menu says.
+    const cleared = yield* setProject({ path: "Customers/PuL", project: "none" });
+    expect(cleared.structuredContent).toMatchObject({
+      folders: expect.arrayContaining([
+        expect.objectContaining({ path: "Customers", project: "project:team" }),
+        expect.objectContaining({ path: "Customers/PuL", project: "project:team" }),
+      ]),
+    });
+    const noneOnTop = yield* setProject({ path: "Customers", project: "none" });
+    expect(noneOnTop.structuredContent).toMatchObject({
+      folders: expect.arrayContaining([{ path: "Customers", threadCount: 1 }]),
+    });
+    for (const refused of [
+      { path: "Customers", project: "Old" },
+      { path: "Customers", project: "Nope" },
+      { path: "Customers" },
+      { path: "Nowhere", project: "PuL" },
+    ]) {
+      expect(declaredFailure(yield* setProject(refused))).toMatchObject({
+        code: "invalid_request",
+      });
+    }
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkitWithoutProjects.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(ServerSettings.layerTest({ sidebarFolders: [{ path: "Customers" }] })),
+        Layer.provide(
+          Layer.mock(ProjectService.ProjectService)({
+            snapshot: Effect.succeed({
+              projects: [
+                project("project:pul", "PuL"),
+                project("project:team", "Team"),
+                project("project:old", "Old", "2026-12-02T00:00:00.000Z"),
+              ],
+              updatedAt: "2026-12-02T00:00:00.000Z",
+            } as never),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [
+                  {
+                    ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("pul")),
+                    tags: ["in:Customers/PuL"],
+                  },
+                ],
+              } as never),
           }),
         ),
       ),
