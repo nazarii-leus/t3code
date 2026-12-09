@@ -1524,6 +1524,13 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       shell("old-busy-lead", null, null, 90),
       { ...shell("busy-worker", "old-busy-lead", null), creationSource: "mcp" },
       shell("busy-explore", "busy-worker", null, null, "old-busy-lead"),
+      shell("old-deep-lead", null, null, 100),
+      shell("deep-agent", "old-deep-lead", null),
+      shell("deep-helper", "deep-agent", null, null, "old-deep-lead"),
+      {
+        ...shell("deep-worker", "deep-helper", null, null, "old-deep-lead"),
+        creationSource: "mcp",
+      },
     ];
     const firstSnapshot = (input: {
       readonly omitIdleSubagents?: boolean;
@@ -1604,6 +1611,10 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         "agent-worker",
         "old-busy-lead",
         "busy-worker",
+        "old-deep-lead",
+        "deep-agent",
+        "deep-helper",
+        "deep-worker",
       ],
     );
     // A linked environment's clients nest its task under its parent, so that parent stays: an
@@ -1625,7 +1636,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       ],
     );
     assert.deepEqual(withoutOld?.olderSettled?.counts, [
-      { projectId: ProjectId.make("project"), count: 7 },
+      { projectId: ProjectId.make("project"), count: 8 },
     ]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );

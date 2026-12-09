@@ -256,11 +256,13 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const remoteTaskParentIds = new Set<string>();
   const settledTimes: Array<number> = [];
   const settledByFolder = new Map<string, Array<{ readonly id: string; readonly ms: number }>>();
+  // A delegated child, or a subagent kept above one, follows its parent instead of nesting it.
+  const delegatedChainIds = subagentChainIds(rows, isDelegatedChild);
   for (const row of rows) {
     if (row.hasRemoteTasks === true) remoteTaskParentIds.add(row.id);
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
-      if (row.lineage.parentThreadId && !isDelegatedChild(row)) {
+      if (row.lineage.parentThreadId && !delegatedChainIds.has(row.id)) {
         subagentParentIds.add(row.lineage.parentThreadId);
       }
     } else if (

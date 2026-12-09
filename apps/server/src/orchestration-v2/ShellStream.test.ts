@@ -556,7 +556,7 @@ describe("omitOlderSettledShells with delegated children", () => {
         delegated("of-fork", "old-fork", "old"),
         delegated("of-pinned", "old-pinned", "old-pinned"),
         delegated("of-filed", "old-filed", "old-filed"),
-        // Nested, under a provider's subagent, and with a provider's subagent of its own.
+        // Nested, under a provider's subagents, and with a provider's subagent of its own.
         top("old-lead", 30),
         delegated("lead-worker", "old-lead", "old-lead"),
         delegated("lead-helper", "lead-worker", "old-lead"),
@@ -566,6 +566,10 @@ describe("omitOlderSettledShells with delegated children", () => {
         top("old-busy-lead", 30),
         delegated("busy-worker", "old-busy-lead", "old-busy-lead"),
         provider("busy-explore", "busy-worker", "old-busy-lead"),
+        top("old-deep-lead", 30),
+        provider("deep-agent", "old-deep-lead", "old-deep-lead"),
+        provider("deep-helper", "deep-agent", "old-deep-lead"),
+        delegated("deep-worker", "deep-helper", "old-deep-lead"),
       ],
       snapshotSequence: 7,
       now,
