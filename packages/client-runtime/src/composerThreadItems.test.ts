@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   matchComposerEnvironmentItems,
+  matchComposerFolderItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
   type ComposerProjectCandidate,
@@ -196,5 +197,39 @@ describe("matchComposerEnvironmentItems", () => {
       }).map((item) => item.label);
     expect(labelsFor("Ada’s MacBook Pro", "ada's")).toEqual(["Ada’s MacBook Pro"]);
     expect(labelsFor("Café Mac", "cafe")).toEqual(["Café Mac"]);
+  });
+});
+
+describe("matchComposerFolderItems", () => {
+  const shells = [
+    { tags: ["in:Customers/Brummer"] },
+    { tags: ["parent:thread-a", "in:Customers/Meier Tobler"] },
+    { tags: [] },
+  ];
+  const layout = [{ path: "Customers" }, { path: "Customers/Brüggen" }, { path: "Team" }];
+  const paths = (query: string) =>
+    matchComposerFolderItems({ shells, layout, environmentId, query }).map((item) => item.path);
+
+  it("offers the sidebar's folders and subfolders, matched as the folder tools match names", () => {
+    expect(matchComposerFolderItems({ shells, layout, environmentId, query: "brum" })).toEqual([
+      {
+        id: "folder:env-composer:Customers/Brummer",
+        type: "folder",
+        environmentId,
+        path: "Customers/Brummer",
+        label: "Customers / Brummer",
+        description: "Folder",
+      },
+    ]);
+    expect(paths("brugg")).toEqual(["Customers/Brüggen"]);
+    expect(paths("meier-tob")).toEqual(["Customers/Meier Tobler"]);
+    expect(paths("customers / brüg")).toEqual(["Customers/Brüggen"]);
+    expect(paths("cust")).toEqual([
+      "Customers",
+      "Customers/Brüggen",
+      "Customers/Brummer",
+      "Customers/Meier Tobler",
+    ]);
+    expect(paths("")).toEqual([]);
   });
 });

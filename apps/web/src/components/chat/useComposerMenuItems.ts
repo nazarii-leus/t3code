@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   matchComposerEnvironmentItems,
+  matchComposerFolderItems,
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
@@ -38,6 +39,8 @@ import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { usePrimarySettings } from "~/hooks/useSettings";
 import {
   pullRequestEnvironment,
   usePullRequestList,
@@ -139,6 +142,10 @@ export function useComposerMenuItems({
   const environmentIdentities = useEnvironmentIdentities();
   const environmentMachines = useEnvironmentMachines();
   const offersMachines = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
+  // Folders live in the primary machine's settings, so only its chats can name them.
+  const offersFolders =
+    useAtomValue(primaryEnvironmentIdAtom) === environmentId && questionAttachmentTarget === null;
+  const folderLayout = usePrimarySettings((settings) => settings.sidebarFolders);
   const mentionableEnvironments = environmentIdentities.map((identity) => ({
     ...identity,
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
@@ -225,6 +232,19 @@ export function useComposerMenuItems({
           },
           messages,
         ),
+        ...(offersFolders && isPathTrigger
+          ? matchComposerFolderItems(
+              {
+                shells: environmentThreadShells.flatMap((shell) =>
+                  shell.environmentId === environmentId ? [shell.source] : [],
+                ),
+                layout: folderLayout,
+                environmentId,
+                query: composerTrigger.query,
+              },
+              messages,
+            )
+          : []),
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(

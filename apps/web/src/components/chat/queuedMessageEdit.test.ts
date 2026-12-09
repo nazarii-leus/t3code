@@ -15,7 +15,11 @@ import {
   type ComposerImageAttachment,
 } from "../../composerDraftStore";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
-import { environmentContextRecord, responseContextRecord } from "../../lib/composerContextRecords";
+import {
+  environmentContextRecord,
+  folderContextRecord,
+  responseContextRecord,
+} from "../../lib/composerContextRecords";
 import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
@@ -107,6 +111,8 @@ describe("queued message file edits", () => {
     const machine = environmentContextRecord(EnvironmentId.make("environment-vps"), "vps");
     store.addThreadContexts(editTarget, [thread]);
     store.addEnvironmentContexts(editTarget, [machine]);
+    const folder = folderContextRecord(environmentId, "Customers/Brummer");
+    store.addFolderContexts(editTarget, [folder]);
     store.setReplyTo(editTarget, reply);
     const editedPrompt = store.getComposerDraft(editTarget)!.prompt;
     expect(recoverQueuedMessageEdit(originalMessage)).toBe("kept");
@@ -115,6 +121,7 @@ describe("queued message file edits", () => {
       prompt: editedPrompt,
       threadContexts: [thread],
       environmentContexts: [machine],
+      folderContexts: [folder],
       replyTo: reply,
     });
   });

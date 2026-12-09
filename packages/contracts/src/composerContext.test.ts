@@ -118,6 +118,13 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     label: "vps",
     environmentId: "environment-vps",
   },
+  folder: {
+    ...base,
+    kind: "folder",
+    label: "Customers / Brummer",
+    environmentId: "environment-1",
+    path: "Customers/Brummer",
+  },
   response: {
     ...base,
     kind: "response",

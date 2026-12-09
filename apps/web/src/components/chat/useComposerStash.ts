@@ -183,6 +183,7 @@ export function useComposerStash(input: {
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
+  const setComposerDraftFolderContexts = useComposerDraftStore((store) => store.setFolderContexts);
   const [openMenuAnchor, setOpenMenuAnchor] = useState<{
     readonly prompt: string;
     readonly composerMenuOpen: boolean;
@@ -216,10 +217,12 @@ export function useComposerStash(input: {
     const restoreAfterQuestion = m(
       msg("Restore this prompt after the agent's question is answered."),
     );
-    if (menuEntry.records?.some((record) => record.kind === "environment")) {
+    if (
+      menuEntry.records?.some((record) => record.kind === "environment" || record.kind === "folder")
+    ) {
       toastManager.add({
         type: "error",
-        title: m(msg("Stashed machines can't go in an answer")),
+        title: m(msg("Stashed machines and folders can't go in an answer")),
         description: restoreAfterQuestion,
       });
     } else {
@@ -621,6 +624,7 @@ export function useComposerStash(input: {
       ...(replyTo ? [replyTo] : []),
       ...composerThreadContexts,
       ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
+      ...(getComposerDraft(composerDraftTarget)?.folderContexts ?? []),
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
       ...composerPreviewAnnotations.map((annotation) =>
@@ -767,6 +771,7 @@ export function useComposerStash(input: {
         clearComposerDraftTerminalContexts(stashTarget);
         setComposerDraftThreadContexts(stashTarget, []);
         setComposerDraftEnvironmentContexts(stashTarget, []);
+        setComposerDraftFolderContexts(stashTarget, []);
         setComposerDraftReplyTo(stashTarget, null);
         for (const comment of composerReviewComments) {
           removeComposerDraftReviewComment(stashTarget, comment.id);

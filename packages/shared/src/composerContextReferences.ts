@@ -447,6 +447,12 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       );
       return lines.join("\n");
     }
+    case "folder":
+      return [
+        `path: ${record.path}`,
+        `environmentId: ${record.environmentId}`,
+        `The user means this sidebar folder. List its threads with t3_thread_list(${JSON.stringify({ environmentId: record.environmentId, folder: record.path })}). Manage folders with t3_folder; file a thread here with t3_thread_organize, action "move", this environmentId and folder.`,
+      ].join("\n");
     case "environment":
       return [
         `label: ${record.label}`,

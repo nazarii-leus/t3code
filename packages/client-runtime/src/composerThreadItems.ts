@@ -1,8 +1,11 @@
 import {
+  folderNameKey,
   isListedThreadLineage,
+  knownThreadFolders,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
+  type SidebarFolderEntry,
   type ThreadId,
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
@@ -173,5 +176,43 @@ export function matchComposerEnvironmentItems(
       machine: environment.machine,
       label: environment.label,
       description: resolve(msg({ context: "noun, search result type" })`Machine`),
+    }));
+}
+
+export interface ComposerFolderItem {
+  readonly id: string;
+  readonly type: "folder";
+  readonly environmentId: EnvironmentId;
+  readonly path: string;
+  readonly label: string;
+  readonly description: string;
+}
+
+/**
+ * The sidebar folders of the machine that holds the folder layout, matched by path as the folder
+ * tools match names (case, accents, hyphens and spaces ignored). Like threads, they need a query.
+ */
+export function matchComposerFolderItems(
+  input: {
+    shells: ReadonlyArray<{ readonly tags?: ReadonlyArray<string> | undefined }>;
+    layout: ReadonlyArray<SidebarFolderEntry>;
+    environmentId: EnvironmentId;
+    query: string;
+  },
+  resolve: M = mFallback,
+): ComposerFolderItem[] {
+  const query = folderNameKey(input.query);
+  if (query.length === 0) return [];
+  return knownThreadFolders(input.shells, input.layout)
+    .filter((path) => folderNameKey(path).includes(query))
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: "base" }))
+    .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
+    .map((path) => ({
+      id: `folder:${input.environmentId}:${path}`,
+      type: "folder",
+      environmentId: input.environmentId,
+      path,
+      label: path.replaceAll("/", " / "),
+      description: resolve(msg({ context: "noun, search result type" })`Folder`),
     }));
 }

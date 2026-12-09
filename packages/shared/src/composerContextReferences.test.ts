@@ -358,6 +358,37 @@ describe("provider projection", () => {
     expect(projected).not.toMatch(/https?:/);
   });
 
+  it("projects a mentioned sidebar folder as its path and the tools that act on it", () => {
+    const folder = (contextId: string, path: string) => ({
+      version: 1 as const,
+      kind: "folder" as const,
+      contextId: ctx(contextId),
+      label: path.replace("/", " / "),
+      environmentId: "env-1" as never,
+      path,
+    });
+    const projected = projectComposerContextForProvider({
+      text: "Sort [Customers / Brummer](t3-context://v1/folder/folder_brummer) and [Ops / Say hi](t3-context://v1/folder/folder_quote)",
+      records: [
+        folder("folder_brummer", "Customers/Brummer"),
+        folder("folder_quote", 'Ops/Say "hi"'),
+      ],
+    });
+    expect(projected.startsWith("Sort [Folder: Customers / Brummer; ref=folder_brummer]")).toBe(
+      true,
+    );
+    expect(projected).toContain(
+      [
+        '<context kind="folder" id="folder_brummer">',
+        "path: Customers/Brummer",
+        "environmentId: env-1",
+        'The user means this sidebar folder. List its threads with t3_thread_list({"environmentId":"env-1","folder":"Customers/Brummer"}). Manage folders with t3_folder; file a thread here with t3_thread_organize, action "move", this environmentId and folder.',
+        "</context>",
+      ].join("\n"),
+    );
+    expect(projected).toContain('"folder":"Ops/Say \\"hi\\""');
+  });
+
   it("keeps fenced context link examples literal while projecting prose references", () => {
     const link = "[example](t3-context://v1/file/demo)";
     const fenced = `\`\`\`md\n${link}\n\`\`\``;

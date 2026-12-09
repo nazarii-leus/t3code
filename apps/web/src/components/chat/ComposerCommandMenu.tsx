@@ -95,6 +95,14 @@ export type ComposerCommandItem =
     }
   | {
       id: string;
+      type: "folder";
+      environmentId: EnvironmentId;
+      path: string;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "model";
       instanceId: ProviderInstanceId;
       model: string;
@@ -340,6 +348,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
+      {props.item.type === "folder" ? (
+        <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon

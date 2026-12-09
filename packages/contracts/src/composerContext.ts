@@ -30,6 +30,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "thread",
   "environment",
   "response",
+  "folder",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -246,6 +247,15 @@ export const EnvironmentContextRecord = Schema.Struct({
 });
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
+/** A sidebar folder (`Top` or `Top/Sub`) of the machine whose settings hold the folder layout. */
+export const FolderContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("folder"),
+  environmentId: EnvironmentId,
+  path: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+});
+export type FolderContextRecord = typeof FolderContextRecord.Type;
+
 /**
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
@@ -302,6 +312,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
+  FolderContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

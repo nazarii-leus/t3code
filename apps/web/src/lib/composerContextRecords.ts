@@ -18,6 +18,7 @@ import type {
   ComposerContextId,
   ComposerContextRecord,
   EnvironmentContextRecord,
+  FolderContextRecord,
   EnvironmentId,
   FileContextRecord,
   ImageContextRecord,
@@ -433,6 +434,25 @@ export function environmentContextRecord(
   };
 }
 
+/** One record per sidebar folder: mentioning the same folder twice reuses the chip. */
+export function folderContextReference(record: FolderContextRecord): ComposerContextReference {
+  return { kind: "folder", contextId: record.contextId, label: record.label };
+}
+
+export function folderContextRecord(
+  environmentId: EnvironmentId,
+  path: string,
+): FolderContextRecord {
+  return {
+    version: 1,
+    kind: "folder",
+    contextId: toKindScopedComposerContextId("folder", path),
+    label: sanitizeComposerContextLabel(path.replaceAll("/", " / "), "folder"),
+    environmentId,
+    path,
+  };
+}
+
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
   return {
     version: 1,
@@ -627,6 +647,7 @@ export function buildMessageContext(input: {
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  folderContexts?: ReadonlyArray<FolderContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
@@ -640,6 +661,7 @@ export function buildMessageContext(input: {
     ...input.reviewComments.map(reviewCommentContextRecord),
     ...(input.threadContexts ?? []),
     ...(input.environmentContexts ?? []),
+    ...(input.folderContexts ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {

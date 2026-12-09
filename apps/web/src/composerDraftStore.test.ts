@@ -83,6 +83,7 @@ import { insertInlineContextReference } from "./lib/composerContextReferences";
 import {
   buildMessageContext,
   environmentContextRecord,
+  folderContextRecord,
   terminalContextReference,
 } from "./lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
@@ -676,6 +677,55 @@ describe("composerDraftStore environment contexts", () => {
         contextId: vps.contextId,
         label: "Hetzner vps",
         environmentId: "environment-vps",
+      },
+    ]);
+  });
+});
+
+describe("composerDraftStore folder contexts", () => {
+  const threadId = ThreadId.make("thread-with-folder");
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+  const folder = folderContextRecord(TEST_ENVIRONMENT_ID, "Customers/Brummer");
+
+  beforeEach(resetComposerDraftStore);
+
+  it("mentions a folder once, survives persistence, and sends its path", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "Sort");
+    store.addFolderContexts(threadRef, [folder]);
+    store.addFolderContexts(threadRef, [{ ...folder, label: "renamed" }]);
+
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.folderContexts).toEqual([folder]);
+    expect(draft?.prompt).toBe(
+      `Sort [Customers / Brummer](t3-context://v1/folder/${folder.contextId}) `,
+    );
+
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    const hydrated = merge(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    const restored = hydrated.draftsByThreadKey[scopedThreadKey(threadRef)];
+    expect(restored?.folderContexts).toEqual([folder]);
+    expect(restored?.prompt).toBe(draft?.prompt);
+    expect(
+      buildMessageContext({
+        terminalContexts: [],
+        reviewComments: [],
+        previewAnnotations: [],
+        folderContexts: restored?.folderContexts ?? [],
+      })?.records,
+    ).toEqual([
+      {
+        version: 1,
+        kind: "folder",
+        contextId: folder.contextId,
+        label: "Customers / Brummer",
+        environmentId: TEST_ENVIRONMENT_ID,
+        path: "Customers/Brummer",
       },
     ]);
   });

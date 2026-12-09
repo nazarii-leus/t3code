@@ -6,6 +6,8 @@ import * as session from "../state/session";
 import {
   environmentContextRecord,
   environmentContextReference,
+  folderContextRecord,
+  folderContextReference,
   threadContextReference,
 } from "../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
@@ -464,11 +466,13 @@ describe("waitForRevertedMessage", () => {
     const drafted = thread("drafted-thread", "Drafted thread");
     const mentioned = thread("referenced-thread", "Other thread");
     const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
+    const folder = folderContextRecord(threadRef.environmentId, "Customers/Brummer");
     useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
     const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
     const sentPrompt = ensureInlineContextReferences("Review", [
       threadContextReference(mentioned),
       environmentContextReference(machine),
+      folderContextReference(folder),
     ]).trim();
 
     const result = await rewindToMessage({
@@ -480,7 +484,7 @@ describe("waitForRevertedMessage", () => {
         createdAt: "2026-03-29T00:00:10.000Z",
         updatedAt: "2026-03-29T00:00:10.000Z",
         text: sentPrompt,
-        context: { version: 1, records: [mentioned, machine] },
+        context: { version: 1, records: [mentioned, machine, folder] },
       },
       environmentId: threadRef.environmentId,
       routeThreadRef: threadRef,
@@ -516,6 +520,7 @@ describe("waitForRevertedMessage", () => {
       prompt,
       threadContexts: [drafted, mentioned],
       environmentContexts: [machine],
+      folderContexts: [folder],
     });
   });
 

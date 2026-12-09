@@ -5,6 +5,7 @@ import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
+  FolderIcon,
   ImageIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
@@ -40,6 +41,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "review-comment": () => <MessageCircleIcon />,
   thread: () => <MessagesSquareIcon />,
   environment: () => <MonitorIcon />,
+  folder: () => <FolderIcon />,
 };
 
 // Mirrors the editor's chip: only a draft record of the same kind resolves a reference.
