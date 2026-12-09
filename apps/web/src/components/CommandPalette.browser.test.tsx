@@ -165,6 +165,21 @@ describe("CommandPalette open intents", () => {
     );
   });
 
+  it("starts a thread picked for a folder in that folder", async () => {
+    setup({ projects: [makeProject("server"), makeProject("lima")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ open: "new-thread-in", tags: ["in:Customers/PuL"] });
+    await page.getByRole("option", { name: /lima/ }).click();
+
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledWith(
+        { environmentId: EnvironmentId.make("local"), projectId: ProjectId.make("lima") },
+        { tags: ["in:Customers/PuL"] },
+      ),
+    );
+  });
+
   it("shows the environment label on scratch threads without a project", async () => {
     const environmentId = EnvironmentId.make("remote");
     setup({

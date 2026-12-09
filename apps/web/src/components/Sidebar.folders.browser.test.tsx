@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import { openCommandPalette } from "../commandPaletteBus";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useSidebarFolderLayout } from "../hooks/useSidebarFolderLayout";
@@ -18,7 +19,7 @@ import { useThreadActions } from "../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { readLocalApi } from "../localApi";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
-import { useConnectedEnvironmentIds } from "../state/environments";
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { makeThreadFixture } from "../test-fixtures";
@@ -126,6 +127,8 @@ function setup(input: {
   const show = vi.fn().mockResolvedValue(null);
   vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
   vi.mocked(useProjects).mockReturnValue([PROJECT]);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
+  vi.mocked(openCommandPalette).mockClear();
   vi.mocked(useQuietThreadShells).mockReturnValue([...input.threads]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
   const save = vi.fn();
@@ -418,8 +421,12 @@ describe("sidebar folders", () => {
     }
   });
 
-  it("starts a thread inside a folder from its heading", async () => {
-    const { stack, handleNewThread } = setup({ threads: THREADS, layout: [], routeThread: 1 });
+  it("starts a thread inside a folder from its heading, in the folder's project", async () => {
+    const { stack, handleNewThread } = setup({
+      threads: THREADS,
+      layout: [{ path: "Team", project: PROJECT.id }],
+      routeThread: 1,
+    });
     using _stack = stack;
     await using screen = await renderSidebar();
     const plus = screen.getByRole("button", { name: "New thread in Team" });
@@ -428,6 +435,57 @@ describe("sidebar folders", () => {
     expect(handleNewThread).toHaveBeenCalledExactlyOnceWith(
       { environmentId: ENV, projectId: PROJECT.id },
       { tags: ["in:Team"] },
+    );
+    expect(openCommandPalette).not.toHaveBeenCalled();
+  });
+
+  it("asks for the project of a new thread in a folder that names none", async () => {
+    const { stack, handleNewThread } = setup({ threads: THREADS, layout: [], routeThread: 1 });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const plus = screen.getByRole("button", { name: "New thread in PuL" });
+    plus.element().focus();
+    await userEvent.keyboard("{Enter}");
+    expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({
+      open: "new-thread-in",
+      tags: ["in:Customers/PuL"],
+    });
+    expect(handleNewThread).not.toHaveBeenCalled();
+  });
+
+  it("sets a folder's project from its menu, and a subfolder follows its top folder", async () => {
+    const { stack, show, save } = setup({
+      threads: THREADS,
+      layout: [{ path: "Customers", project: PROJECT.id }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using _screen = await renderSidebar();
+    type Item = { id: string; label: string; checked?: boolean; children?: ReadonlyArray<Item> };
+    const projectChoices = (call: number) =>
+      (show.mock.calls[call]![0] as ReadonlyArray<Item>)
+        .find((item) => item.id.startsWith("project:"))
+        ?.children?.map((item) => [item.id, item.label, item.checked]);
+
+    show.mockResolvedValueOnce("project:");
+    await userEvent.click(page.getByRole("button", { name: "Actions for Customers" }));
+    expect(projectChoices(0)).toEqual([
+      ["project:", "Ask each time", false],
+      [`project:${PROJECT.id}`, PROJECT.title, true],
+    ]);
+    await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith([{ path: "Customers" }]));
+
+    show.mockResolvedValueOnce(`project:${PROJECT.id}`);
+    await userEvent.click(page.getByRole("button", { name: "Actions for PuL" }));
+    expect(projectChoices(1)).toEqual([
+      ["project:", "Same as Customers", true],
+      [`project:${PROJECT.id}`, PROJECT.title, false],
+    ]);
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith([
+        { path: "Customers", project: PROJECT.id },
+        { path: "Customers/PuL", project: PROJECT.id },
+      ]),
     );
   });
 

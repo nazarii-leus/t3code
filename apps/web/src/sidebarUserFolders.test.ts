@@ -2,7 +2,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, type SidebarFolderEntry, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { startNewThreadFromContext } from "./lib/chatThreadActions";
+import { resolveFolderProjectRef, startNewThreadFromContext } from "./lib/chatThreadActions";
 import {
   buildSidebarUserFolders,
   filterSidebarUserFolders,
@@ -540,22 +540,66 @@ describe("resolveSidebarSessionDrop", () => {
 });
 
 describe("new threads and folders", () => {
-  it("starts a new thread in the open thread's folder, and without one elsewhere", async () => {
+  it("starts beside a chat in a folder in the folder's project, asks when it names none, and elsewhere in the chat's project", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("tasks");
+    const customers = scopeProjectRef(environmentId, ProjectId.make("customers"));
     const handleNewThread = vi.fn(async () => undefined);
-    const start = (tags: ReadonlyArray<string> | null) =>
+    const pickProject = vi.fn();
+    const start = (tags: ReadonlyArray<string> | null, draftTags?: ReadonlyArray<string>) =>
       startNewThreadFromContext({
-        activeDraftThread: null,
+        activeDraftThread:
+          draftTags === undefined ? null : { environmentId, projectId, tags: draftTags },
         activeThread: tags === null ? undefined : { environmentId, projectId, source: { tags } },
         defaultProjectRef: scopeProjectRef(environmentId, ProjectId.make("other")),
         handleNewThread,
+        folderProjectRef: (path) => (path.startsWith("Customers") ? customers : null),
+        pickProject,
       });
+    await start(["in:Customers/PuL"]);
     await start(["in:Tasks"]);
     await start(null);
+    await start(null, ["in:Customers"]);
     expect(handleNewThread.mock.calls).toEqual([
-      [scopeProjectRef(environmentId, projectId), { tags: ["in:Tasks"] }],
+      [customers, { tags: ["in:Customers/PuL"] }],
       [scopeProjectRef(environmentId, ProjectId.make("other"))],
+      [customers, { tags: ["in:Customers"] }],
     ]);
+    expect(pickProject.mock.calls).toEqual([[["in:Tasks"]]]);
+  });
+
+  it("takes a folder's project from the folder, else its top folder, while that project is open on the primary", () => {
+    const primary = EnvironmentId.make("local");
+    const projects = [
+      { environmentId: primary, id: ProjectId.make("customers") },
+      { environmentId: primary, id: ProjectId.make("pul") },
+      { environmentId: primary, id: ProjectId.make("old"), archivedAt: "2026-12-01T00:00:00.000Z" },
+      { environmentId: EnvironmentId.make("remote"), id: ProjectId.make("far") },
+    ];
+    const layout: ReadonlyArray<SidebarFolderEntry> = [
+      { path: "Customers", project: "customers" },
+      { path: "Customers/PuL", project: "pul" },
+      { path: "Archive", project: "old" },
+      { path: "Remote", project: "far" },
+      { path: "Gone", project: "deleted" },
+    ];
+    const ref = (path: string) =>
+      resolveFolderProjectRef({ layout, primaryEnvironmentId: primary, projects }, path);
+    expect(
+      ["Customers", "Customers/PuL", "Customers/Brüggen", "Archive", "Remote", "Gone", "Other"].map(
+        ref,
+      ),
+    ).toEqual([
+      scopeProjectRef(primary, ProjectId.make("customers")),
+      scopeProjectRef(primary, ProjectId.make("pul")),
+      scopeProjectRef(primary, ProjectId.make("customers")),
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(
+      resolveFolderProjectRef({ layout, primaryEnvironmentId: null, projects }, "Customers"),
+    ).toBeNull();
   });
 });

@@ -170,7 +170,12 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
-import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
+import {
+  resolveFolderProjectRef,
+  resolveThreadActionProjectRef,
+  startNewThreadFromContext,
+  startNewThreadInFolder,
+} from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -1760,17 +1765,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly cls: SidebarAttentionFilterClass;
     readonly keys: ReadonlyArray<string>;
   } | null>(null);
-  // A new thread in a folder runs in the project of the folder's newest thread.
+  // A folder can name one of the primary's open projects for its new threads.
+  const folderProjectChoices = projects
+    .filter(
+      (project) =>
+        project.environmentId === primaryEnvironmentId &&
+        project.archivedAt == null &&
+        !project.isScratch,
+    )
+    .map((project) => ({ id: project.id, title: project.title }))
+    .toSorted((left, right) => left.title.localeCompare(right.title));
+  const folderProjectRef = (path: string) =>
+    resolveFolderProjectRef(
+      { layout: sidebarFolderLayout.layout, primaryEnvironmentId, projects },
+      path,
+    );
+  const pickProjectFor = (tags: ReadonlyArray<string>) =>
+    openCommandPalette({ open: "new-thread-in", tags });
   const startThreadInUserFolder = useStableCallback((path: string) => {
-    const newest = listedThreads
-      .filter((thread) => threadFolderOf(thread.source.tags)?.path === path)
-      .toSorted((left, right) => (left.createdAt < right.createdAt ? 1 : -1))[0];
-    const projectRef = newest
-      ? scopeProjectRef(newest.environmentId, newest.projectId)
-      : newThreadContext.defaultProjectRef;
-    if (!projectRef) return;
     if (isMobile) setOpenMobile(false);
-    void handleNewThread(projectRef, { tags: [threadFolderTag(path)] });
+    void startNewThreadInFolder(path, {
+      folderProjectRef,
+      handleNewThread,
+      pickProject: pickProjectFor,
+    });
   });
   // Under its parent, on the parent's branch and checkout, in the parent's folder.
   const startSubSessionUnder = (thread: EnvironmentThreadShell) => {
@@ -1830,6 +1848,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     saveLayout: sidebarFolderLayout.save,
     moveThreadToFolder,
     onNewThreadInFolder: startThreadInUserFolder,
+    projects: folderProjectChoices,
   });
   const attentionCounts = countSidebarThreadsByClass([...classByKey.values()], (cls) => cls);
   const showAttentionStrip =
@@ -4262,6 +4281,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeThread: newThreadContext.activeThread ?? undefined,
         defaultProjectRef: newThreadContext.defaultProjectRef,
         handleNewThread,
+        folderProjectRef,
+        pickProject: pickProjectFor,
       }).then((started) => {
         if (!started) openCommandPalette({ open: "new-thread-in" });
       });

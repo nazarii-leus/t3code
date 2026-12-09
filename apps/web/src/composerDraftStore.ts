@@ -1806,7 +1806,8 @@ function createDraftThreadState(
     options?.checkoutPullRequest,
     projectChanged,
   );
-  const tags = options?.tags ?? (projectChanged ? undefined : existingThread?.tags);
+  // A folder and a parent are not tied to the project, so they stay when it changes.
+  const tags = options?.tags ?? existingThread?.tags;
   const group = options?.group === undefined ? existingThread?.group : options.group;
   return {
     threadId,

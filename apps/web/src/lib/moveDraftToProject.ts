@@ -10,6 +10,7 @@ import {
   composerDraftHasUserContent,
   composerTargetKey,
   type DraftId,
+  type DraftSessionState,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
@@ -59,4 +60,15 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
   }
   seedDraftModelSelection(draftId, projectRef);
   return true;
+}
+
+/** What the new draft opened for another project keeps from an empty one: its group and folder. */
+export function keptOnProjectChange(
+  session: Pick<DraftSessionState, "group" | "tags"> | null | undefined,
+): Pick<DraftSessionState, "group" | "tags"> | undefined {
+  if (!session?.group && !session?.tags?.length) return undefined;
+  return {
+    ...(session.group ? { group: session.group } : {}),
+    ...(session.tags?.length ? { tags: session.tags } : {}),
+  };
 }

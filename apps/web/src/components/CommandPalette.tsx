@@ -120,7 +120,9 @@ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstra
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { copyThreadReference } from "../lib/copyThreadReference";
-import { moveDraftToProject } from "../lib/moveDraftToProject";
+import { keptOnProjectChange, moveDraftToProject } from "../lib/moveDraftToProject";
+import { readFolderProjectRef } from "../hooks/useSidebarFolderLayout";
+import { openCommandPalette } from "../commandPaletteBus";
 import {
   queueWorkspaceFocusFromPalette,
   restoreWorkspaceFocusFromPalette,
@@ -706,11 +708,11 @@ function OpenCommandPaletteDialog(props: {
     return true;
   };
   const openProjectNewThread = (projectRef: ScopedProjectRef) => {
-    const group =
+    const kept =
       addProjectDraftId === null
         ? undefined
-        : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
-    return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
+        : keptOnProjectChange(useComposerDraftStore.getState().getDraftSession(addProjectDraftId));
+    return kept ? handleNewThread(projectRef, kept) : handleNewThread(projectRef);
   };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
@@ -1077,6 +1079,9 @@ function OpenCommandPaletteDialog(props: {
     true,
   );
 
+  // Opened from a folder that names no project: the picked project's thread goes into the folder.
+  const newThreadTags =
+    props.openIntent?.kind === "new-thread-in" ? props.openIntent.tags : undefined;
   const openingOrderThreadItems = useOrderWhileOpen(
     (() => {
       const isScratch = (project: CommandPaletteProject) =>
@@ -1103,11 +1108,12 @@ function OpenCommandPaletteDialog(props: {
                 member.id === contextualProjectRef.projectId &&
                 isPickableProjectMember(member),
             );
-          await handleNewThread(
-            contextualProjectIsEligible
-              ? contextualProjectRef
-              : scopeProjectRef(project.environmentId, project.id),
-          );
+          const projectRef = contextualProjectIsEligible
+            ? contextualProjectRef
+            : scopeProjectRef(project.environmentId, project.id);
+          await (newThreadTags
+            ? handleNewThread(projectRef, { tags: newThreadTags })
+            : handleNewThread(projectRef));
         },
       });
       if (scratchTargetEnvironmentId === null) return projectItems;
@@ -1578,6 +1584,8 @@ function OpenCommandPaletteDialog(props: {
             activeThread: activeThread ?? undefined,
             defaultProjectRef,
             handleNewThread,
+            folderProjectRef: readFolderProjectRef,
+            pickProject: (tags) => openCommandPalette({ open: "new-thread-in", tags }),
           });
         },
       });

@@ -15,6 +15,7 @@ import {
   renameSidebarFolder,
   renameThreadFolderPath,
   setSidebarFolderIcon,
+  setSidebarFolderProject,
   setSidebarFolderSort,
   upsertSidebarFolder,
   type ScopedThreadRef,
@@ -53,6 +54,7 @@ type FolderMenuId =
   | "remove"
   | `sort:${SidebarFolderSort}`
   | `icon:${string}`
+  | `project:${string}`
   | `move-into:${string}`;
 
 export function useSidebarFolderActions(input: {
@@ -69,6 +71,8 @@ export function useSidebarFolderActions(input: {
     options?: { readonly undoable?: boolean },
   ) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly onNewThreadInFolder: ((path: string) => void) | null;
+  /** The projects a folder can name for its new threads. */
+  readonly projects: ReadonlyArray<{ readonly id: string; readonly title: string }>;
 }) {
   const gt = useGT();
   const sortChoices = (sort: SidebarFolderSort): ContextMenuItem<`sort:${SidebarFolderSort}`>[] =>
@@ -385,6 +389,24 @@ export function useSidebarFolderActions(input: {
                   : []),
               ]
             : []),
+          {
+            id: "project:" as const,
+            label: gt`Project for new threads`,
+            disabled: !writable,
+            separatorBefore: true,
+            children: [
+              {
+                id: "project:" as const,
+                label: isTop ? gt`Ask each time` : gt`Same as ${{ folder: parsed.top }}`,
+                checked: entry?.project === undefined,
+              },
+              ...input.projects.map((project) => ({
+                id: `project:${project.id}` as const,
+                label: project.title,
+                checked: entry?.project === project.id,
+              })),
+            ],
+          },
           { id: "rename", label: gt`Rename…`, detail: "F2", separatorBefore: true },
           ...(isTop
             ? [
@@ -457,6 +479,11 @@ export function useSidebarFolderActions(input: {
         if (picked.startsWith("icon:")) {
           const icon = picked.slice(5);
           input.saveLayout(setSidebarFolderIcon(input.layout, path, icon === "" ? null : icon));
+          return;
+        }
+        if (picked.startsWith("project:")) {
+          const project = picked.slice("project:".length);
+          input.saveLayout(setSidebarFolderProject(input.layout, path, project || null));
           return;
         }
         if (picked.startsWith("move-into:")) {

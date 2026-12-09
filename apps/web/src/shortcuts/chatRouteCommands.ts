@@ -21,6 +21,7 @@ import {
 } from "../hooks/useHandleNewThread";
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
+import { readFolderProjectRef } from "../hooks/useSidebarFolderLayout";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import {
   pickableProjectGroups,
@@ -103,6 +104,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         selectProjectGroupingSettings(getClientSettings()),
       ),
       handleNewThread,
+      folderProjectRef: readFolderProjectRef,
+      pickProject: (tags: ReadonlyArray<string>) =>
+        openCommandPalette({ open: "new-thread-in", tags }),
     };
   };
   // Grouped like the sidebar, so the shortcut and the New thread button agree.

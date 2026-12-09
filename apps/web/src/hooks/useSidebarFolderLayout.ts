@@ -1,4 +1,10 @@
-import type { SidebarFolderEntry } from "@t3tools/contracts";
+import type { ScopedProjectRef, SidebarFolderEntry } from "@t3tools/contracts";
+
+import { resolveFolderProjectRef } from "../lib/chatThreadActions";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readProjects } from "../state/entities";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { primaryServerSettingsAtom } from "../state/server";
 
 import {
   usePrimarySettings,
@@ -16,4 +22,16 @@ export function useSidebarFolderLayout() {
     available,
     save: (next: ReadonlyArray<SidebarFolderEntry>) => updateSettings({ sidebarFolders: next }),
   };
+}
+
+/** The project a new chat in sidebar folder `path` starts in, read now; null asks for one. */
+export function readFolderProjectRef(path: string): ScopedProjectRef | null {
+  return resolveFolderProjectRef(
+    {
+      layout: appAtomRegistry.get(primaryServerSettingsAtom).sidebarFolders,
+      primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
+      projects: readProjects(),
+    },
+    path,
+  );
 }

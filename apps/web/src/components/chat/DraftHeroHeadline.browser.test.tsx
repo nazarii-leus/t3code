@@ -80,3 +80,38 @@ it("starting without a project moves focus to the newly mounted No project trigg
     expect(document.activeElement).toBe(trigger);
   });
 });
+
+it("keeps the folder of an empty draft when its project changes", async () => {
+  const otherProjectId = ProjectId.make("project-other");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: otherProjectId, title: "Other work" }],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const emptyDraft = DraftId.make("draft-folder-empty");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), emptyDraft, {
+      tags: ["in:Customers/PuL"],
+    });
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${emptyDraft}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-draft-project-trigger]")).not.toBeNull(),
+  );
+  await userEvent.click(document.querySelector<HTMLElement>("[data-draft-project-trigger]")!);
+  await userEvent.click(page.getByRole("option", { name: /Other work/ }));
+
+  await vi.waitFor(() => {
+    const draftId = router.state.location.pathname.split("/").at(-1) as DraftId;
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      projectId: otherProjectId,
+      tags: ["in:Customers/PuL"],
+    });
+  });
+});

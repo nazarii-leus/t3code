@@ -752,6 +752,28 @@ describe("composerDraftStore project draft thread mapping", () => {
     }
   });
 
+  it("keeps a draft's folder and parent when it moves to another project", () => {
+    const store = useComposerDraftStore.getState();
+    const tags = ["in:Customers/PuL", "parent:thread-lead"];
+    store.setProjectDraftThreadId(projectRef, draftId, {
+      threadId,
+      tags,
+      branch: "feature",
+      worktreePath: "/worktrees/feature",
+    });
+    store.setLogicalProjectDraftThreadId(
+      scopedProjectKey(otherProjectRef),
+      otherProjectRef,
+      draftId,
+    );
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      projectId: otherProjectId,
+      tags,
+      branch: null,
+      worktreePath: null,
+    });
+  });
+
   it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {
     const store = useComposerDraftStore.getState();
     const group = { id: "group-1", name: "Launch" };

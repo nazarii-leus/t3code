@@ -1,12 +1,14 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  sidebarFolderProject,
   threadFolderOf,
   threadFolderTag,
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
   type ScopedProjectRef,
+  type SidebarFolderEntry,
 } from "@t3tools/contracts";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
@@ -24,6 +26,10 @@ interface ActiveThreadLike extends ThreadContextLike {
   source?: { readonly tags?: ReadonlyArray<string> | undefined };
 }
 
+interface DraftThreadLike extends ThreadContextLike {
+  readonly tags?: ReadonlyArray<string> | undefined;
+}
+
 interface NewThreadHandler {
   (
     projectRef: ScopedProjectRef,
@@ -38,10 +44,14 @@ interface NewThreadHandler {
 }
 
 export interface ChatThreadActionContext {
-  readonly activeDraftThread: ThreadContextLike | null;
+  readonly activeDraftThread: DraftThreadLike | null;
   readonly activeThread: ActiveThreadLike | undefined;
   readonly defaultProjectRef: ScopedProjectRef | null;
   readonly handleNewThread: NewThreadHandler;
+  /** The project a sidebar folder names for new chats, or null. */
+  readonly folderProjectRef: (path: string) => ScopedProjectRef | null;
+  /** Opens the project picker for a chat born with these tags. */
+  readonly pickProject: (tags: ReadonlyArray<string>) => void;
 }
 
 export function resolveNewDraftStartFromOrigin(input: {
@@ -94,7 +104,7 @@ export function draftModelSelectionApplies(
 }
 
 export function resolveThreadActionProjectRef(
-  context: ChatThreadActionContext,
+  context: Omit<ChatThreadActionContext, "folderProjectRef" | "pickProject">,
 ): ScopedProjectRef | null {
   if (context.activeThread) {
     return scopeProjectRef(context.activeThread.environmentId, context.activeThread.projectId);
@@ -108,18 +118,57 @@ export function resolveThreadActionProjectRef(
   return context.defaultProjectRef;
 }
 
+/** The project a new chat in sidebar folder `path` starts in: the folder's, else its top folder's. */
+export function resolveFolderProjectRef(
+  input: {
+    readonly layout: ReadonlyArray<SidebarFolderEntry>;
+    readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly projects: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly id: ProjectId;
+      readonly archivedAt?: string | null | undefined;
+    }>;
+  },
+  path: string,
+): ScopedProjectRef | null {
+  // Folder projects are saved with the layout on the primary, so they name its projects.
+  const projectId = sidebarFolderProject(input.layout, path);
+  const project = input.projects.find(
+    (candidate) =>
+      candidate.environmentId === input.primaryEnvironmentId &&
+      candidate.id === projectId &&
+      candidate.archivedAt == null,
+  );
+  return project ? scopeProjectRef(project.environmentId, project.id) : null;
+}
+
+/** Starts a chat in a folder, in the folder's project; a folder that names none asks for one. */
+export function startNewThreadInFolder(
+  path: string,
+  context: Pick<ChatThreadActionContext, "folderProjectRef" | "handleNewThread" | "pickProject">,
+): Promise<unknown> {
+  const tags = [threadFolderTag(path)];
+  const projectRef = context.folderProjectRef(path);
+  if (projectRef !== null) return context.handleNewThread(projectRef, { tags });
+  context.pickProject(tags);
+  return Promise.resolve();
+}
+
 export async function startNewThreadFromContext(
   context: ChatThreadActionContext,
 ): Promise<boolean> {
+  // A chat started from one in a folder goes into that folder.
+  const folder = threadFolderOf(
+    context.activeThread ? context.activeThread.source?.tags : context.activeDraftThread?.tags,
+  );
+  if (folder !== null) {
+    await startNewThreadInFolder(folder.path, context);
+    return true;
+  }
   const projectRef = resolveThreadActionProjectRef(context);
   if (!projectRef) {
     return false;
   }
-
-  // It starts in the open thread's project, so it also joins that thread's folder.
-  const folder = context.activeThread ? threadFolderOf(context.activeThread.source?.tags) : null;
-  await (folder === null
-    ? context.handleNewThread(projectRef)
-    : context.handleNewThread(projectRef, { tags: [threadFolderTag(folder.path)] }));
+  await context.handleNewThread(projectRef);
   return true;
 }
