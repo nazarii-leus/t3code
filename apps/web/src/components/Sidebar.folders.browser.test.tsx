@@ -24,6 +24,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project } from "../types";
+import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import Sidebar from "./Sidebar";
@@ -394,6 +395,32 @@ describe("sidebar folders", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByText("Daily plan")).toBeInTheDocument();
     expect(treeRows(screen.container).length).toBeGreaterThan(3);
+  });
+
+  it("selects a range over the rows a counter's filter shows, not the ones it hides", async () => {
+    const { stack } = setup({
+      threads: [
+        ...THREADS,
+        thread(9, "Team approval", { tags: ["in:Team"], hasPendingApprovals: true }),
+      ],
+      layout: [],
+      routeThread: 6,
+    });
+    using _stack = stack;
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    await using screen = await renderSidebar();
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Needs you · 2 threads")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Brummer update"), { modifiers: ["Control"] });
+    await userEvent.click(screen.getByText("Team approval"), { modifiers: ["Shift"] });
+    await vi.waitFor(() =>
+      expect([...useThreadSelectionStore.getState().selectedThreadKeys].toSorted()).toEqual([
+        "local:thread-4",
+        "local:thread-9",
+      ]),
+    );
   });
 
   it("lists the threads used last under Recent, without the open one, with their folder", async () => {

@@ -1901,7 +1901,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           "list-none",
           !outline && skipOffscreenClassName,
           inFolder && !multiline && "[contain-intrinsic-size:auto_--spacing(7)]",
-          inFolder && "in-data-folder-drag:hidden",
+          inFolder && !outline && "in-data-folder-drag:hidden",
           "rounded-(--control-radius) data-sidebar-drop-over:bg-sidebar-row-hover",
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
