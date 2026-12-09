@@ -119,6 +119,14 @@ describe("matchKnownThreadFolder", () => {
     expect(matchKnownThreadFolder("customers/Brummer", known)).toBe("Customers/Brummer");
     expect(matchKnownThreadFolder("Team", known)).toBe("Team");
   });
+
+  it("treats accents, hyphens and spaces as the same customer", () => {
+    const known = ["Customers", "Customers/Brüggen", "Customers/Meier-Tobler"];
+    expect(matchKnownThreadFolder("Customers/Bruggen", known)).toBe("Customers/Brüggen");
+    expect(matchKnownThreadFolder("customers/meier tobler", known)).toBe("Customers/Meier-Tobler");
+    expect(matchKnownThreadFolder("Customers/MeierTobler", known)).toBe("Customers/Meier-Tobler");
+    expect(matchKnownThreadFolder("Customers/Meier", known)).toBe("Customers/Meier");
+  });
 });
 
 describe("layout edits", () => {

@@ -80,10 +80,17 @@ export function renameThreadFolderPath(path: string, from: string, to: string): 
   return path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : null;
 }
 
-/** The spelling of an existing folder that equals `path` ignoring case, segment by segment. */
+/** A folder name as one customer: case, accents, hyphens and spaces ignored. */
+const folderNameKey = (name: string) =>
+  name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[-\s]+/g, "")
+    .toLowerCase();
+
+/** The spelling of an existing folder that names the same as `path`, segment by segment. */
 export function matchKnownThreadFolder(path: string, known: ReadonlyArray<string>): string {
-  const same = (left: string, right: string) =>
-    left.localeCompare(right, undefined, { sensitivity: "accent" }) === 0;
+  const same = (left: string, right: string) => folderNameKey(left) === folderNameKey(right);
   const exact = known.find((candidate) => same(candidate, path));
   if (exact !== undefined) return exact;
   const [top, ...rest] = path.split("/");
