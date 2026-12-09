@@ -293,7 +293,7 @@ const launchesThread = McpToolAccess.startsThreads(
         input.folder === undefined && input.parent === undefined
           ? null
           : yield* readThreadFolders(context.threads);
-      // A folder's project, while that project still exists; else the caller's.
+      // A folder's project, while it exists and is not archived; else the caller's.
       const folderProjectId = Effect.fn("mcp.t3ThreadLaunch.folderProject")(function* (
         folder: string,
       ) {
@@ -304,7 +304,9 @@ const launchesThread = McpToolAccess.startsThreads(
           Effect.flatMap((projects) => projects.getById(ProjectId.make(named))),
           Effect.mapError(unavailable),
         );
-        return Option.isSome(project) ? ProjectId.make(named) : null;
+        return Option.isSome(project) && project.value.archivedAt == null
+          ? ProjectId.make(named)
+          : null;
       });
       const projectId =
         input.scratch === true

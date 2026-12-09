@@ -64,6 +64,7 @@ const clientLaunchHarness = (input: {
   readonly sidebarFolders?: ReadonlyArray<{ readonly path: string; readonly project?: string }>;
   /** Projects besides the target that the project service knows. */
   readonly otherProjectIds?: ReadonlyArray<ProjectId>;
+  readonly archivedProjectIds?: ReadonlyArray<ProjectId>;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
 }) => {
@@ -189,11 +190,16 @@ const clientLaunchHarness = (input: {
     Layer.mock(Project.ProjectService)({
       getById: (id) =>
         Effect.succeed(
-          id === projectId || input.otherProjectIds?.includes(id) === true
+          id === projectId ||
+            input.otherProjectIds?.includes(id) === true ||
+            input.archivedProjectIds?.includes(id) === true
             ? Option.some({
                 id,
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
                 defaultModelSelection: projectDefaults.model,
+                archivedAt: input.archivedProjectIds?.includes(id)
+                  ? "2026-12-01T00:00:00.000Z"
+                  : null,
               } as unknown as ProjectRecord)
             : Option.none(),
         ),
@@ -659,10 +665,12 @@ it.effect("a launch into a folder starts in the folder's project unless it names
       runtimeModeCeiling: "full-access",
       launched,
       otherProjectIds: [home],
+      archivedProjectIds: [ProjectId.make("project:old")],
       sidebarFolders: [
         { path: "Customers" },
         { path: "Customers/PuL", project: "project:client-target" },
         { path: "Other" },
+        { path: "Archive", project: "project:old" },
       ],
       callerThread: {
         id: ThreadId.make("thread:lead"),
@@ -698,11 +706,13 @@ it.effect("a launch into a folder starts in the folder's project unless it names
     yield* launch({ folder: "Customers/PuL", projectId: home });
     yield* launch({ folder: "Other" });
     yield* launch({ parent: "self" });
+    yield* launch({ folder: "Archive" });
     expect(launched.map((input) => [input.projectId, input.tags])).toEqual([
       [projectId, ["in:Customers/PuL"]],
       [home, ["in:Customers/PuL"]],
       [home, ["in:Other"]],
       [home, ["parent:thread:lead", "in:Customers/PuL"]],
+      [home, ["in:Archive"]],
     ]);
   }),
 );
