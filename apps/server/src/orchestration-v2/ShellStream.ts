@@ -321,13 +321,20 @@ function hiddenChildAncestorIds(
   return ancestorIds;
 }
 
+/** A child T3's delegate tool started: clients list it under its parent, finished or not. */
+const isDelegatedChild = (row: { readonly creationSource?: string | undefined }) =>
+  row.creationSource === "mcp";
+
 function omitIdleSubagentShellsWith(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   facts: Pick<ShellTrimFacts, "remoteTaskParentIds">,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   const kept = subagentChainIds(
     threads,
-    (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
+    (thread) =>
+      isLiveSubagentShell(thread) ||
+      facts.remoteTaskParentIds.has(thread.id) ||
+      isDelegatedChild(thread),
   );
   return threads.filter(
     (thread) => thread.lineage.relationshipToParent !== "subagent" || kept.has(thread.id),
@@ -378,8 +385,9 @@ function omitOlderSettledShellsWith(
 
 /**
  * Idle subagents have no sidebar row; opted-in clients read them from their thread family. A child
- * stays while live or the parent of a linked environment's task, with every subagent above it, so
- * walks over shell rows never meet a gap. `guardShellChains` covers a dormant chain that wakes.
+ * stays while live, the parent of a linked environment's task, or started by T3's delegate tool,
+ * with every subagent above it, so walks over shell rows never meet a gap. `guardShellChains`
+ * covers a dormant chain that wakes.
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
@@ -436,7 +444,11 @@ function shellSubscriberThreadIds(
   const facts = shellTrimFacts(index);
   const keptSubagentIds = subagentChainIds(
     index,
-    (entry) => !options.omitIdleSubagents || entry.mayBeLive || entry.hasRemoteTasks,
+    (entry) =>
+      !options.omitIdleSubagents ||
+      entry.mayBeLive ||
+      entry.hasRemoteTasks ||
+      isDelegatedChild(entry),
   );
   const ancestorIds = hiddenChildAncestorIds(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),

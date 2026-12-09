@@ -163,7 +163,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
       | "pinOrderKey"
       | "snoozedUntil"
       | "tags"
-    >,
+    > & { readonly creationSource?: string },
   ) => ({
     id: row.id,
     projectId: row.projectId,
@@ -174,6 +174,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
     pinOrderKey: row.pinOrderKey ?? null,
     snoozedUntil: iso(row.snoozedUntil),
     tags: row.tags ?? [],
+    creationSource: row.creationSource,
   });
   assert.deepEqual(index.map(trimmed), shells.map(trimmed));
   shells.forEach((shell, position) => {

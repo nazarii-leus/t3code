@@ -632,6 +632,8 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly mayBeLive: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
+  /** "mcp" on a child T3's delegate tool started, which clients list under its parent. */
+  readonly creationSource?: OrchestrationV2ThreadShell["creationSource"];
 }
 
 /** What thread listings filter and order an active thread by, without building its shell. */
@@ -11934,6 +11936,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly pin_order_key: string | null;
         readonly snoozed_until: string | null;
         readonly tags: string | null;
+        readonly creation_source: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
       }>`
@@ -11953,6 +11956,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.pinOrderKey")} AS pin_order_key,
           ${indexedField("$.snoozedUntil")} AS snoozed_until,
           ${indexedField("$.tags")} AS tags,
+          ${indexedField("$.creationSource")} AS creation_source,
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
@@ -11992,6 +11996,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         pinOrderKey: row.pin_order_key,
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         ...(row.tags === null ? {} : { tags: decodeIndexTags(row.tags) }),
+        ...(row.creation_source === null
+          ? {}
+          : {
+              creationSource: row.creation_source as OrchestrationV2ThreadShell["creationSource"],
+            }),
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
       }));

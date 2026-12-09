@@ -212,6 +212,16 @@ describe("omitIdleSubagentShells", () => {
       "grandchild",
     ]);
   });
+
+  it("keeps a child that T3's delegate tool started after it finishes, but not a provider's own", () => {
+    expect(
+      omitIdleSubagentShells([
+        row("root", null),
+        row("delegated", "root", { creationSource: "mcp" }),
+        row("native", "root", { creationSource: "provider" }),
+      ]).map((thread) => thread.id),
+    ).toEqual(["root", "delegated"]);
+  });
 });
 
 describe("guardShellChains", () => {
