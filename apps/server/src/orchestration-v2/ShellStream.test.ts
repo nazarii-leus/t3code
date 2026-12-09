@@ -393,6 +393,24 @@ describe("omitOlderSettledShells", () => {
     });
   });
 
+  it("keeps the 25 newest settled threads of each sidebar folder, and still counts them", () => {
+    const tasks = Array.from({ length: 27 }, (_, index) =>
+      row(`task-${index}`, 30 + index, { tags: ["in:Tasks"] }),
+    );
+    const result = omit([
+      ...newest,
+      ...tasks,
+      row("pul", 90, { tags: ["pinned-by-hand", "in:Customers/PuL"] }),
+      row("unfiled", 30),
+    ]);
+    expect(result.threads.map((thread) => thread.id)).toEqual([
+      ...newest.map((thread) => thread.id),
+      ...tasks.slice(0, 25).map((thread) => thread.id),
+      "pul",
+    ]);
+    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 29 }]);
+  });
+
   it("keeps older rows that are snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
     const threads = [
       ...newest,

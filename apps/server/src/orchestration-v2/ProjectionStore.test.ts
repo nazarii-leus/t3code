@@ -162,6 +162,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
       | "pinnedAt"
       | "pinOrderKey"
       | "snoozedUntil"
+      | "tags"
     >,
   ) => ({
     id: row.id,
@@ -172,6 +173,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
     pinnedAt: iso(row.pinnedAt),
     pinOrderKey: row.pinOrderKey ?? null,
     snoozedUntil: iso(row.snoozedUntil),
+    tags: row.tags ?? [],
   });
   assert.deepEqual(index.map(trimmed), shells.map(trimmed));
   shells.forEach((shell, position) => {
@@ -2580,6 +2582,14 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
     },
   });
   const pinned = yield* readActivity;
+  // Snapshots keep a sidebar folder's newest settled threads by the tags in the index.
+  yield* store.apply({
+    id: EventId.make("event:background-updates:filed"),
+    type: "thread.tags-updated",
+    threadId,
+    occurredAt: DateTime.add(createdAt, { minutes: 52 }),
+    payload: { ...pinned.thread, tags: ["in:Tasks"] },
+  });
   yield* assertShellIndexCoversShells();
 
   // An already-unpinned thread keeps its activity time even when replay's envelope advances.

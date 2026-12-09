@@ -1509,6 +1509,8 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       shell("nested-root", null, null, 50),
       shell("nested-middle", "nested-root", null),
       shell("nested-leaf", "nested-middle", null, null, "nested-root"),
+      // Among the newest settled of its sidebar folder.
+      { ...shell("filed-old", null, null, 60), tags: ["in:Tasks"] },
     ];
     const firstSnapshot = (input: {
       readonly omitIdleSubagents?: boolean;
@@ -1579,6 +1581,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         "chain-middle",
         "chain-leaf",
         "nested-root",
+        "filed-old",
       ],
     );
     // A linked environment's clients nest its task under its parent, so that parent stays: an
@@ -1595,10 +1598,11 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         "chain-middle",
         "chain-leaf",
         "nested-root",
+        "filed-old",
       ],
     );
     assert.deepEqual(withoutOld?.olderSettled?.counts, [
-      { projectId: ProjectId.make("project"), count: 3 },
+      { projectId: ProjectId.make("project"), count: 4 },
     ]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
