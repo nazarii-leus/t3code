@@ -461,13 +461,16 @@ describe("delegated children", () => {
     },
   });
 
-  it("nests a delegated child under the thread that started it, and drops one whose parent is not drawn", () => {
+  it("nests a delegated child under the thread that started it, or files it on its own when its parent is drawn elsewhere", () => {
     const result = build([
       thread("lead", 1, { tags: ["in:Tasks"] }),
       delegated("worker", 2, "lead"),
-      delegated("stray", 3, "gone"),
+      delegated("of-pinned", 3, "pinned"),
     ]);
-    expect(summarize(result)).toEqual({ folders: ["Tasks: lead(worker)"], unfiled: [] });
+    expect(summarize(result)).toEqual({
+      folders: ["Other: of-pinned", "Tasks: lead(worker)"],
+      unfiled: [],
+    });
   });
 });
 

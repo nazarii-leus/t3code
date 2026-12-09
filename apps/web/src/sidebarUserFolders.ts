@@ -232,8 +232,6 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   const children = new Map<string, T[]>();
   for (const thread of everyThread) {
     const top = topParentKey(thread);
-    // A delegated child is drawn only under its parent.
-    if (top === null && thread.lineage.relationshipToParent === "subagent") continue;
     if (top === null) roots.push(thread);
     else if (children.has(top)) children.get(top)!.push(thread);
     else children.set(top, [thread]);

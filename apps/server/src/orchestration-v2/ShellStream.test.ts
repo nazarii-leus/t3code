@@ -222,6 +222,40 @@ describe("omitIdleSubagentShells", () => {
       ]).map((thread) => thread.id),
     ).toEqual(["root", "delegated"]);
   });
+
+  it("keeps a finished delegated child only while the thread at the top of its chain is kept", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const settled = (id: string, daysAgo: number, tags: ReadonlyArray<string> = []) =>
+      row(id, null, {
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id as never },
+        settledOverride: "settled",
+        settledAt: DateTime.makeUnsafe(100 * DAY - daysAgo * DAY),
+        tags: [...tags],
+      });
+    const child = (id: string, parent: string) =>
+      row(id, parent, {
+        creationSource: "mcp",
+        lineage: {
+          parentThreadId: parent as never,
+          relationshipToParent: "subagent",
+          rootThreadId: parent as never,
+        },
+      });
+    const newest = Array.from({ length: 25 }, (_, index) => settled(`new-${index}`, index / 10));
+    expect(
+      omitIdleSubagentShells([
+        ...newest,
+        settled("old", 30),
+        settled("filed-old", 30, ["in:Tasks"]),
+        child("of-new", "new-0"),
+        child("of-old", "old"),
+        child("of-filed-old", "filed-old"),
+        child("of-archived", "archived"),
+      ])
+        .map((thread) => thread.id)
+        .slice(25),
+    ).toEqual(["old", "filed-old", "of-new", "of-filed-old"]);
+  });
 });
 
 describe("guardShellChains", () => {

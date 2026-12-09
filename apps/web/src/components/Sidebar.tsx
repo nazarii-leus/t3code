@@ -673,15 +673,28 @@ function useSidebarThreads(input: {
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
   // Children T3's delegate tool started: drawn under their parent in folders, with the active
-  // threads while they run and with the settled ones after.
-  const delegatedChildren =
+  // threads while they run and with the settled ones after. They leave with an archived parent.
+  const listedParentKeys =
     folderGroups === null
+      ? null
+      : new Set(
+          threads.flatMap((thread) => (thread.archivedAt === null ? [threadShellKey(thread)] : [])),
+        );
+  const delegatedChildren =
+    listedParentKeys === null
       ? EMPTY_THREADS
       : threads.filter(
           (thread) =>
             thread.archivedAt === null &&
             thread.lineage.relationshipToParent === "subagent" &&
-            thread.source.creationSource === "mcp",
+            thread.source.creationSource === "mcp" &&
+            thread.lineage.parentThreadId !== null &&
+            listedParentKeys.has(
+              threadShellKey({
+                environmentId: thread.environmentId,
+                id: thread.lineage.parentThreadId,
+              }),
+            ),
         );
   const liveDelegated = delegatedChildren.filter((thread) => isLiveSubagentShell(thread.source));
   const classByKey = new Map<string, SidebarAttentionClass>(

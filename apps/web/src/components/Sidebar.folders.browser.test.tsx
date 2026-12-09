@@ -81,6 +81,8 @@ function thread(
     forkOf?: number;
     hasPendingApprovals?: boolean;
     settled?: boolean;
+    pinned?: boolean;
+    archived?: boolean;
     /** A subagent of this thread, started by T3's delegate tool ("mcp") or the provider. */
     childOf?: { readonly parent: number; readonly by: "mcp" | "provider" };
   } = {},
@@ -96,6 +98,8 @@ function thread(
     ...(options.settled
       ? { settledOverride: "settled" as const, settledAt: "2026-11-20T10:00:00.000Z" }
       : {}),
+    ...(options.pinned ? { pinnedAt: "2026-11-20T09:00:00.000Z" } : {}),
+    ...(options.archived ? { archivedAt: "2026-11-20T11:00:00.000Z" } : {}),
     ...(options.forkOf === undefined
       ? {}
       : {
@@ -571,6 +575,27 @@ describe("sidebar folders", () => {
       ]);
     });
     expect(screen.container.querySelector('[data-sidebar-row="local:thread-8"]')).toBeNull();
+  });
+
+  it("files a delegated child on its own when its parent is pinned, and leaves it out when its parent is archived", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"], pinned: true }),
+        thread(2, "Old lead", { tags: ["in:Team"], archived: true }),
+        thread(3, "Worker", { tags: ["in:Team"], childOf: { parent: 1, by: "mcp" } }),
+        thread(4, "Orphan", { tags: ["in:Team"], childOf: { parent: 2, by: "mcp" } }),
+        thread(5, "Daily plan", { tags: ["in:Team"] }),
+      ],
+      layout: [],
+      routeThread: 5,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const row = (id: string) => screen.container.querySelector(`[data-sidebar-row="local:${id}"]`);
+    // It has finished, so it waits with the folder's settled threads.
+    await userEvent.click(page.getByRole("button", { name: "Settled 1" }));
+    await vi.waitFor(() => expect(row("thread-3")).not.toBeNull());
+    expect(row("thread-4")).toBeNull();
   });
 
   it("files a dragged row into the folder it is dropped on, and out again on Unfiled", async () => {
