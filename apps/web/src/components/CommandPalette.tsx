@@ -48,6 +48,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  knownThreadFolders,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
@@ -132,7 +133,7 @@ import {
   copyPromptLink,
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
-import { useClientSettings } from "../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -178,6 +179,7 @@ import {
   contextThreadFolder,
   resolveThreadActionProjectRef,
   startNewThreadFromContext,
+  startNewThreadInFolder,
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import {
@@ -622,6 +624,7 @@ function OpenCommandPaletteDialog(props: {
   };
   // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
   const threads = filterSearchableThreads(useVisibleThreadShells());
+  const folderLayout = usePrimarySettings((settings) => settings.sidebarFolders);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const activeThreadRefForSubagents = activeThread
@@ -1606,6 +1609,44 @@ function OpenCommandPaletteDialog(props: {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }],
+    });
+  }
+
+  // Every sidebar folder of the primary machine, each starting a thread in its project.
+  const folderPaths = knownThreadFolders(
+    threads.flatMap((thread) =>
+      thread.environmentId === primaryEnvironmentId ? [thread.source] : [],
+    ),
+    folderLayout,
+  ).sort((left, right) => left.localeCompare(right, undefined, { sensitivity: "base" }));
+  if (folderPaths.length > 0) {
+    actionItems.push({
+      kind: "submenu",
+      value: "action:new-thread-in-folder",
+      searchTerms: ["new thread", "folder", "sidebar"],
+      title: gt`New thread in folder...`,
+      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+      addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
+      groups: [
+        {
+          value: "new-thread-in-folder",
+          label: gt`Folders`,
+          items: folderPaths.map((path) => ({
+            kind: "action" as const,
+            value: `new-thread-in-folder:${path}`,
+            searchTerms: [path],
+            title: path.replaceAll("/", " / "),
+            icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+            run: async () => {
+              await startNewThreadInFolder(path, {
+                folderProjectRef: readFolderProjectRef,
+                handleNewThread,
+                pickProject: (tags) => openCommandPalette({ open: "new-thread-in", tags }),
+              });
+            },
+          })),
+        },
+      ],
     });
   }
 

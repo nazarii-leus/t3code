@@ -14,6 +14,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { keptOnProjectChange, moveDraftToProject } from "~/lib/moveDraftToProject";
+import { DraftFolderLine } from "./DraftFolderLine";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -391,6 +392,20 @@ export function DraftHeroHeadline({
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
         </p>
+      )}
+      {draftId === null || isScratchDraft || !hasResolvedProject ? null : (
+        <DraftFolderLine
+          draftId={draftId}
+          activeProjectRef={activeProjectRef}
+          onFolderProject={(projectRef) => {
+            const project = projects.find(
+              (candidate) =>
+                candidate.environmentId === projectRef.environmentId &&
+                candidate.id === projectRef.projectId,
+            );
+            if (project) void selectProject(project);
+          }}
+        />
       )}
       {groupName === null || !sendsToGroup ? null : (
         <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">

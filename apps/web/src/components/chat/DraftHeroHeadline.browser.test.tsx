@@ -115,3 +115,44 @@ it("keeps the folder of an empty draft when its project changes", async () => {
     });
   });
 });
+
+it("shows a draft's folder and where its project comes from, and moves it to another folder", async () => {
+  const otherProjectId = ProjectId.make("project-other");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: otherProjectId, title: "Other work" }],
+    settings: {
+      sidebarFolders: [
+        { path: "Customers" },
+        { path: "Customers/Acme", project: PROJECT_ID },
+        { path: "Other", project: otherProjectId },
+      ],
+    },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draft = DraftId.make("draft-folder-line");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
+      tags: ["in:Customers/Acme"],
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draft}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect
+    .element(page.getByText("In Customers / Acme · project from Customers / Acme"))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Change folder" }).click();
+  await page.getByRole("menuitem", { name: "Other", exact: true }).click();
+
+  await vi.waitFor(() => {
+    const draftId = router.state.location.pathname.split("/").at(-1) as DraftId;
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+      projectId: otherProjectId,
+      tags: ["in:Other"],
+    });
+  });
+});

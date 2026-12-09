@@ -4,6 +4,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { withThreadFolderTag } from "@t3tools/contracts";
 
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import {
@@ -71,4 +72,17 @@ export function keptOnProjectChange(
     ...(session.group ? { group: session.group } : {}),
     ...(session.tags?.length ? { tags: session.tags } : {}),
   };
+}
+
+/** Files the draft in sidebar folder `path` (null: none), keeping its project and parent tag. */
+export function setDraftFolder(draftId: DraftId, path: string | null): void {
+  const store = useComposerDraftStore.getState();
+  const session = store.getDraftSession(draftId);
+  if (session === null || session.promotedTo != null) return;
+  store.setLogicalProjectDraftThreadId(
+    session.logicalProjectKey,
+    scopeProjectRef(session.environmentId, session.projectId),
+    draftId,
+    { tags: withThreadFolderTag(session.tags ?? [], path) },
+  );
 }
