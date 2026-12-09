@@ -269,7 +269,7 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 
 const FolderTool = Tool.make("t3_folder", {
   description:
-    "List, create, rename, reorder or remove sidebar folders. A folder groups threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` returns its threads to their projects. `reorder` puts a top folder before `before`, or last. Returns the folders after the change.",
+    "List, create, rename, reorder or remove sidebar folders. A folder holds threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` returns its threads to their projects. `reorder` puts a top folder before `before`, or last. Returns the folders after the change.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["list", "create", "rename", "remove", "reorder", "set_icon"]),
