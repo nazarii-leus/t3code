@@ -223,38 +223,34 @@ describe("omitIdleSubagentShells", () => {
     ).toEqual(["root", "delegated"]);
   });
 
-  it("keeps a finished delegated child only while the thread at the top of its chain is kept", () => {
-    const DAY = 24 * 60 * 60 * 1000;
-    const settled = (id: string, daysAgo: number, tags: ReadonlyArray<string> = []) =>
-      row(id, null, {
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id as never },
-        settledOverride: "settled",
-        settledAt: DateTime.makeUnsafe(100 * DAY - daysAgo * DAY),
-        tags: [...tags],
-      });
-    const child = (id: string, parent: string) =>
+  it("keeps a finished delegated child only while the thread that started it is here", () => {
+    const delegated = (id: string, parent: string, root: string) =>
       row(id, parent, {
         creationSource: "mcp",
         lineage: {
           parentThreadId: parent as never,
           relationshipToParent: "subagent",
-          rootThreadId: parent as never,
+          rootThreadId: root as never,
         },
       });
-    const newest = Array.from({ length: 25 }, (_, index) => settled(`new-${index}`, index / 10));
     expect(
       omitIdleSubagentShells([
-        ...newest,
-        settled("old", 30),
-        settled("filed-old", 30, ["in:Tasks"]),
-        child("of-new", "new-0"),
-        child("of-old", "old"),
-        child("of-filed-old", "filed-old"),
-        child("of-archived", "archived"),
-      ])
-        .map((thread) => thread.id)
-        .slice(25),
-    ).toEqual(["old", "filed-old", "of-new", "of-filed-old"]);
+        row("root", null),
+        // A fork keeps its source's root id.
+        row("fork", null, {
+          lineage: {
+            parentThreadId: "root" as never,
+            relationshipToParent: "fork",
+            rootThreadId: "root" as never,
+          },
+        }),
+        delegated("of-root", "root", "root"),
+        delegated("of-fork", "fork", "root"),
+        delegated("of-nested", "of-fork", "root"),
+        // Its parent is archived, so the snapshot does not hold it.
+        delegated("of-archived", "archived", "archived"),
+      ]).map((thread) => thread.id),
+    ).toEqual(["root", "fork", "of-root", "of-fork", "of-nested"]);
   });
 });
 
@@ -493,6 +489,75 @@ describe("omitOlderSettledShells", () => {
       "side-chat",
     ]);
     expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 5 }]);
+  });
+});
+
+describe("omitOlderSettledShells with delegated children", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const now = DateTime.makeUnsafe(100 * DAY);
+  const top = (
+    id: string,
+    settledDaysAgo: number | null,
+    overrides: Partial<OrchestrationV2ThreadShell> = {},
+  ) =>
+    shellFixture({
+      id: ThreadId.make(id),
+      projectId: ProjectId.make("project-a"),
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make(id),
+      },
+      status: "completed",
+      activityRunStatus: null,
+      pendingRuntimeRequest: null,
+      pendingBackgroundTasks: [],
+      settledOverride: settledDaysAgo === null ? null : "settled",
+      settledAt:
+        settledDaysAgo === null ? null : DateTime.makeUnsafe(100 * DAY - settledDaysAgo * DAY),
+      ...overrides,
+    });
+  const delegated = (id: string, parent: string, root: string) =>
+    top(id, null, {
+      creationSource: "mcp",
+      lineage: {
+        parentThreadId: ThreadId.make(parent),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make(root),
+      },
+    });
+
+  it("drops a finished delegated child with its parent, and keeps it while its parent stays", () => {
+    const newest = Array.from({ length: 25 }, (_, index) => top(`new-${index}`, index / 10));
+    const result = omitOlderSettledShells({
+      threads: [
+        ...newest,
+        top("old", 30),
+        top("old-fork", null, {
+          lineage: {
+            parentThreadId: ThreadId.make("old"),
+            relationshipToParent: "fork",
+            rootThreadId: ThreadId.make("old"),
+          },
+        }),
+        top("old-pinned", 30, { pinnedAt: DateTime.makeUnsafe(99 * DAY) }),
+        top("old-filed", 30, { tags: ["in:Tasks"] }),
+        delegated("of-old", "old", "old"),
+        delegated("of-fork", "old-fork", "old"),
+        delegated("of-pinned", "old-pinned", "old-pinned"),
+        delegated("of-filed", "old-filed", "old-filed"),
+      ],
+      snapshotSequence: 7,
+      now,
+    });
+    expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
+      "old-fork",
+      "old-pinned",
+      "old-filed",
+      "of-fork",
+      "of-pinned",
+      "of-filed",
+    ]);
   });
 });
 

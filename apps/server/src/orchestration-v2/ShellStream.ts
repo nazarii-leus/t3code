@@ -204,10 +204,7 @@ function buildActiveShellSnapshot(input: {
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "tags"
-> & {
-  readonly hasRemoteTasks?: boolean;
-  readonly creationSource?: OrchestrationV2ThreadShell["creationSource"];
-};
+> & { readonly hasRemoteTasks?: boolean };
 
 /**
  * What a subscriber's trims read across every active row. Computed from full shells or from the
@@ -224,8 +221,6 @@ interface ShellTrimFacts {
   readonly nestedSubagentAncestorIds: ReadonlySet<string>;
   /** The newest settled threads of each sidebar folder, which stay listed in their folder. */
   readonly folderKeptIds: ReadonlySet<string>;
-  /** Children T3's delegate tool started whose top thread is listed: they stay after they finish. */
-  readonly delegatedKeptIds: ReadonlySet<string>;
   /** Undefined when no thread is settled, so none is older. */
   readonly olderSettledBeforeMs: number | undefined;
   readonly olderSettledCounts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
@@ -272,25 +267,7 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
   const counts = new Map<ProjectId, number>();
   const nestedSubagentAncestorIds = new Set<string>();
-  const rowsById = new Map(rows.map((row) => [row.id as string, row] as const));
-  const isListedTop = (id: string) => {
-    const top = rowsById.get(id);
-    return (
-      top !== undefined &&
-      (olderSettledBeforeMs === undefined ||
-        !isOlderSettledThreadShell(top, olderSettledBeforeMs) ||
-        folderKeptIds.has(id))
-    );
-  };
-  const delegatedKeptIds = new Set<string>();
   for (const row of rows) {
-    if (
-      row.lineage.relationshipToParent === "subagent" &&
-      row.creationSource === "mcp" &&
-      isListedTop(row.lineage.rootThreadId)
-    ) {
-      delegatedKeptIds.add(row.id);
-    }
     if (
       olderSettledBeforeMs !== undefined &&
       isOlderSettledThreadShell(row, olderSettledBeforeMs)
@@ -307,7 +284,6 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     remoteTaskParentIds,
     nestedSubagentAncestorIds,
     folderKeptIds,
-    delegatedKeptIds,
     olderSettledBeforeMs,
     olderSettledCounts: Array.from(counts, ([projectId, count]) => ({ projectId, count })),
   };
@@ -347,16 +323,35 @@ function hiddenChildAncestorIds(
   return ancestorIds;
 }
 
+/** A child T3's delegate tool started: clients list it under its parent, finished or not. */
+const isDelegatedChild = (row: { readonly creationSource?: string | undefined }) =>
+  row.creationSource === "mcp";
+
+/** The nearest thread above a subagent that is not one, when these rows hold the whole way up. */
+function listedParentId<Row extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
+  row: Row,
+  byId: ReadonlyMap<string, Row>,
+): string | null {
+  let current: Row | undefined = row;
+  for (let hop = 0; current?.lineage.relationshipToParent === "subagent"; hop += 1) {
+    const parentId: string | null = current.lineage.parentThreadId;
+    current = parentId === null || hop === 16 ? undefined : byId.get(parentId);
+  }
+  return current?.id ?? null;
+}
+
 function omitIdleSubagentShellsWith(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-  facts: Pick<ShellTrimFacts, "remoteTaskParentIds" | "delegatedKeptIds">,
+  facts: Pick<ShellTrimFacts, "remoteTaskParentIds">,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
+  const byId = new Map<string, OrchestrationV2ThreadShell>(threads.map((row) => [row.id, row]));
   const kept = subagentChainIds(
     threads,
     (thread) =>
       isLiveSubagentShell(thread) ||
       facts.remoteTaskParentIds.has(thread.id) ||
-      facts.delegatedKeptIds.has(thread.id),
+      // An archived parent leaves the snapshot, and its finished delegated children with it.
+      (isDelegatedChild(thread) && listedParentId(thread, byId) !== null),
   );
   return threads.filter(
     (thread) => thread.lineage.relationshipToParent !== "subagent" || kept.has(thread.id),
@@ -383,8 +378,20 @@ function omitOlderSettledShellsWith(
 } {
   const nowMs = DateTime.toEpochMillis(input.now);
   const beforeMs = facts.olderSettledBeforeMs ?? nowMs;
-  const ancestorIds = hiddenChildAncestorIds(input.threads);
-  const threads = input.threads.filter(
+  // A finished delegated child follows its parent: it neither keeps an older settled parent
+  // listed nor stays when its parent goes.
+  const liveChainIds = subagentChainIds(
+    input.threads,
+    (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
+  );
+  const followsParent = (thread: OrchestrationV2ThreadShell) =>
+    thread.lineage.relationshipToParent === "subagent" &&
+    isDelegatedChild(thread) &&
+    !liveChainIds.has(thread.id);
+  const ancestorIds = hiddenChildAncestorIds(
+    input.threads.filter((thread) => !followsParent(thread)),
+  );
+  const listed = input.threads.filter(
     (thread) =>
       !isOlderSettledThreadShell(thread, beforeMs) ||
       thread.pinnedAt != null ||
@@ -395,6 +402,15 @@ function omitOlderSettledShellsWith(
       facts.remoteTaskParentIds.has(thread.id) ||
       facts.folderKeptIds.has(thread.id),
   );
+  const byId = new Map<string, OrchestrationV2ThreadShell>(
+    input.threads.map((row) => [row.id, row]),
+  );
+  const listedIds = new Set<string>(listed.map((thread) => thread.id));
+  const threads = listed.filter((thread) => {
+    if (!followsParent(thread)) return true;
+    const parentId = listedParentId(thread, byId);
+    return parentId !== null && listedIds.has(parentId);
+  });
   return {
     threads,
     olderSettled: {
@@ -407,9 +423,9 @@ function omitOlderSettledShellsWith(
 
 /**
  * Idle subagents have no sidebar row; opted-in clients read them from their thread family. A child
- * stays while live, the parent of a linked environment's task, or started by T3's delegate tool under a listed thread,
- * with every subagent above it, so walks over shell rows never meet a gap. `guardShellChains`
- * covers a dormant chain that wakes.
+ * stays while live, the parent of a linked environment's task, or started by T3's delegate tool
+ * while its parent is here, with every subagent above it, so walks over shell rows never meet a
+ * gap. `guardShellChains` covers a dormant chain that wakes.
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
@@ -470,7 +486,7 @@ function shellSubscriberThreadIds(
       !options.omitIdleSubagents ||
       entry.mayBeLive ||
       entry.hasRemoteTasks ||
-      facts.delegatedKeptIds.has(entry.id),
+      isDelegatedChild(entry),
   );
   const ancestorIds = hiddenChildAncestorIds(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),

@@ -284,7 +284,7 @@ const FolderTool = Tool.make("t3_folder", {
         path: Schema.String,
         icon: Schema.optional(Schema.String),
         sort: Schema.optional(SidebarFolderSort),
-        /** The project new threads in the folder start in. */
+        /** The project the folder names for new threads; a launch skips an archived one. */
         project: Schema.optional(Schema.String),
         threadCount: NonNegativeInt,
       }),
