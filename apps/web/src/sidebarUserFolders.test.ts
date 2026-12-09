@@ -452,6 +452,23 @@ describe("settled sessions in folders", () => {
       routeKey: null,
     }).filter((entry) => entry.kind === "settled");
     expect(row).toMatchObject({ kind: "settled", count: 25, more: true });
+
+    // A settled fork under an active thread counts too, though its row is not under Settled.
+    const [cut] = flattenSidebarUserFolders({
+      folders: buildSidebarUserFolders({
+        threads: [thread("live", 30, { tags: ["in:Tasks"] })],
+        settled: [
+          ...many.slice(0, 24),
+          thread("live-fork", 31, { tags: ["in:Tasks"], forkOf: "live" }),
+        ],
+        layout: [],
+        classOf: (entry) => entry.cls,
+        activityOf: (entry) => entry.activeAt,
+      }).folders,
+      isCollapsed: () => false,
+      routeKey: null,
+    }).filter((entry) => entry.kind === "settled");
+    expect(cut).toMatchObject({ kind: "settled", more: true });
   });
 });
 
@@ -465,16 +482,13 @@ describe("delegated children", () => {
     },
   });
 
-  it("nests a delegated child under the thread that started it, or files it on its own when its parent is drawn elsewhere", () => {
+  it("nests a delegated child under the thread that started it, and draws none without its parent", () => {
     const result = build([
       thread("lead", 1, { tags: ["in:Tasks"] }),
       delegated("worker", 2, "lead"),
       delegated("of-pinned", 3, "pinned"),
     ]);
-    expect(summarize(result)).toEqual({
-      folders: ["Other: of-pinned", "Tasks: lead(worker)"],
-      unfiled: [],
-    });
+    expect(summarize(result)).toEqual({ folders: ["Tasks: lead(worker)"], unfiled: [] });
   });
 });
 

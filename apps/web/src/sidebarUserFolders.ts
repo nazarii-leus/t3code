@@ -35,6 +35,8 @@ export type SidebarFolderUnit<T> =
       readonly name: string;
       readonly sessions: ReadonlyArray<SidebarSessionNode<T>>;
       readonly settled: ReadonlyArray<SidebarSessionNode<T>>;
+      /** The server may have left older settled sessions of this folder out. */
+      readonly settledCut: boolean;
       readonly counts: SidebarFolderCounts;
     };
 
@@ -46,6 +48,8 @@ export interface SidebarUserFolder<T> {
   readonly units: ReadonlyArray<SidebarFolderUnit<T>>;
   /** Settled sessions filed directly here, newest activity first; drawn under a folded row. */
   readonly settled: ReadonlyArray<SidebarSessionNode<T>>;
+  /** The server may have left older settled sessions of this folder out. */
+  readonly settledCut: boolean;
   readonly counts: SidebarFolderCounts;
 }
 
@@ -232,6 +236,9 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   const children = new Map<string, T[]>();
   for (const thread of everyThread) {
     const top = topParentKey(thread);
+    // A delegated child is drawn only under its parent; a pinned or snoozed parent's row counts
+    // its running children, and its Agents panel lists them all.
+    if (top === null && thread.lineage.relationshipToParent === "subagent") continue;
     if (top === null) roots.push(thread);
     else if (children.has(top)) children.get(top)!.push(thread);
     else children.set(top, [thread]);
@@ -287,6 +294,15 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
       if (settledKeys.has(threadKeyOf(member))) shownSettledKeys.add(threadKeyOf(member));
     }
   }
+  // As the server cuts: settled threads tagged with the folder, forks too, delegated children not.
+  const settledCountByPath = new Map<string, number>();
+  for (const thread of input.settled ?? []) {
+    const path = threadFolderOf(thread.source.tags)?.path;
+    if (path === undefined || thread.lineage.relationshipToParent === "subagent") continue;
+    settledCountByPath.set(path, (settledCountByPath.get(path) ?? 0) + 1);
+  }
+  const settledCut = (path: string) =>
+    (settledCountByPath.get(path) ?? 0) >= SIDEBAR_FOLDER_SETTLED_KEPT;
   const settledNodes = (path: string) =>
     (settledRootsByPath.get(path) ?? [])
       .map(nodeOf)
@@ -329,6 +345,7 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
         name,
         sessions,
         settled: settledNodes(path),
+        settledCut: settledCut(path),
         counts: countNodes(sessions),
       };
     });
@@ -343,6 +360,7 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
       sort,
       units,
       settled: settledNodes(top),
+      settledCut: settledCut(top),
       counts: countNodes(
         units.flatMap((unit) => (unit.kind === "session" ? [unit.session] : unit.sessions)),
       ),
@@ -684,17 +702,13 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
   // Under a folded folder only the open thread stays, without the Settled row.
   const settledRows = (
     nodes: ReadonlyArray<SidebarSessionNode<T>>,
+    more: boolean,
     path: string,
     depth: 1 | 2,
     rowId: string,
     collapsed: boolean,
   ): SidebarFolderListRow<T>[] => {
     if (nodes.length === 0) return [];
-    const threads = nodes.flatMap((node) => [node.thread, ...node.children]);
-    // The server's cut counts forks as threads of their own, and delegated children not at all.
-    const cutCount = threads.filter(
-      (thread) => thread.lineage.relationshipToParent !== "subagent",
-    ).length;
     const expanded = input.isSettledOpen?.(path) ?? false;
     const rows = keepRoute(
       nodes.flatMap((node) => sidebarSessionRows(node, depth, rowId, path, fold)),
@@ -705,8 +719,8 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
       kind: "settled",
       path,
       depth,
-      count: threads.length,
-      more: cutCount >= SIDEBAR_FOLDER_SETTLED_KEPT,
+      count: nodes.reduce((sum, node) => sum + 1 + node.children.length, 0),
+      more,
       expanded,
       parentRowId: rowId,
     };
@@ -739,7 +753,14 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
           unit.sessions.flatMap((node) => sidebarSessionRows(node, 2, subRowId, unit.path, fold)),
           collapsed || subCollapsed,
         ),
-        ...settledRows(unit.settled, unit.path, 2, subRowId, collapsed || subCollapsed),
+        ...settledRows(
+          unit.settled,
+          unit.settledCut,
+          unit.path,
+          2,
+          subRowId,
+          collapsed || subCollapsed,
+        ),
       ];
       if (collapsed && rows.length === 0) return [];
       return [
@@ -759,6 +780,10 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
         ...rows,
       ];
     });
-    return [heading, ...body, ...settledRows(folder.settled, folder.path, 1, rowId, collapsed)];
+    return [
+      heading,
+      ...body,
+      ...settledRows(folder.settled, folder.settledCut, folder.path, 1, rowId, collapsed),
+    ];
   });
 }

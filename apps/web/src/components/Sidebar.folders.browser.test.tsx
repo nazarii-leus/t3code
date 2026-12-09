@@ -398,7 +398,7 @@ describe("sidebar folders", () => {
   });
 
   it("selects a range over the rows a counter's filter shows, not the ones it hides", async () => {
-    const { stack } = setup({
+    const { stack, show } = setup({
       threads: [
         ...THREADS,
         thread(9, "Team approval", { tags: ["in:Team"], hasPendingApprovals: true }),
@@ -408,6 +408,8 @@ describe("sidebar folders", () => {
     });
     using _stack = stack;
     stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    // A folded folder: the filter still draws its matching row.
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:Team": false } });
     await using screen = await renderSidebar();
     const counter = screen.getByRole("button", { name: /^Needs you/ });
     counter.element().focus();
@@ -421,6 +423,10 @@ describe("sidebar folders", () => {
         "local:thread-9",
       ]),
     );
+    // The selection menu acts on both, the one in the folded folder too.
+    await userEvent.click(screen.getByText("Team approval"), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalled());
+    expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain("Settle (2)");
   });
 
   it("lists the threads used last under Recent, without the open one, with their folder", async () => {
@@ -604,7 +610,7 @@ describe("sidebar folders", () => {
     expect(screen.container.querySelector('[data-sidebar-row="local:thread-8"]')).toBeNull();
   });
 
-  it("files a delegated child on its own when its parent is pinned, and leaves it out when its parent is archived", async () => {
+  it("draws a delegated child only under a parent its folder draws", async () => {
     const { stack } = setup({
       threads: [
         thread(1, "Lead", { tags: ["in:Team"], pinned: true }),
@@ -618,11 +624,12 @@ describe("sidebar folders", () => {
     });
     using _stack = stack;
     await using screen = await renderSidebar();
-    const row = (id: string) => screen.container.querySelector(`[data-sidebar-row="local:${id}"]`);
-    // It has finished, so it waits with the folder's settled threads.
-    await userEvent.click(page.getByRole("button", { name: "Settled 1" }));
-    await vi.waitFor(() => expect(row("thread-3")).not.toBeNull());
-    expect(row("thread-4")).toBeNull();
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-5 <ufolder:Team>"),
+    );
+    expect(screen.container.querySelector('[data-sidebar-row="local:thread-3"]')).toBeNull();
+    expect(screen.container.querySelector('[data-sidebar-row="local:thread-4"]')).toBeNull();
+    expect(page.getByRole("button", { name: "Settled 1" }).query()).toBeNull();
   });
 
   it("files a dragged row into the folder it is dropped on, and out again on Unfiled", async () => {
