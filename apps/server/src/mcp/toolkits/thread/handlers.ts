@@ -8,6 +8,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
   moveSidebarTopFolder,
+  otherThreadFolders,
   removeSidebarFolder,
   renameSidebarFolder,
   renameThreadFolderPath,
@@ -571,7 +572,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         case "rename": {
           // Renaming onto an existing folder merges them, so a rename cut short can be repeated.
           const from = yield* existing();
-          const to = yield* resolveThreadFolder(yield* required(input.to, "to"), known);
+          const to = yield* resolveThreadFolder(
+            yield* required(input.to, "to"),
+            otherThreadFolders(known, from),
+          );
           if (to.includes("/") && known.some((candidate) => candidate.startsWith(`${from}/`))) {
             return yield* refuse("A folder with subfolders can only be renamed to a top folder.");
           }

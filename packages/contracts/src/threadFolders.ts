@@ -91,7 +91,7 @@ const folderNameKey = (name: string) =>
 /** The spelling of an existing folder that names the same as `path`, segment by segment. */
 export function matchKnownThreadFolder(path: string, known: ReadonlyArray<string>): string {
   const same = (left: string, right: string) => folderNameKey(left) === folderNameKey(right);
-  const exact = known.find((candidate) => same(candidate, path));
+  const exact = known.includes(path) ? path : known.find((candidate) => same(candidate, path));
   if (exact !== undefined) return exact;
   const [top, ...rest] = path.split("/");
   const knownTop = known
@@ -99,6 +99,10 @@ export function matchKnownThreadFolder(path: string, known: ReadonlyArray<string
     .find((candidate) => same(candidate, top!));
   return knownTop === undefined ? path : [knownTop, ...rest].join("/");
 }
+
+/** The known folders outside `path`: what a rename of `path` may match, so a respelling sticks. */
+export const otherThreadFolders = (known: ReadonlyArray<string>, path: string) =>
+  known.filter((candidate) => renameThreadFolderPath(candidate, path, path) === null);
 
 /** Icons a top folder can show; the sidebar draws one per name. */
 export const SIDEBAR_FOLDER_ICON_NAMES = [

@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   matchKnownThreadFolder,
   moveSidebarTopFolder,
+  otherThreadFolders,
   placeSidebarFolderUnit,
   removeSidebarFolder,
   renameSidebarFolder,
@@ -128,6 +129,18 @@ describe("matchKnownThreadFolder", () => {
     expect(matchKnownThreadFolder("customers/meier tobler", known)).toBe("Customers/Meier-Tobler");
     expect(matchKnownThreadFolder("Customers/MeierTobler", known)).toBe("Customers/Meier-Tobler");
     expect(matchKnownThreadFolder("Customers/Meier", known)).toBe("Customers/Meier");
+  });
+
+  it("keeps a spelling that exists as written, and lets a rename respell its own folder", () => {
+    const known = ["Customers", "Customers/Brüggen", "Customers/Bruggen", "Customers/Meier Tobler"];
+    expect(matchKnownThreadFolder("Customers/Bruggen", known)).toBe("Customers/Bruggen");
+    const renamed = (to: string, from: string) =>
+      matchKnownThreadFolder(to, otherThreadFolders(known, from));
+    expect(renamed("Customers/Meier-Tobler", "Customers/Meier Tobler")).toBe(
+      "Customers/Meier-Tobler",
+    );
+    expect(renamed("Customers/Brüggen", "Customers/Bruggen")).toBe("Customers/Brüggen");
+    expect(renamed("customers", "Customers")).toBe("customers");
   });
 });
 

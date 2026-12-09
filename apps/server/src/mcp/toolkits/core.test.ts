@@ -495,6 +495,57 @@ it.effect("renames a folder for agents by retagging its threads and saving the l
   );
 });
 
+it.effect("lets an agent respell a folder or merge it into its twin", () => {
+  const dispatched: Array<{ readonly threadId: string; readonly tag: string }> = [];
+  const shell = (id: string, tag: string) => ({
+    ...McpToolAccessTestkit.liveThreadShell(ThreadId.make(id)),
+    tags: [tag],
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const rename = (path: string, to: string) =>
+      server
+        .callTool({ name: "t3_folder", arguments: { action: "rename", path, to } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    expect((yield* rename("Customers/Meier Tobler", "Customers/Meier-Tobler")).isError).toBe(false);
+    expect((yield* rename("Customers/Bruggen", "Customers/Brüggen")).isError).toBe(false);
+    expect(dispatched.map(({ threadId, tag }) => [threadId, tag])).toEqual([
+      ["meier", "in:Customers/Meier-Tobler"],
+      ["meier", "in:Customers/Meier Tobler"],
+      ["bruggen", "in:Customers/Brüggen"],
+      ["bruggen", "in:Customers/Bruggen"],
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkitWithoutSettings.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(ServerSettings.layerTest({ sidebarFolders: [{ path: "Customers" }] })),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [
+                  shell("brueggen", "in:Customers/Brüggen"),
+                  shell("bruggen", "in:Customers/Bruggen"),
+                  shell("meier", "in:Customers/Meier Tobler"),
+                ],
+              } as never),
+            dispatch: (command) => {
+              dispatched.push(command as never);
+              return Effect.succeed({ sequence: 1 } as never);
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

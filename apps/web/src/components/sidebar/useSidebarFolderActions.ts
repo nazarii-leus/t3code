@@ -10,6 +10,7 @@ import {
   type ContextMenuItem,
   type ContextMenuSource,
   matchKnownThreadFolder,
+  otherThreadFolders,
   parseThreadFolderPath,
   removeSidebarFolder,
   renameSidebarFolder,
@@ -186,7 +187,7 @@ export function useSidebarFolderActions(input: {
         refuseName();
         return;
       }
-      const path = matchKnownThreadFolder(next.path, knownPaths);
+      const path = matchKnownThreadFolder(next.path, otherThreadFolders(knownPaths, target.path));
       if (path !== target.path) void renameFolder(target.path, path);
       return;
     }
