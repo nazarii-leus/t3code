@@ -1958,6 +1958,10 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    editSidebarFolder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:edit-sidebar-folder",
+      tag: WS_METHODS.serverEditSidebarFolder,
+    }),
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

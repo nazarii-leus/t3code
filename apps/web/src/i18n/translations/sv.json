@@ -22404,6 +22404,13 @@
   "aba9d2a430a66a06": "Översta nivån",
   "d4859ce376ecbafd": "Ta bort mappen…",
   "4f7175b2c6089a12": ["Ta bort mappen ”", ["folder"], "”? Dess trådar finns kvar, utan mapp."],
+  "72e6d48a0bd94597": [
+    "Remove folder \"",
+    ["folder"],
+    "\"? Its threads move up to \"",
+    ["top"],
+    "\"."
+  ],
   "9e415f0ae5ad30e1": "Leverantörsuppdateringen avbröts",
   "aed147971ae54e39": "Kunde inte kopiera",
   "6f1987ad33d55517": ["Mättnad och ljusstyrka för ", ["label"]],

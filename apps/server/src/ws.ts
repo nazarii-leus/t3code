@@ -1,4 +1,6 @@
 import {
+  OrchestratorMcpFailure,
+  parseThreadFolderPath,
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
@@ -156,6 +158,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
+import { editThreadFolder } from "./mcp/threadFolders.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -3826,6 +3829,26 @@ export const layerWsRpc = (
               ? { ...redacted, sparseWire: true as const }
               : redacted;
           }),
+        [WS_METHODS.serverEditSidebarFolder]: Effect.fn("ws.editSidebarFolder")(function* (edit) {
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          const checked = (input: string) => {
+            const parsed = parseThreadFolderPath(input);
+            return parsed === null
+              ? Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `Not a folder: "${input}".`,
+                  }),
+                )
+              : Effect.succeed(parsed.path);
+          };
+          return yield* editThreadFolder(
+            threads,
+            edit.action === "rename"
+              ? { action: "rename", from: yield* checked(edit.from), to: yield* checked(edit.to) }
+              : { action: "remove", path: yield* checked(edit.path) },
+          );
+        }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>

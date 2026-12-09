@@ -22543,6 +22543,13 @@
   "aba9d2a430a66a06": "Nível superior",
   "d4859ce376ecbafd": "Remover pasta…",
   "4f7175b2c6089a12": ["Remover a pasta \"", ["folder"], "\"? As threads ficam, sem pasta."],
+  "72e6d48a0bd94597": [
+    "Remove folder \"",
+    ["folder"],
+    "\"? Its threads move up to \"",
+    ["top"],
+    "\"."
+  ],
   "9e415f0ae5ad30e1": "Atualização do provedor interrompida",
   "aed147971ae54e39": "Falha ao copiar",
   "6f1987ad33d55517": ["Saturação e brilho de ", ["label"]],

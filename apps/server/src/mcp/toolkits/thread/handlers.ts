@@ -10,8 +10,6 @@ import {
   type OrchestrationV2Command,
   moveSidebarTopFolder,
   otherThreadFolders,
-  removeSidebarFolder,
-  renameSidebarFolder,
   renameThreadFolderPath,
   setSidebarFolderIcon,
   setSidebarFolderProject,
@@ -46,7 +44,12 @@ import { ThreadToolkit } from "./tools.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
-import { readThreadFolders, resolveThreadFolder, setThreadFolder } from "../../threadFolders.ts";
+import {
+  editThreadFolder,
+  readThreadFolders,
+  resolveThreadFolder,
+  setThreadFolder,
+} from "../../threadFolders.ts";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -553,15 +556,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         return value;
       });
-      // Retags every thread under `from`; null takes them out of their folder.
-      const retag = (from: string, to: (folder: string) => string | null) =>
-        Effect.forEach(
-          shells.filter((shell) => {
-            const folder = threadFolderOf(shell.tags)?.path;
-            return folder !== undefined && renameThreadFolderPath(folder, from, from) !== null;
-          }),
-          (shell) => setThreadFolder(threads, shell, to(threadFolderOf(shell.tags)!.path)),
-          { discard: true },
+      const afterEdit = (edited: { readonly layout: ReadonlyArray<SidebarFolderEntry> }) =>
+        threads.getShellSnapshot().pipe(
+          Effect.mapError(unavailable),
+          Effect.map((snapshot) => listThreadFolders(edited.layout, snapshot.threads)),
         );
       let next: ReadonlyArray<SidebarFolderEntry> | null = null;
       switch (input.action) {
@@ -583,15 +581,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           if (to === from || to.startsWith(`${from}/`)) {
             return yield* refuse("`to` must name a different folder outside this one.");
           }
-          yield* retag(from, (folder) => renameThreadFolderPath(folder, from, to));
-          next = renameSidebarFolder(upsertSidebarFolder(layout, from), from, to);
-          break;
+          return {
+            folders: yield* afterEdit(
+              yield* editThreadFolder(threads, { action: "rename", from, to }),
+            ),
+          };
         }
         case "remove": {
           const target = yield* existing();
-          yield* retag(target, () => null);
-          next = removeSidebarFolder(layout, target);
-          break;
+          const edited = yield* editThreadFolder(threads, { action: "remove", path: target });
+          return { folders: yield* afterEdit(edited), removed: edited.removed };
         }
         case "reorder": {
           const target = yield* existingTop();
@@ -647,11 +646,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           : (yield* settings
               .updateSettings({ sidebarFolders: next })
               .pipe(Effect.mapError(unavailable))).sidebarFolders;
-      const after =
-        input.action === "rename" || input.action === "remove"
-          ? (yield* threads.getShellSnapshot().pipe(Effect.mapError(unavailable))).threads
-          : shells;
-      return { folders: listThreadFolders(saved, after) };
+      return { folders: listThreadFolders(saved, shells) };
     }),
   ),
   t3_thread_group: writesThread((input) =>

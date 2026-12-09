@@ -471,6 +471,8 @@ import {
   ListTextGeneratorModelsResult,
   TextGeneratorError,
 } from "./settings.ts";
+import { SidebarFolderEntry } from "./threadFolders.ts";
+import { OrchestratorMcpFailure } from "./orchestratorMcp.ts";
 import {
   WorkflowAnswerInput,
   WorkflowRequestError,
@@ -687,6 +689,7 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
+  serverEditSidebarFolder: "server.editSidebarFolder",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1264,6 +1267,19 @@ const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
   payload: Schema.Struct({}),
   success: ServerSettings,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** Renames or removes a sidebar folder for every thread of this machine, then saves the layout. */
+const WsServerEditSidebarFolderRpc = Rpc.make(WS_METHODS.serverEditSidebarFolder, {
+  payload: Schema.Union([
+    Schema.Struct({ action: Schema.Literal("rename"), from: Schema.String, to: Schema.String }),
+    Schema.Struct({ action: Schema.Literal("remove"), path: Schema.String }),
+  ]),
+  success: Schema.Struct({
+    layout: Schema.Array(SidebarFolderEntry),
+    removed: Schema.Array(SidebarFolderEntry),
+  }),
+  error: Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]),
 });
 
 const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
@@ -2866,6 +2882,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsServerEditSidebarFolderRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,

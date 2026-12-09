@@ -22521,6 +22521,13 @@
   "aba9d2a430a66a06": "Nivel superior",
   "d4859ce376ecbafd": "Quitar carpeta…",
   "4f7175b2c6089a12": ["¿Quitar la carpeta «", ["folder"], "»? Sus hilos se quedan, sin carpeta."],
+  "72e6d48a0bd94597": [
+    "Remove folder \"",
+    ["folder"],
+    "\"? Its threads move up to \"",
+    ["top"],
+    "\"."
+  ],
   "9e415f0ae5ad30e1": "Actualización del proveedor interrumpida",
   "aed147971ae54e39": "No se pudo copiar",
   "6f1987ad33d55517": ["Saturación y brillo de ", ["label"]],

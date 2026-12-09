@@ -199,7 +199,8 @@ import {
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -1873,6 +1874,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ),
     );
   });
+  const editSidebarFolder = useAtomCommand(serverEnvironment.editSidebarFolder);
   const folderActions = useSidebarFolderActions({
     folders: folderTree?.folders ?? EMPTY_USER_FOLDERS,
     childrenByParentKey: folderTree?.childrenByParentKey ?? EMPTY_CHILDREN,
@@ -1883,6 +1885,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     moveThreadToFolder,
     onNewThreadInFolder: startThreadInUserFolder,
     projects: folderProjectChoices,
+    editFolderOnPrimary: async (edit) =>
+      primaryEnvironmentId !== null &&
+      (await editSidebarFolder({ environmentId: primaryEnvironmentId, input: edit }))._tag ===
+        "Success",
+    primaryEnvironmentId,
   });
   // Only rows the menu can show: a delegated child under a pinned parent counts through its parent.
   const attentionCounts = countSidebarThreadsByClass(

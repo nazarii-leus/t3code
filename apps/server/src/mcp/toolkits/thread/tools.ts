@@ -21,6 +21,7 @@ import {
   NonNegativeInt,
   ProjectId,
   clampedPositiveInt,
+  SidebarFolderEntry,
   SidebarFolderSort,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -270,7 +271,7 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 
 const FolderTool = Tool.make("t3_folder", {
   description:
-    "List, create, rename, reorder or remove sidebar folders, set a top folder's icon, or set the project new threads in a folder start in. A folder holds threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` returns its threads to their projects. `reorder` puts a top folder before `before`, or last. `set_project` takes `project` (an open project's id or title, or `none`: a subfolder then uses its top folder's). Returns the folders after the change.",
+    "List, create, rename, reorder or remove sidebar folders, set a top folder's icon, or set the project new threads in a folder start in. A folder holds threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` moves a subfolder's threads up to its top folder and a top folder's out of folders, and returns the removed entries. `reorder` puts a top folder before `before`, or last. `set_project` takes `project` (an open project's id or title, or `none`: a subfolder then uses its top folder's). Returns the folders after the change.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals([
@@ -299,6 +300,8 @@ const FolderTool = Tool.make("t3_folder", {
         threadCount: NonNegativeInt,
       }),
     ),
+    /** The layout entries a `remove` dropped, to put back with `create` and `set_*`. */
+    removed: Schema.optional(Schema.Array(SidebarFolderEntry)),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,

@@ -22646,6 +22646,13 @@
     ["folder"],
     " » ? Ses fils restent, sans dossier."
   ],
+  "72e6d48a0bd94597": [
+    "Remove folder \"",
+    ["folder"],
+    "\"? Its threads move up to \"",
+    ["top"],
+    "\"."
+  ],
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
   "aed147971ae54e39": "Échec de la copie",
   "6f1987ad33d55517": ["Saturation et luminosité de ", ["label"]],

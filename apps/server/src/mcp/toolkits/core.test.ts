@@ -587,6 +587,67 @@ it.effect("sets the project new threads in a folder start in, by project id or t
   );
 });
 
+it.effect("removes a subfolder by moving its threads up, and returns what it removed", () => {
+  const dispatched: Array<{
+    readonly threadId: string;
+    readonly tag: string;
+    readonly tagged: boolean;
+  }> = [];
+  const shell = (id: string, tags: ReadonlyArray<string>) => ({
+    ...McpToolAccessTestkit.liveThreadShell(ThreadId.make(id)),
+    tags: [...tags],
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const remove = (path: string) =>
+      server
+        .callTool({ name: "t3_folder", arguments: { action: "remove", path } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const result = yield* remove("Customers/PuL");
+    expect(result.isError).toBe(false);
+    expect(dispatched.map(({ threadId, tag, tagged }) => [threadId, tag, tagged])).toEqual([
+      ["pul", "in:Customers", true],
+      ["pul", "in:Customers/PuL", false],
+    ]);
+    expect(result.structuredContent).toMatchObject({
+      removed: [{ path: "Customers/PuL", project: "project:pul" }],
+    });
+    dispatched.length = 0;
+    yield* remove("Team");
+    expect(dispatched.map(({ threadId, tag, tagged }) => [threadId, tag, tagged])).toEqual([
+      ["team", "in:Team", false],
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkitWithoutSettings.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          ServerSettings.layerTest({
+            sidebarFolders: [{ path: "Customers/PuL", project: "project:pul" }, { path: "Team" }],
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [shell("pul", ["in:Customers/PuL"]), shell("team", ["in:Team"])],
+              } as never),
+            dispatch: (command) => {
+              dispatched.push(command as never);
+              return Effect.succeed({ sequence: 1 } as never);
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("lets an agent respell a folder or merge it into its twin", () => {
   const dispatched: Array<{ readonly threadId: string; readonly tag: string }> = [];
   const shell = (id: string, tag: string) => ({

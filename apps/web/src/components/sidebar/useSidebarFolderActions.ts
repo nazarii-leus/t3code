@@ -5,6 +5,7 @@ import {
   settlePromise,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   clearSidebarSubfolderOrder,
   type ContextMenuItem,
@@ -72,6 +73,16 @@ export function useSidebarFolderActions(input: {
     options?: { readonly undoable?: boolean },
   ) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly onNewThreadInFolder: ((path: string) => void) | null;
+  /**
+   * Renames or removes a folder on the primary machine, for all its threads, settled ones too;
+   * false when it could not, and the app then edits what it holds itself.
+   */
+  readonly editFolderOnPrimary: (
+    edit:
+      | { readonly action: "rename"; readonly from: string; readonly to: string }
+      | { readonly action: "remove"; readonly path: string },
+  ) => Promise<boolean>;
+  readonly primaryEnvironmentId: EnvironmentId | null;
   /** The projects a folder can name for its new threads. */
   readonly projects: ReadonlyArray<{ readonly id: string; readonly title: string }>;
 }) {
@@ -141,9 +152,10 @@ export function useSidebarFolderActions(input: {
     return runMoves([...moves.values()], true);
   };
 
-  const retag = (map: (path: string) => string | null | undefined) =>
+  const retag = (map: (path: string) => string | null | undefined, skipPrimary = false) =>
     runMoves(
       input.threads.flatMap((thread) => {
+        if (skipPrimary && thread.environmentId === input.primaryEnvironmentId) return [];
         const current = threadFolderOf(thread.source.tags)?.path;
         const next = current === undefined ? undefined : map(current);
         return next === undefined
@@ -155,8 +167,9 @@ export function useSidebarFolderActions(input: {
 
   // The layout follows once the threads have moved; a rename into an existing folder merges them.
   const renameFolder = async (from: string, to: string) => {
-    await retag((path) => renameThreadFolderPath(path, from, to) ?? undefined);
-    input.saveLayout(renameSidebarFolder(input.layout, from, to));
+    const onPrimary = await input.editFolderOnPrimary({ action: "rename", from, to });
+    await retag((path) => renameThreadFolderPath(path, from, to) ?? undefined, onPrimary);
+    if (!onPrimary) input.saveLayout(renameSidebarFolder(input.layout, from, to));
   };
 
   const refuseName = () =>
@@ -513,18 +526,25 @@ export function useSidebarFolderActions(input: {
           }
           case "remove": {
             const count = sessionCount(path);
+            const top = path.includes("/") ? path.slice(0, path.indexOf("/")) : null;
             if (
               count > 0 &&
               !(await api.dialogs.confirm(
-                gt`Remove folder "${{ folder: path }}"? Its threads stay, without a folder.`,
+                top === null
+                  ? gt`Remove folder "${{ folder: path }}"? Its threads stay, without a folder.`
+                  : gt`Remove folder "${{ folder: path }}"? Its threads move up to "${{ top }}".`,
               ))
             ) {
               return;
             }
-            await retag((current) =>
-              renameThreadFolderPath(current, path, path) === null ? undefined : null,
+            const onPrimary = await input.editFolderOnPrimary({ action: "remove", path });
+            await retag(
+              (current) => (renameThreadFolderPath(current, path, path) === null ? undefined : top),
+              onPrimary,
             );
-            if (input.layoutWritable) input.saveLayout(removeSidebarFolder(input.layout, path));
+            if (!onPrimary && input.layoutWritable) {
+              input.saveLayout(removeSidebarFolder(input.layout, path));
+            }
             return;
           }
         }

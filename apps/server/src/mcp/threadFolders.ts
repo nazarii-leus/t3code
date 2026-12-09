@@ -1,4 +1,9 @@
 import {
+  removeSidebarFolder,
+  renameSidebarFolder,
+  renameThreadFolderPath,
+  threadFolderOf,
+  upsertSidebarFolder,
   knownThreadFolders,
   matchKnownThreadFolder,
   type OrchestrationV2ThreadShell,
@@ -80,4 +85,47 @@ export const setThreadFolder = Effect.fn("ThreadFolders.setFolder")(function* (
     sequence = result.sequence;
   }
   return { sequence };
+});
+
+/**
+ * Renames `from` to `to` (merging into an existing folder) or removes a folder, for every thread
+ * of this machine under it, settled ones too, then saves the layout. Removing a subfolder moves
+ * its threads up to its top folder; removing a top folder takes them out of folders. Returns the
+ * layout saved and, for a removal, the entries it dropped, so a caller can put them back.
+ */
+export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
+  threads: Threads,
+  edit:
+    | { readonly action: "rename"; readonly from: string; readonly to: string }
+    | { readonly action: "remove"; readonly path: string },
+) {
+  const { layout, shells } = yield* readThreadFolders(threads);
+  const target = edit.action === "rename" ? edit.from : edit.path;
+  const parent = target.includes("/") ? target.slice(0, target.indexOf("/")) : null;
+  const destination = (folder: string): string | null =>
+    edit.action === "rename"
+      ? renameThreadFolderPath(folder, edit.from, edit.to)
+      : // A removed subfolder's threads go up to its top folder, the folder they were filed under.
+        parent;
+  yield* Effect.forEach(
+    shells.filter((shell) => {
+      const folder = threadFolderOf(shell.tags)?.path;
+      return folder !== undefined && renameThreadFolderPath(folder, target, target) !== null;
+    }),
+    (shell) => setThreadFolder(threads, shell, destination(threadFolderOf(shell.tags)!.path)),
+    { discard: true },
+  );
+  const next =
+    edit.action === "rename"
+      ? renameSidebarFolder(upsertSidebarFolder(layout, edit.from), edit.from, edit.to)
+      : removeSidebarFolder(layout, edit.path);
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const saved = (yield* settings
+    .updateSettings({ sidebarFolders: next })
+    .pipe(Effect.mapError(unavailable))).sidebarFolders;
+  const removed =
+    edit.action === "remove"
+      ? layout.filter((entry) => renameThreadFolderPath(entry.path, target, target) !== null)
+      : [];
+  return { layout: saved, removed };
 });

@@ -22623,6 +22623,13 @@
   "aba9d2a430a66a06": "Oberste Ebene",
   "d4859ce376ecbafd": "Ordner entfernen…",
   "4f7175b2c6089a12": ["Ordner „", ["folder"], "“ entfernen? Seine Threads bleiben, ohne Ordner."],
+  "72e6d48a0bd94597": [
+    "Remove folder \"",
+    ["folder"],
+    "\"? Its threads move up to \"",
+    ["top"],
+    "\"."
+  ],
   "9e415f0ae5ad30e1": "Anbieter-Update unterbrochen",
   "aed147971ae54e39": "Kopieren fehlgeschlagen",
   "6f1987ad33d55517": ["Sättigung und Helligkeit von ", ["label"]],
