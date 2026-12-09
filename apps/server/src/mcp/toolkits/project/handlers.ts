@@ -7,7 +7,9 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
+  resolveThreadPlacement,
   sidebarFolderProject,
+  threadFolderOf,
   type TaskFolderError,
   type Project as ProjectRecord,
   type ServerProvider,
@@ -290,24 +292,46 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       // Folders are read once: a folder can name the project, and the tags spell the folder.
       const folders =
-        input.folder === undefined && input.parent === undefined
+        input.folder === undefined && caller === undefined
           ? null
           : yield* readThreadFolders(context.threads);
-      // A folder's project, while it exists and is not archived; else the caller's.
-      const folderProjectId = Effect.fn("mcp.t3ThreadLaunch.folderProject")(function* (
-        folder: string,
-      ) {
-        const path = yield* resolveThreadFolder(folder, folders?.known ?? []);
-        const named = sidebarFolderProject(folders?.layout ?? [], path);
-        if (named === null) return null;
-        const project = yield* Project.ProjectService.pipe(
-          Effect.flatMap((projects) => projects.getById(ProjectId.make(named))),
-          Effect.mapError(unavailable),
-        );
-        return Option.isSome(project) && project.value.archivedAt == null
-          ? ProjectId.make(named)
-          : null;
+      const namedFolder =
+        typeof input.folder === "string"
+          ? yield* resolveThreadFolder(input.folder, folders?.known ?? [])
+          : input.folder;
+      // The folder project the rule may take: a closed one is passed over.
+      const callerFolder =
+        caller === undefined ? null : (threadFolderOf(caller.tags)?.path ?? null);
+      const candidateFolder = namedFolder === undefined ? callerFolder : namedFolder;
+      const candidateProject =
+        candidateFolder === null
+          ? null
+          : sidebarFolderProject(folders?.layout ?? [], candidateFolder);
+      const candidateOpen =
+        candidateProject === null
+          ? false
+          : yield* Project.ProjectService.pipe(
+              Effect.flatMap((projects) => projects.getById(ProjectId.make(candidateProject))),
+              Effect.map((found) => Option.isSome(found) && found.value.archivedAt == null),
+              Effect.mapError(unavailable),
+            );
+      const placement = resolveThreadPlacement({
+        folder: namedFolder,
+        ...(input.projectId === undefined ? {} : { project: input.projectId }),
+        origin: caller === undefined ? null : { folder: callerFolder, project: caller.projectId },
+        fromHere: true,
+        layout: folders?.layout ?? [],
+        isOpenProject: (project) => project === candidateProject && candidateOpen,
       });
+      if (
+        typeof input.folder === "string" &&
+        placement.closedFolderProject !== null &&
+        input.projectId === undefined
+      )
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Folder "${namedFolder}" names project ${placement.closedFolderProject}, which is archived or gone. Pass projectId, or set the folder's project with t3_folder.`,
+        });
       // A retry of an accepted launch replays it: it keeps the model it started
       // with and skips the checks only a new launch needs, which the project
       // may no longer pass, such as a base branch deleted since.
@@ -330,12 +354,11 @@ const launchesThread = McpToolAccess.startsThreads(
                   }),
               ),
             )).projectId
-          : input.projectId === undefined && input.folder !== undefined && input.parent !== "self"
+          : input.projectId === undefined && placement.from === "folder"
             ? // A retry keeps the project it started in, though the folder may name another now.
               replaying && launched !== null
               ? launched.projectId
-              : ((yield* folderProjectId(input.folder)) ??
-                (yield* resolveProjectId(context, undefined)))
+              : ProjectId.make(placement.project!)
             : yield* resolveProjectId(context, input.projectId);
       if (launched !== null && replaying && launched.projectId !== projectId)
         return yield* new OrchestratorMcpFailure({
@@ -521,15 +544,11 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
-      const tags =
-        folders === null
-          ? []
-          : yield* threadCreationTags({
-              folder: input.folder,
-              parent: input.parent,
-              caller,
-              known: folders.known,
-            });
+      const tags = yield* threadCreationTags({
+        folder: placement.folder,
+        parent: input.parent,
+        caller,
+      });
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -604,6 +623,18 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        placement: {
+          folder: threadFolderOf(thread.tags)?.path ?? placement.folder,
+          projectId: thread.projectId,
+          from:
+            input.scratch === true ||
+            input.projectId !== undefined ||
+            thread.projectId !== placement.project
+              ? ("named" as const)
+              : placement.from === "folder"
+                ? ("folder" as const)
+                : ("origin" as const),
+        },
       };
     }),
   // The launched thread carries the caller's link, if it has one.

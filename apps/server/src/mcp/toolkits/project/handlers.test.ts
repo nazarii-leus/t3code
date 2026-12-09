@@ -657,7 +657,7 @@ it.effect("a launch files its thread in a folder, in the folder's existing spell
   }),
 );
 
-it.effect("a launch into a folder starts in the folder's project unless it names one", () =>
+it.effect("a launch is placed by the one rule: named or caller's folder, then its project", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const home = ProjectId.make("project:caller-home");
@@ -694,34 +694,48 @@ it.effect("a launch into a folder starts in the folder's project unless it names
       ),
     );
     const launch = (options: {
-      readonly folder?: string;
+      readonly folder?: string | null;
       readonly parent?: "self";
       readonly projectId?: ProjectId;
       readonly clientRequestId?: string;
     }) =>
-      toolkit
-        .handle("t3_thread_launch", { title: "Work", ...options })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      toolkit.handle("t3_thread_launch", { title: "Work", ...options }).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((result) => result.at(-1)?.result),
+        Effect.provide(dependencies),
+      );
 
     yield* launch({ folder: "customers/pul" });
     yield* launch({ folder: "Customers/PuL", projectId: home });
     yield* launch({ folder: "Other" });
+    // From the caller: its folder and that folder's project, for a child too.
+    yield* launch({});
     yield* launch({ parent: "self" });
-    yield* launch({ folder: "Archive" });
     yield* launch({ folder: "Customers/PuL", parent: "self" });
+    yield* launch({ folder: null });
+    // A named folder whose project is archived is refused, naming that project.
+    expect(yield* launch({ folder: "Archive" })).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("project:old"),
+    });
     // A retry that names no project replays the first launch in the project it started in.
     yield* launch({ folder: "Customers/PuL", projectId: home, clientRequestId: "retry" });
-    yield* launch({ folder: "Customers/PuL", clientRequestId: "retry" });
+    const replayed = yield* launch({ folder: "Customers/PuL", clientRequestId: "retry" });
     expect(launched.map((input) => [input.projectId, input.tags])).toEqual([
       [projectId, ["in:Customers/PuL"]],
       [home, ["in:Customers/PuL"]],
       [home, ["in:Other"]],
-      [home, ["parent:thread:lead", "in:Customers/PuL"]],
-      [home, ["in:Archive"]],
-      [home, ["parent:thread:lead", "in:Customers/PuL"]],
+      [projectId, ["in:Customers/PuL"]],
+      [projectId, ["parent:thread:lead", "in:Customers/PuL"]],
+      [projectId, ["parent:thread:lead", "in:Customers/PuL"]],
+      [home, undefined],
       [home, ["in:Customers/PuL"]],
       [home, ["in:Customers/PuL"]],
     ]);
+    expect(replayed).toMatchObject({
+      placement: { folder: "Customers/PuL", projectId: home, from: "named" },
+    });
   }),
 );
 

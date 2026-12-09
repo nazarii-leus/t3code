@@ -290,13 +290,64 @@ export function setSidebarFolderProject(
   );
 }
 
-/** The project new chats in `path` start in: its own, else its top folder's; null for none. */
-export function sidebarFolderProject(layout: Layout, path: string): string | null {
+/** The project new chats in `path` start in, and the folder that names it: the nearest one up. */
+export function sidebarFolderProjectSource(
+  layout: Layout,
+  path: string,
+): { readonly project: string; readonly from: string } | null {
   const parsed = parseThreadFolderPath(path);
   if (parsed === null) return null;
-  const projectOf = (candidate: string) =>
-    layout.find((entry) => entry.path === candidate)?.project ?? null;
-  return projectOf(parsed.path) ?? (parsed.sub === null ? null : projectOf(parsed.top));
+  const segments = parsed.path.split("/");
+  for (let depth = segments.length; depth > 0; depth -= 1) {
+    const from = segments.slice(0, depth).join("/");
+    const project = layout.find((entry) => entry.path === from)?.project;
+    if (project !== undefined) return { project, from };
+  }
+  return null;
+}
+
+/** The project new chats in `path` start in: its own, else the nearest folder's up; null for none. */
+export function sidebarFolderProject(layout: Layout, path: string): string | null {
+  return sidebarFolderProjectSource(layout, path)?.project ?? null;
+}
+
+/**
+ * Where a new thread goes, by one rule for every way one is made. `folder` is the folder named
+ * for it (null: none), else the origin's on a path that starts it "from here". Its project is
+ * the one named, else the origin's when it shares the origin's checkout, else the folder's
+ * nearest project while that project is open, else the origin's; with no origin, someone asks.
+ */
+export function resolveThreadPlacement(input: {
+  readonly folder?: string | null | undefined;
+  readonly project?: string | undefined;
+  readonly origin?: { readonly folder: string | null; readonly project: string } | null | undefined;
+  readonly fromHere: boolean;
+  readonly sharesCheckout?: boolean | undefined;
+  readonly layout: Layout;
+  readonly isOpenProject: (project: string) => boolean;
+}): {
+  readonly folder: string | null;
+  readonly project: string | null;
+  readonly from: "named" | "origin" | "folder" | "ask";
+  /** A folder project that is archived or gone, which the rule passed over. */
+  readonly closedFolderProject: string | null;
+} {
+  const origin = input.origin ?? null;
+  const folder =
+    input.folder !== undefined ? input.folder : input.fromHere ? (origin?.folder ?? null) : null;
+  const named = folder === null ? null : sidebarFolderProject(input.layout, folder);
+  const closedFolderProject = named !== null && !input.isOpenProject(named) ? named : null;
+  const place = (project: string | null, from: "named" | "origin" | "folder" | "ask") => ({
+    folder,
+    project,
+    from,
+    closedFolderProject,
+  });
+  if (input.project !== undefined) return place(input.project, "named");
+  if (input.sharesCheckout === true && origin !== null) return place(origin.project, "origin");
+  if (named !== null && closedFolderProject === null) return place(named, "folder");
+  if (origin !== null) return place(origin.project, "origin");
+  return place(null, "ask");
 }
 
 export function setSidebarFolderSort(

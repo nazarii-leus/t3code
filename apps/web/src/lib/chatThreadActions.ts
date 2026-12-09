@@ -162,18 +162,24 @@ export const contextThreadFolder = (
     context.activeThread ? context.activeThread.source?.tags : context.activeDraftThread?.tags,
   );
 
+/**
+ * Starts a chat "from here": in the open chat's folder, in that folder's project, else the open
+ * chat's own; the same rule `resolveThreadPlacement` gives agents. Someone picks only with neither.
+ */
 export async function startNewThreadFromContext(
   context: ChatThreadActionContext,
 ): Promise<boolean> {
   const folder = contextThreadFolder(context);
-  if (folder !== null) {
-    await startNewThreadInFolder(folder.path, context);
+  const projectRef =
+    (folder === null ? null : context.folderProjectRef(folder.path)) ??
+    resolveThreadActionProjectRef(context);
+  if (folder === null) {
+    if (projectRef === null) return false;
+    await context.handleNewThread(projectRef);
     return true;
   }
-  const projectRef = resolveThreadActionProjectRef(context);
-  if (!projectRef) {
-    return false;
-  }
-  await context.handleNewThread(projectRef);
+  const tags = [threadFolderTag(folder.path)];
+  if (projectRef === null) context.pickProject(tags);
+  else await context.handleNewThread(projectRef, { tags });
   return true;
 }

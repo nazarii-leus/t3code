@@ -2764,6 +2764,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             interactionMode: "default",
             branch: null,
             worktreePath: cwd,
+            tags: ["in:Team"],
           });
           yield* orchestrator.dispatch({
             type: "message.dispatch",
@@ -2789,6 +2790,18 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
           assert.deepEqual(yield* service.createThreads(scope, request), first);
+          // A created thread shares this checkout and goes in its creator's folder, or none.
+          assert.deepEqual((yield* orchestrator.getThreadProjection(child.threadId)).thread.tags, [
+            "in:Team",
+          ]);
+          const unfiled = yield* service.createThreads(scope, {
+            threads: [{ ...request.threads[0]!, folder: null }],
+            clientRequestId: "unfiled",
+          });
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(unfiled.threads[0]!.threadId)).thread.tags,
+            undefined,
+          );
 
           // The creation receipt exists, but this prompt has not been accepted yet.
           const withPrompt = {

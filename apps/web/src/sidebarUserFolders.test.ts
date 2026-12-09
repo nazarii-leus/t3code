@@ -697,7 +697,7 @@ describe("resolveSidebarSessionDrop", () => {
 });
 
 describe("new threads and folders", () => {
-  it("starts beside a chat in a folder in the folder's project, asks when it names none, and elsewhere in the chat's project", async () => {
+  it("starts beside a chat in its folder: the folder's project, else the chat's own", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("tasks");
     const customers = scopeProjectRef(environmentId, ProjectId.make("customers"));
@@ -719,10 +719,11 @@ describe("new threads and folders", () => {
     await start(null, ["in:Customers"]);
     expect(handleNewThread.mock.calls).toEqual([
       [customers, { tags: ["in:Customers/PuL"] }],
+      [scopeProjectRef(environmentId, projectId), { tags: ["in:Tasks"] }],
       [scopeProjectRef(environmentId, ProjectId.make("other"))],
       [customers, { tags: ["in:Customers"] }],
     ]);
-    expect(pickProject.mock.calls).toEqual([[["in:Tasks"]]]);
+    expect(pickProject.mock.calls).toEqual([]);
   });
 
   it("takes a folder's project from the folder, else its top folder, while that project is open on the primary", () => {

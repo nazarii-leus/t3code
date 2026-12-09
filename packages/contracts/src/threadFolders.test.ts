@@ -20,6 +20,7 @@ import {
   threadParentTag,
   threadParentTagOf,
   withThreadFolderTag,
+  resolveThreadPlacement,
 } from "./threadFolders.ts";
 import { ThreadTag } from "./threadTags.ts";
 
@@ -227,6 +228,100 @@ describe("layout edits", () => {
     ).toEqual([{ path: "Tasks", sort: "manual", order: ["t2", "t1", "/Sub"] }]);
     expect(placeSidebarFolderUnit([], "Tasks", ["t1", "t2"], "t1", "t2", "after")).toEqual([
       { path: "Tasks", sort: "manual", order: ["t2", "t1"] },
+    ]);
+  });
+});
+
+describe("resolveThreadPlacement", () => {
+  const layout = [
+    { path: "Customers" },
+    { path: "Customers/Acme", project: "acme" },
+    { path: "Customers/Gone", project: "archived" },
+    { path: "Tasks", project: "tasks" },
+    { path: "Other" },
+  ];
+  const isOpenProject = (project: string) => project !== "archived";
+  const place = (
+    input: Omit<Parameters<typeof resolveThreadPlacement>[0], "layout" | "isOpenProject">,
+  ) => {
+    const { folder, project, from } = resolveThreadPlacement({ ...input, layout, isOpenProject });
+    return [folder, project, from];
+  };
+  const inAcme = { folder: "Customers/Acme", project: "tasks" };
+
+  it("places every way of making a thread by the one rule", () => {
+    // A folder's + or menu: that folder and its project, else someone picks one.
+    expect(place({ folder: "Customers/Acme", fromHere: false })).toEqual([
+      "Customers/Acme",
+      "acme",
+      "folder",
+    ]);
+    expect(place({ folder: "Other", fromHere: false })).toEqual(["Other", null, "ask"]);
+    // New from the open thread: its folder and the folder's project, else the open thread's project.
+    expect(place({ origin: inAcme, fromHere: true })).toEqual(["Customers/Acme", "acme", "folder"]);
+    expect(place({ origin: { folder: "Other", project: "tasks" }, fromHere: true })).toEqual([
+      "Other",
+      "tasks",
+      "origin",
+    ]);
+    // No folders at all: the open or last-used project, as before folders.
+    expect(place({ origin: { folder: null, project: "p" }, fromHere: true })).toEqual([
+      null,
+      "p",
+      "origin",
+    ]);
+    // A project row's + names its project and no folder.
+    expect(place({ project: "kaufland", origin: inAcme, fromHere: false })).toEqual([
+      null,
+      "kaufland",
+      "named",
+    ]);
+    // An agent naming another folder: that folder's project, else its own.
+    expect(place({ folder: "Tasks", origin: inAcme, fromHere: true })).toEqual([
+      "Tasks",
+      "tasks",
+      "folder",
+    ]);
+    expect(place({ folder: "Other", origin: inAcme, fromHere: true })).toEqual([
+      "Other",
+      "tasks",
+      "origin",
+    ]);
+    expect(place({ folder: null, origin: inAcme, fromHere: true })).toEqual([
+      null,
+      "tasks",
+      "origin",
+    ]);
+    // A fork, side chat or delegated task shares its origin's checkout, so keeps its project.
+    expect(place({ origin: inAcme, fromHere: true, sharesCheckout: true })).toEqual([
+      "Customers/Acme",
+      "tasks",
+      "origin",
+    ]);
+  });
+
+  it("passes over an archived folder project and says which", () => {
+    const byFolder = resolveThreadPlacement({
+      folder: "Customers/Gone",
+      fromHere: false,
+      layout,
+      isOpenProject,
+    });
+    expect([byFolder.project, byFolder.from, byFolder.closedFolderProject]).toEqual([
+      null,
+      "ask",
+      "archived",
+    ]);
+    const fromHere = resolveThreadPlacement({
+      origin: { folder: "Customers/Gone", project: "tasks" },
+      fromHere: true,
+      layout,
+      isOpenProject,
+    });
+    expect([fromHere.project, fromHere.from, fromHere.closedFolderProject]).toEqual([
+      "tasks",
+      "origin",
+      "archived",
     ]);
   });
 });

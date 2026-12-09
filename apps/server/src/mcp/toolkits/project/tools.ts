@@ -137,7 +137,7 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); a `folder` with a project gives its project unless `parent` is `self`; modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. Follow it with `t3_thread_read` or `t3_thread_wait`. Mention it with its `link`.",
+    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); the thread goes in `folder` (or yours) and runs in that folder's project unless `projectId` is given; modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. Follow it with `t3_thread_read` or `t3_thread_wait`. Mention it with its `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -184,6 +184,14 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    /** Where it went and why its project: named, the folder's, or the caller's (origin). */
+    placement: Schema.optional(
+      Schema.Struct({
+        folder: Schema.NullOr(Schema.String),
+        projectId: ProjectId,
+        from: Schema.Literals(["named", "folder", "origin"]),
+      }),
+    ),
   }),
   dependencies: [
     ...shared.dependencies,

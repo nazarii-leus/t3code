@@ -6,7 +6,6 @@ import {
   parseThreadFolderPath,
   planThreadFolderTagChanges,
   type ThreadId,
-  threadFolderOf,
   threadFolderTag,
   threadParentTag,
 } from "@t3tools/contracts";
@@ -46,10 +45,9 @@ export const resolveThreadFolder = (
 
 /** The tags a launched thread is born with: its folder, and its parent when it asked for one. */
 export const threadCreationTags = Effect.fn("ThreadFolders.creationTags")(function* (input: {
-  readonly folder?: string | undefined;
+  readonly folder: string | null;
   readonly parent?: "self" | undefined;
-  readonly caller: Pick<OrchestrationV2ThreadShell, "id" | "tags"> | undefined;
-  readonly known: ReadonlyArray<string>;
+  readonly caller: Pick<OrchestrationV2ThreadShell, "id"> | undefined;
 }) {
   if (input.parent === "self" && input.caller === undefined) {
     return yield* new OrchestratorMcpFailure({
@@ -57,15 +55,9 @@ export const threadCreationTags = Effect.fn("ThreadFolders.creationTags")(functi
       message: '`parent: "self"` needs a calling thread.',
     });
   }
-  const folder =
-    input.folder !== undefined
-      ? yield* resolveThreadFolder(input.folder, input.known)
-      : input.parent === "self"
-        ? (threadFolderOf(input.caller?.tags)?.path ?? null)
-        : null;
   return [
     ...(input.parent === "self" && input.caller ? [threadParentTag(input.caller.id)] : []),
-    ...(folder === null ? [] : [threadFolderTag(folder)]),
+    ...(input.folder === null ? [] : [threadFolderTag(input.folder)]),
   ];
 });
 

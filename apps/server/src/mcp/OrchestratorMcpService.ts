@@ -3607,9 +3607,7 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
-        const knownFolders = input.threads.some(
-          (request) => request.folder !== undefined || request.parent !== undefined,
-        )
+        const knownFolders = input.threads.some((request) => typeof request.folder === "string")
           ? knownThreadFolders(
               (yield* threadManagement
                 .getShellSnapshot()
@@ -3672,11 +3670,16 @@ const make = Effect.gen(function* () {
                 title: request.title,
                 index,
               });
+              // These threads share this checkout, so they keep its project; only the folder moves.
               const tags = yield* threadCreationTags({
-                folder: request.folder,
+                folder:
+                  typeof request.folder === "string"
+                    ? yield* resolveThreadFolder(request.folder, knownFolders)
+                    : request.folder === null
+                      ? null
+                      : (threadFolderOf(parent.thread.tags)?.path ?? null),
                 parent: request.parent,
                 caller: parent.thread,
-                known: knownFolders,
               });
               const initialMessage =
                 request.prompt === undefined
