@@ -491,6 +491,27 @@ describe("sidebar folders", () => {
     expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain(`Delete (${selected.size - 1})`);
   });
 
+  it("acts only on selected rows a counter's filter shows", async () => {
+    const { stack, show } = setup({ threads: THREADS, layout: [], routeThread: 6 });
+    using _stack = stack;
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    await using screen = await renderSidebar();
+    await userEvent.click(screen.getByText("Daily plan"), { modifiers: ["Control"] });
+    await userEvent.click(screen.getByText("Brummer update"), { modifiers: ["Control"] });
+    await vi.waitFor(() =>
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toContain("local:thread-4"),
+    );
+    expect(useThreadSelectionStore.getState().selectedThreadKeys).toContain("local:thread-1");
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Needs you · 1 threads")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Brummer update"), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalled());
+    // The filter hides the other selected rows: the menu leaves them out.
+    expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain("Delete (1)");
+  });
+
   it("counts a delegated child under a pinned parent through its parent", async () => {
     const { stack } = setup({
       threads: [

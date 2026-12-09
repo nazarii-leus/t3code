@@ -1943,17 +1943,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attentionFilterKeys === null
       ? orderedThreadKeys
       : attentionOrderedKeys.filter((key) => attentionFilterKeys.has(key));
-  // Actions reach drawn rows only; a counter's filter also draws rows of folded folders.
+  // Actions reach drawn rows only: a counter's filter draws its rows, folded folders included.
   const listedThreadByKey =
     attentionFilterKeys === null
       ? threadByKey
-      : new Map([
-          ...threadByKey,
-          ...attentionOrderedThreads.flatMap((thread) => {
+      : new Map(
+          [...threadByKey.values(), ...attentionOrderedThreads].flatMap((thread) => {
             const key = threadShellKey(thread);
             return attentionFilterKeys.has(key) ? [[key, thread] as const] : [];
           }),
-        ]);
+        );
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
