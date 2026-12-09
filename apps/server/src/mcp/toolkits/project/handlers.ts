@@ -308,6 +308,16 @@ const launchesThread = McpToolAccess.startsThreads(
           ? ProjectId.make(named)
           : null;
       });
+      // A retry of an accepted launch replays it: it keeps the model it started
+      // with and skips the checks only a new launch needs, which the project
+      // may no longer pass, such as a base branch deleted since.
+      const launched =
+        input.clientRequestId === undefined
+          ? null
+          : yield* context.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+      const launchedModel =
+        launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
+      const replaying = launchedModel !== undefined;
       const projectId =
         input.scratch === true
           ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -321,19 +331,12 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             )).projectId
           : input.projectId === undefined && input.folder !== undefined && input.parent !== "self"
-            ? ((yield* folderProjectId(input.folder)) ??
-              (yield* resolveProjectId(context, undefined)))
+            ? // A retry keeps the project it started in, though the folder may name another now.
+              replaying && launched !== null
+              ? launched.projectId
+              : ((yield* folderProjectId(input.folder)) ??
+                (yield* resolveProjectId(context, undefined)))
             : yield* resolveProjectId(context, input.projectId);
-      // A retry of an accepted launch replays it: it keeps the model it started
-      // with and skips the checks only a new launch needs, which the project
-      // may no longer pass, such as a base branch deleted since.
-      const launched =
-        input.clientRequestId === undefined
-          ? null
-          : yield* context.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
-      const launchedModel =
-        launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
-      const replaying = launchedModel !== undefined;
       if (launched !== null && replaying && launched.projectId !== projectId)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",

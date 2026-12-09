@@ -511,7 +511,15 @@ it.effect("lets an agent respell a folder or merge it into its twin", () => {
           Effect.provideService(McpSchema.McpServerClient, client),
         );
     expect((yield* rename("Customers/Meier Tobler", "Customers/Meier-Tobler")).isError).toBe(false);
-    expect((yield* rename("Customers/Bruggen", "Customers/Brüggen")).isError).toBe(false);
+    const merged = yield* rename("Customers/Bruggen", "Customers/Brüggen");
+    expect(merged.isError).toBe(false);
+    // A subfolder shows the project new threads in it start in, its own or its top folder's.
+    expect(merged.structuredContent).toMatchObject({
+      folders: expect.arrayContaining([
+        expect.objectContaining({ path: "Customers", project: "project:customers" }),
+        expect.objectContaining({ path: "Customers/Brüggen", project: "project:customers" }),
+      ]),
+    });
     expect(dispatched.map(({ threadId, tag }) => [threadId, tag])).toEqual([
       ["meier", "in:Customers/Meier-Tobler"],
       ["meier", "in:Customers/Meier Tobler"],
@@ -523,7 +531,11 @@ it.effect("lets an agent respell a folder or merge it into its twin", () => {
       layerThreadToolkitWithoutSettings.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(ServerSettings.layerTest({ sidebarFolders: [{ path: "Customers" }] })),
+        Layer.provide(
+          ServerSettings.layerTest({
+            sidebarFolders: [{ path: "Customers", project: "project:customers" }],
+          }),
+        ),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),

@@ -13,6 +13,7 @@ import {
   renameSidebarFolder,
   renameThreadFolderPath,
   setSidebarFolderIcon,
+  sidebarFolderProject,
   SIDEBAR_FOLDER_ICON_NAMES,
   type SidebarFolderEntry,
   threadFolderOf,
@@ -144,10 +145,12 @@ function listThreadFolders(
     .flatMap((top) => [top, ...ordered(known.filter((path) => path.startsWith(`${top}/`)))])
     .map((path) => {
       const entry = layout.find((candidate) => candidate.path === path);
+      const project = sidebarFolderProject(layout, path);
       return {
         path,
         ...(entry?.icon === undefined ? {} : { icon: entry.icon }),
         ...(entry?.sort === undefined ? {} : { sort: entry.sort }),
+        ...(project === null ? {} : { project }),
         threadCount: shells.filter((shell) => {
           const folder = folderOf(shell);
           return folder !== undefined && renameThreadFolderPath(folder, path, path) !== null;
