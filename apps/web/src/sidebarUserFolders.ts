@@ -690,6 +690,11 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
     collapsed: boolean,
   ): SidebarFolderListRow<T>[] => {
     if (nodes.length === 0) return [];
+    const threads = nodes.flatMap((node) => [node.thread, ...node.children]);
+    // The server's cut counts forks as threads of their own, and delegated children not at all.
+    const cutCount = threads.filter(
+      (thread) => thread.lineage.relationshipToParent !== "subagent",
+    ).length;
     const expanded = input.isSettledOpen?.(path) ?? false;
     const rows = keepRoute(
       nodes.flatMap((node) => sidebarSessionRows(node, depth, rowId, path, fold)),
@@ -700,8 +705,8 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
       kind: "settled",
       path,
       depth,
-      count: nodes.length,
-      more: nodes.length >= SIDEBAR_FOLDER_SETTLED_KEPT,
+      count: threads.length,
+      more: cutCount >= SIDEBAR_FOLDER_SETTLED_KEPT,
       expanded,
       parentRowId: rowId,
     };

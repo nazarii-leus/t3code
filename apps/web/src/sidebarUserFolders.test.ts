@@ -433,9 +433,13 @@ describe("settled sessions in folders", () => {
   });
 
   it("marks a Settled count that the server may have cut", () => {
-    const many = Array.from({ length: 25 }, (_, index) =>
+    // The server keeps 25 settled threads a folder, forks counted as threads of their own.
+    const many = Array.from({ length: 13 }, (_, index) => [
       thread(`s${index}`, index, { tags: ["in:Tasks"] }),
-    );
+      ...(index < 12
+        ? [thread(`f${index}`, index, { tags: ["in:Tasks"], forkOf: `s${index}` })]
+        : []),
+    ]).flat();
     const [row] = flattenSidebarUserFolders({
       folders: buildSidebarUserFolders({
         threads: [],
