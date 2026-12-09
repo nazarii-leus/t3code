@@ -9,6 +9,7 @@ import { act, render } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId } from "../composerDraftStore";
+import { makeThreadFixture } from "../test-fixtures";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -37,6 +38,8 @@ const scopes = vi.hoisted(() => ({
       }) => Promise<{ _tag: "Success"; value: Partial<EnvironmentProject> }>
     >(),
   waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
+  projects: [] as ReadonlyArray<EnvironmentProject>,
+  threads: [] as ReadonlyArray<ReturnType<typeof makeThreadFixture>>,
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
   scopes.denied = deniedScope;
@@ -52,6 +55,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   });
   scopes.isBrowsePending = isBrowsePending;
   scopes.waitForProject.mockReset().mockResolvedValue(undefined);
+  scopes.projects = [];
+  scopes.threads = [];
 };
 
 vi.mock("@effect/atom-react", async (original) => ({
@@ -71,7 +76,10 @@ vi.mock("../hooks/useSettings", async (original) => ({
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
 vi.mock("../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({ scratchEnvironmentId: () => null }),
+  useScratchProject: () => ({
+    scratchEnvironmentId: () => null,
+    scratchWorkspaceRootFor: () => null,
+  }),
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
@@ -136,9 +144,9 @@ vi.mock("../state/environments", async (original) => ({
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  useProjects: () => [],
+  useProjects: () => scopes.projects,
   useThreadShells: () => [],
-  useVisibleThreadShells: () => [],
+  useVisibleThreadShells: () => scopes.threads,
   useHiddenThreadKeys: () => new Set(),
   useAnyEnvironmentHiding: () => false,
   useEnvironmentThreadRefs: () => [],
@@ -238,5 +246,39 @@ it.each([
   );
   expect(scopes.openDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
+  );
+});
+
+it("starts a folder's thread in an archived project added again from its path", async () => {
+  setup();
+  const projectId = ProjectId.make("known");
+  scopes.projects = [
+    {
+      id: projectId,
+      environmentId,
+      title: "Known",
+      workspaceRoot: "/workspace/known",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      archivedAt: "2026-03-02T00:00:00.000Z",
+      scripts: [],
+    } as unknown as EnvironmentProject,
+  ];
+  // With every project archived the picker offers only Add project. The project's latest thread
+  // is open; a thread started for a folder is a new one there all the same.
+  scopes.threads = [makeThreadFixture({ environmentId, projectId })];
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in", tags: ["in:Customers/PuL"] }));
+  await page.getByRole("option", { name: /Add project/ }).click();
+  await page.getByText("Local folder", { exact: true }).click();
+  await page.getByRole("combobox").fill("/workspace/known");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(scopes.openDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ environmentId, projectId }),
+      { tags: ["in:Customers/PuL"] },
+    ),
   );
 });

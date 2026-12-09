@@ -2399,7 +2399,12 @@ function OpenCommandPaletteDialog(props: {
         existing.id,
         clientSettings.sidebarThreadSortOrder,
       );
-      if (latestThread && latestThread.settledOverride !== "settled") {
+      // A thread asked for a folder is a new one, in the folder.
+      if (
+        newThreadTags === undefined &&
+        latestThread &&
+        latestThread.settledOverride !== "settled"
+      ) {
         await navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(
