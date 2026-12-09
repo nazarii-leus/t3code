@@ -291,7 +291,9 @@ describe("flattenSidebarUserFolders", () => {
     }).map((row) =>
       row.kind === "heading"
         ? `${"  ".repeat(row.depth)}[${row.name}] <${row.parentRowId ?? "-"}>`
-        : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>${row.childFold?.hidden.length ? ` +${row.childFold.hidden.length}` : ""}`,
+        : row.kind === "settled"
+          ? `settled ${row.path}`
+          : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>${row.childFold?.hidden.length ? ` +${row.childFold.hidden.length}` : ""}`,
     );
 
   it("draws every subfolder with its heading and nests children under their parent", () => {
@@ -332,6 +334,120 @@ describe("flattenSidebarUserFolders", () => {
       "    a <ufolder:Tasks/Two>",
       "      fork (fork) <local:a>",
     ]);
+  });
+});
+
+describe("settled sessions in folders", () => {
+  const active = [
+    thread("a", 1, { tags: ["in:Tasks"] }),
+    thread("parent", 2, { tags: ["in:Tasks"] }),
+    thread("young", 8, { forkOf: "old-parent" }),
+  ];
+  const settled = [
+    thread("s1", 3, { tags: ["in:Tasks"], activeMinute: 5 }),
+    thread("s2", 4, { tags: ["in:Tasks"], activeMinute: 9 }),
+    thread("pul", 5, { tags: ["in:Customers/PuL"] }),
+    thread("child", 6, { forkOf: "parent" }),
+    thread("old-parent", 7, { tags: ["in:Team"] }),
+    thread("loose", 9),
+  ];
+  const tree = buildSidebarUserFolders({
+    threads: active,
+    settled,
+    layout: [],
+    classOf: (entry) => entry.cls,
+    activityOf: (entry) => entry.activeAt,
+  });
+
+  it("lists a folder's settled roots apart, newest activity first, and keeps families together", () => {
+    expect(
+      tree.folders.map((folder) => [
+        `${folder.path}: ${folder.units.map(describeUnit).join(" ")}`,
+        folder.settled.map((node) => node.thread.id),
+        folder.units.flatMap((unit) =>
+          unit.kind === "subfolder"
+            ? [`${unit.name}: ${unit.settled.map((node) => node.thread.id)}`]
+            : [],
+        ),
+      ]),
+    ).toEqual([
+      ["Customers: PuL[]", [], ["PuL: pul"]],
+      ["Tasks: a parent(child)", ["s2", "s1"], []],
+      ["Team: old-parent(young)", [], []],
+    ]);
+    expect(tree.unfiledRoots.map((entry) => entry.id)).toEqual([]);
+    expect([...tree.shownSettledKeys].toSorted()).toEqual(
+      ["child", "old-parent", "pul", "s1", "s2"].map((id) => `local:${id}`),
+    );
+  });
+
+  it("draws a folded Settled row at the end of each folder, with the open thread under it", () => {
+    const rows = (
+      open: ReadonlyArray<string>,
+      routeKey: string | null = null,
+      collapsed: ReadonlyArray<string> = [],
+    ) =>
+      flattenSidebarUserFolders({
+        folders: tree.folders,
+        isCollapsed: (path) => collapsed.includes(path),
+        isSettledOpen: (path) => open.includes(path),
+        routeKey,
+      }).map((row) =>
+        row.kind === "heading"
+          ? `[${row.name}]`
+          : row.kind === "settled"
+            ? `${row.expanded ? "v" : ">"} Settled ${row.count}${row.more ? "+" : ""} <${row.parentRowId}>`
+            : `${row.thread.id} <${row.parentRowId}>`,
+      );
+    expect(rows([]).slice(3)).toEqual([
+      "[Tasks]",
+      "a <ufolder:Tasks>",
+      "parent <ufolder:Tasks>",
+      "child <local:parent>",
+      "> Settled 2 <ufolder:Tasks>",
+      "[Team]",
+      "old-parent <ufolder:Team>",
+      "young <local:old-parent>",
+    ]);
+    expect(rows([]).slice(0, 3)).toEqual([
+      "[Customers]",
+      "[PuL]",
+      "> Settled 1 <ufolder:Customers/PuL>",
+    ]);
+    expect(rows(["Tasks"]).slice(7, 10)).toEqual([
+      "v Settled 2 <ufolder:Tasks>",
+      "s2 <ufolder:Tasks>",
+      "s1 <ufolder:Tasks>",
+    ]);
+    expect(rows([], "local:s1").slice(7, 9)).toEqual([
+      "> Settled 2 <ufolder:Tasks>",
+      "s1 <ufolder:Tasks>",
+    ]);
+    expect(rows(["Tasks"], "local:s1", ["Tasks"]).slice(3)).toEqual([
+      "[Tasks]",
+      "s1 <ufolder:Tasks>",
+      "[Team]",
+      "old-parent <ufolder:Team>",
+      "young <local:old-parent>",
+    ]);
+  });
+
+  it("marks a Settled count that the server may have cut", () => {
+    const many = Array.from({ length: 25 }, (_, index) =>
+      thread(`s${index}`, index, { tags: ["in:Tasks"] }),
+    );
+    const [row] = flattenSidebarUserFolders({
+      folders: buildSidebarUserFolders({
+        threads: [],
+        settled: many,
+        layout: [],
+        classOf: (entry) => entry.cls,
+        activityOf: (entry) => entry.activeAt,
+      }).folders,
+      isCollapsed: () => false,
+      routeKey: null,
+    }).filter((entry) => entry.kind === "settled");
+    expect(row).toMatchObject({ kind: "settled", count: 25, more: true });
   });
 });
 

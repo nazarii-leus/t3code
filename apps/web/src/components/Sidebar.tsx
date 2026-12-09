@@ -99,6 +99,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 import {
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   FolderIcon,
   FolderPlusIcon,
   PlusIcon,
@@ -366,6 +367,7 @@ import {
   type SidebarSessionDrop,
   sidebarSessionRows,
   sidebarChildrenFoldKey,
+  sidebarFolderSettledKey,
   mostUrgentSidebarClass,
   sidebarUserFolderExpansionKey,
   resolveAdjacentAttentionKey,
@@ -669,36 +671,6 @@ function useSidebarThreads(input: {
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
-  // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
-  const olderSettledShelf = useOlderSettledShelf({
-    scopes: resolveOlderSettledScopes({
-      environmentIds: [...serverConfigs.keys()],
-      scopedProjectKeys,
-    }),
-    expanded: settledShelfExpanded,
-    visibleCount: settledVisibleCount,
-  });
-  const shelves = deriveThreadListShelves({
-    workingThreads,
-    snoozedThreads,
-    settledThreads,
-    workingShelfExpanded,
-    snoozedShelfExpanded,
-    settledShelfExpanded,
-    workingRouteThreadKey: routeRowThreadKey,
-    parkedRouteThreadKey: shelfRouteThreadKey,
-    settledLimit: settledVisibleCount,
-    isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
-  });
-  useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
-  const {
-    settledCount,
-    hiddenSettledCount,
-    renderedSettledThreads,
-    visibleSnoozedThreads,
-    visibleWorkingThreads,
-  } = shelves;
   const classByKey = new Map<string, SidebarAttentionClass>(
     [...pinnedThreads, ...activeThreads].map((thread) => {
       const key = threadShellKey(thread);
@@ -727,6 +699,7 @@ function useSidebarThreads(input: {
       ? null
       : buildSidebarUserFolders({
           threads: activeThreads,
+          settled: settledThreads,
           layout: folderLayout,
           classOf,
           activityOf: resolveThreadActivityTimestamp,
@@ -740,6 +713,42 @@ function useSidebarThreads(input: {
       setHeld({ layout: folderLayout, keys: nextKeys });
     }
   }
+  // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
+  const olderSettledShelf = useOlderSettledShelf({
+    scopes: resolveOlderSettledScopes({
+      environmentIds: [...serverConfigs.keys()],
+      scopedProjectKeys,
+    }),
+    expanded: settledShelfExpanded,
+    visibleCount: settledVisibleCount,
+  });
+  const shelves = deriveThreadListShelves({
+    workingThreads,
+    snoozedThreads,
+    // Settled threads drawn in a folder or under their parent are not listed twice.
+    settledThreads:
+      folderTree === null
+        ? settledThreads
+        : settledThreads.filter(
+            (thread) => !folderTree.shownSettledKeys.has(threadShellKey(thread)),
+          ),
+    workingShelfExpanded,
+    snoozedShelfExpanded,
+    settledShelfExpanded,
+    workingRouteThreadKey: routeRowThreadKey,
+    parkedRouteThreadKey: shelfRouteThreadKey,
+    settledLimit: settledVisibleCount,
+    isListedSettled: olderSettledShelf.isListed,
+    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+  });
+  useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
+  const {
+    settledCount,
+    hiddenSettledCount,
+    renderedSettledThreads,
+    visibleSnoozedThreads,
+    visibleWorkingThreads,
+  } = shelves;
   const isFolderCollapsed = (path: string) =>
     !resolveProjectExpanded(projectExpandedById, [sidebarUserFolderExpansionKey(path)]);
   // Children are open unless their parent was folded on this device.
@@ -752,6 +761,7 @@ function useSidebarThreads(input: {
       : flattenSidebarUserFolders({
           folders: folderTree.folders,
           isCollapsed: isFolderCollapsed,
+          isSettledOpen: (path) => projectExpandedById[sidebarFolderSettledKey(path)] === true,
           routeKey: routeRowThreadKey,
           isChildrenFolded,
         });
@@ -929,6 +939,10 @@ function useSidebarThreads(input: {
     },
     toggleChildren: (threadKey: string) =>
       setProjectExpanded([sidebarChildrenFoldKey(threadKey)], isChildrenFolded(threadKey)),
+    toggleFolderSettled: (path: string) => {
+      const key = sidebarFolderSettledKey(path);
+      setProjectExpanded([key], projectExpandedById[key] !== true);
+    },
     allFoldersFolded,
     // Folds every folder, or opens them all when all are folded already.
     toggleAllFolders: () => {
@@ -1723,6 +1737,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attentionOrderedKeys,
     toggleUserFolder,
     toggleChildren: toggleChildrenNow,
+    toggleFolderSettled,
     allFoldersFolded,
     toggleAllFolders,
     renderedSettledThreads,
@@ -3017,7 +3032,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
       .join("\n") ?? "",
     userFolderRows
-      .map((row) => (row.kind === "heading" ? row.rowId : threadShellKey(row.thread)))
+      .map((row) =>
+        row.kind === "heading"
+          ? row.rowId
+          : row.kind === "settled"
+            ? `${sidebarFolderSettledKey(row.path)}:${row.expanded}`
+            : threadShellKey(row.thread),
+      )
       .join("\n"),
     draftIds.join("\n"),
   ].join("\0");
@@ -5221,13 +5242,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             continue;
                           }
+                          if (row.kind === "settled") {
+                            items.push(
+                              <li
+                                key={`user-folder-settled:${row.path}`}
+                                className="list-none in-data-folder-drag:hidden"
+                              >
+                                <button
+                                  type="button"
+                                  aria-expanded={row.expanded}
+                                  onClick={() => toggleFolderSettled(row.path)}
+                                  className={cn(
+                                    "flex h-7 w-full items-center gap-1 rounded-(--control-radius) text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                                    row.depth === 1 ? "ps-9" : "ps-14",
+                                  )}
+                                >
+                                  <ChevronRightIcon
+                                    aria-hidden
+                                    className={cn(
+                                      "size-3 shrink-0 transition-transform",
+                                      row.expanded && "rotate-90",
+                                    )}
+                                  />
+                                  {gt({ context: "finished threads of a folder" })`Settled`}{" "}
+                                  <span className="tabular-nums">
+                                    {row.more ? `${row.count}+` : row.count}
+                                  </span>
+                                </button>
+                              </li>,
+                            );
+                            continue;
+                          }
                           items.push(
-                            renderThreadRow(row.thread, "active", row.parentRowId, {
-                              depth: row.depth,
-                              relation: row.relation,
-                              dropTarget: `folder:${row.folderPath}`,
-                              childFold: row.childFold,
-                            }),
+                            renderThreadRow(
+                              row.thread,
+                              settledThreadKeys.has(threadShellKey(row.thread))
+                                ? "settled"
+                                : "active",
+                              row.parentRowId,
+                              {
+                                depth: row.depth,
+                                relation: row.relation,
+                                dropTarget: `folder:${row.folderPath}`,
+                                childFold: row.childFold,
+                              },
+                            ),
                           );
                         }
                         items.push(newFolderHeading(null));

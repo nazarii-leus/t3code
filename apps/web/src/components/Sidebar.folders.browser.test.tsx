@@ -80,6 +80,7 @@ function thread(
     tags?: ReadonlyArray<string>;
     forkOf?: number;
     hasPendingApprovals?: boolean;
+    settled?: boolean;
   } = {},
 ): EnvironmentThreadShell {
   const id = ThreadId.make(`thread-${index}`);
@@ -90,6 +91,9 @@ function thread(
     title,
     createdAt: `2026-11-19T10:0${index}:00.000Z`,
     hasPendingApprovals: options.hasPendingApprovals ?? false,
+    ...(options.settled
+      ? { settledOverride: "settled" as const, settledAt: "2026-11-20T10:00:00.000Z" }
+      : {}),
     ...(options.forkOf === undefined
       ? {}
       : {
@@ -486,6 +490,45 @@ describe("sidebar folders", () => {
         { path: "Customers", project: PROJECT.id },
         { path: "Customers/PuL", project: PROJECT.id },
       ]),
+    );
+  });
+
+  it("lists a folder's settled threads under its folded Settled row, not in the Settled list", async () => {
+    const { stack } = setup({
+      threads: [
+        ...THREADS,
+        thread(7, "Old PuL fix", { tags: ["in:Customers/PuL"], settled: true }),
+        thread(8, "Old question", { settled: true }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    // Settling applies to environments the client has a server config for.
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    await using screen = await renderSidebar();
+    const row = (id: string) => screen.container.querySelector(`[data-sidebar-row="local:${id}"]`);
+    const toggle = page.getByRole("button", { name: "Settled 1" });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(row("thread-7")).toBeNull();
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(row("thread-7")).not.toBeNull());
+
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    await vi.waitFor(() =>
+      expect(
+        [
+          ...screen.container.querySelectorAll<HTMLElement>(
+            '[data-sidebar-parent="shelf:settled"][data-sidebar-row]',
+          ),
+        ].map((element) => element.dataset.sidebarRow),
+      ).toEqual(["local:thread-8"]),
     );
   });
 
