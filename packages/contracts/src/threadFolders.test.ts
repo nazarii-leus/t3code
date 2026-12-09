@@ -8,6 +8,8 @@ import {
   removeSidebarFolder,
   renameSidebarFolder,
   setSidebarFolderIcon,
+  setSidebarFolderProject,
+  sidebarFolderProject,
   setSidebarFolderSort,
   upsertSidebarFolder,
   parseThreadFolderPath,
@@ -126,6 +128,32 @@ describe("matchKnownThreadFolder", () => {
     expect(matchKnownThreadFolder("customers/meier tobler", known)).toBe("Customers/Meier-Tobler");
     expect(matchKnownThreadFolder("Customers/MeierTobler", known)).toBe("Customers/Meier-Tobler");
     expect(matchKnownThreadFolder("Customers/Meier", known)).toBe("Customers/Meier");
+  });
+});
+
+describe("folder projects", () => {
+  it("gives a subfolder its parent's project unless it names its own", () => {
+    const layout = setSidebarFolderProject(
+      setSidebarFolderProject(
+        [{ path: "Tasks" }, { path: "Tasks/Reviews" }, { path: "Customers" }],
+        "Tasks",
+        "project-tasks",
+      ),
+      "Customers/PuL",
+      "project-pul",
+    );
+    expect(sidebarFolderProject(layout, "Tasks")).toBe("project-tasks");
+    expect(sidebarFolderProject(layout, "Tasks/Reviews")).toBe("project-tasks");
+    expect(sidebarFolderProject(layout, "Tasks/New")).toBe("project-tasks");
+    expect(sidebarFolderProject(layout, "Customers/PuL")).toBe("project-pul");
+    expect(sidebarFolderProject(layout, "Customers/Kaufland")).toBeNull();
+    expect(sidebarFolderProject(layout, "Customers")).toBeNull();
+    expect(sidebarFolderProject(layout, "Other")).toBeNull();
+    const own = setSidebarFolderProject(layout, "Tasks/Reviews", "project-reviews");
+    expect(sidebarFolderProject(own, "Tasks/Reviews")).toBe("project-reviews");
+    const cleared = setSidebarFolderProject(own, "Tasks", null);
+    expect(sidebarFolderProject(cleared, "Tasks")).toBeNull();
+    expect(cleared.find((entry) => entry.path === "Tasks")).toEqual({ path: "Tasks" });
   });
 });
 

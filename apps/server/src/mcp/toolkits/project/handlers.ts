@@ -7,6 +7,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
+  sidebarFolderProject,
   type TaskFolderError,
   type Project as ProjectRecord,
   type ServerProvider,
@@ -62,7 +63,7 @@ import {
 } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
-import { readThreadFolders, threadCreationTags } from "../../threadFolders.ts";
+import { readThreadFolders, resolveThreadFolder, threadCreationTags } from "../../threadFolders.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
@@ -287,6 +288,24 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "scratch:true picks its own project and folder; omit projectId and workspaceStrategy.",
         });
+      // Folders are read once: a folder can name the project, and the tags spell the folder.
+      const folders =
+        input.folder === undefined && input.parent === undefined
+          ? null
+          : yield* readThreadFolders(context.threads);
+      // A folder's project, while that project still exists; else the caller's.
+      const folderProjectId = Effect.fn("mcp.t3ThreadLaunch.folderProject")(function* (
+        folder: string,
+      ) {
+        const path = yield* resolveThreadFolder(folder, folders?.known ?? []);
+        const named = sidebarFolderProject(folders?.layout ?? [], path);
+        if (named === null) return null;
+        const project = yield* Project.ProjectService.pipe(
+          Effect.flatMap((projects) => projects.getById(ProjectId.make(named))),
+          Effect.mapError(unavailable),
+        );
+        return Option.isSome(project) ? ProjectId.make(named) : null;
+      });
       const projectId =
         input.scratch === true
           ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -299,7 +318,10 @@ const launchesThread = McpToolAccess.startsThreads(
                   }),
               ),
             )).projectId
-          : yield* resolveProjectId(context, input.projectId);
+          : input.projectId === undefined && input.folder !== undefined && input.parent !== "self"
+            ? ((yield* folderProjectId(input.folder)) ??
+              (yield* resolveProjectId(context, undefined)))
+            : yield* resolveProjectId(context, input.projectId);
       // A retry of an accepted launch replays it: it keeps the model it started
       // with and skips the checks only a new launch needs, which the project
       // may no longer pass, such as a base branch deleted since.
@@ -495,13 +517,13 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const tags =
-        input.folder === undefined && input.parent === undefined
+        folders === null
           ? []
           : yield* threadCreationTags({
               folder: input.folder,
               parent: input.parent,
               caller,
-              known: (yield* readThreadFolders(context.threads)).known,
+              known: folders.known,
             });
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,

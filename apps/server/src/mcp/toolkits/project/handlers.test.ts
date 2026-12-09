@@ -61,7 +61,9 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
-  readonly sidebarFolders?: ReadonlyArray<{ readonly path: string }>;
+  readonly sidebarFolders?: ReadonlyArray<{ readonly path: string; readonly project?: string }>;
+  /** Projects besides the target that the project service knows. */
+  readonly otherProjectIds?: ReadonlyArray<ProjectId>;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
 }) => {
@@ -187,7 +189,7 @@ const clientLaunchHarness = (input: {
     Layer.mock(Project.ProjectService)({
       getById: (id) =>
         Effect.succeed(
-          id === projectId
+          id === projectId || input.otherProjectIds?.includes(id) === true
             ? Option.some({
                 id,
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
@@ -646,6 +648,62 @@ it.effect("a launch files its thread in a folder, in the folder's existing spell
     expect(yield* launch({ parent: "self" })).toMatchObject({ code: "invalid_request" });
     expect(yield* launch({ folder: "A/B/C" })).toMatchObject({ code: "invalid_request" });
     expect(launched).toHaveLength(2);
+  }),
+);
+
+it.effect("a launch into a folder starts in the folder's project unless it names one", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const home = ProjectId.make("project:caller-home");
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      otherProjectIds: [home],
+      sidebarFolders: [
+        { path: "Customers" },
+        { path: "Customers/PuL", project: "project:client-target" },
+        { path: "Other" },
+      ],
+      callerThread: {
+        id: ThreadId.make("thread:lead"),
+        projectId: home,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:lead",
+        tags: ["in:Customers/PuL"],
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const launch = (options: {
+      readonly folder?: string;
+      readonly parent?: "self";
+      readonly projectId?: ProjectId;
+    }) =>
+      toolkit
+        .handle("t3_thread_launch", { title: "Work", ...options })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    yield* launch({ folder: "customers/pul" });
+    yield* launch({ folder: "Customers/PuL", projectId: home });
+    yield* launch({ folder: "Other" });
+    yield* launch({ parent: "self" });
+    expect(launched.map((input) => [input.projectId, input.tags])).toEqual([
+      [projectId, ["in:Customers/PuL"]],
+      [home, ["in:Customers/PuL"]],
+      [home, ["in:Other"]],
+      [home, ["parent:thread:lead", "in:Customers/PuL"]],
+    ]);
   }),
 );
 

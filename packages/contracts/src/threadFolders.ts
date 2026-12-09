@@ -130,6 +130,8 @@ export const SidebarFolderEntry = Schema.Struct({
   path: Schema.String,
   icon: Schema.optionalKey(Schema.String),
   sort: Schema.optionalKey(SidebarFolderSort),
+  /** The project new chats in the folder start in; a subfolder without one uses its top folder's. */
+  project: Schema.optionalKey(Schema.String),
   /** Thread ids, or `/<name>` for a subfolder; read only with sort `manual`. */
   order: Schema.optionalKey(Schema.Array(Schema.String)),
 });
@@ -255,6 +257,25 @@ export function setSidebarFolderIcon(layout: Layout, path: string, icon: string 
   return updateEntry(layout, path, ({ icon: _icon, ...entry }) =>
     icon === null ? entry : { ...entry, icon },
   );
+}
+
+export function setSidebarFolderProject(
+  layout: Layout,
+  path: string,
+  project: string | null,
+): Layout {
+  return updateEntry(layout, path, ({ project: _project, ...entry }) =>
+    project === null ? entry : { ...entry, project },
+  );
+}
+
+/** The project new chats in `path` start in: its own, else its top folder's; null for none. */
+export function sidebarFolderProject(layout: Layout, path: string): string | null {
+  const parsed = parseThreadFolderPath(path);
+  if (parsed === null) return null;
+  const projectOf = (candidate: string) =>
+    layout.find((entry) => entry.path === candidate)?.project ?? null;
+  return projectOf(parsed.path) ?? (parsed.sub === null ? null : projectOf(parsed.top));
 }
 
 export function setSidebarFolderSort(
