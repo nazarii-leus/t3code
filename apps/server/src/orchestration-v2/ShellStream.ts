@@ -203,8 +203,11 @@ function buildActiveShellSnapshot(input: {
 
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "tags" | "creationSource"
-> & { readonly hasRemoteTasks?: boolean };
+  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "tags"
+> & {
+  readonly hasRemoteTasks?: boolean;
+  readonly creationSource?: OrchestrationV2ThreadShell["creationSource"];
+};
 
 /**
  * What a subscriber's trims read across every active row. Computed from full shells or from the
