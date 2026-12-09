@@ -204,7 +204,28 @@ function buildActiveShellSnapshot(input: {
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "tags"
-> & { readonly hasRemoteTasks?: boolean };
+> & {
+  readonly hasRemoteTasks?: boolean;
+  readonly creationSource?: OrchestrationV2ThreadShell["creationSource"];
+};
+
+/** A child T3's delegate tool started: clients list it under its parent, finished or not. */
+const isDelegatedChild = (row: { readonly creationSource?: string | undefined }) =>
+  row.creationSource === "mcp";
+
+/** A delegated child or a subagent under one: such a branch follows the thread above it. */
+function inDelegatedBranch<Row extends Pick<ShellTrimRow, "lineage" | "creationSource">>(
+  row: Row,
+  byId: ReadonlyMap<string, Row>,
+): boolean {
+  let current: Row | undefined = row;
+  for (let hop = 0; current?.lineage.relationshipToParent === "subagent"; hop += 1) {
+    if (isDelegatedChild(current)) return true;
+    const parentId: string | null = current.lineage.parentThreadId;
+    current = parentId === null || hop === 16 ? undefined : byId.get(parentId);
+  }
+  return false;
+}
 
 /**
  * What a subscriber's trims read across every active row. Computed from full shells or from the
@@ -215,8 +236,9 @@ interface ShellTrimFacts {
   /** Only the store's index knows these; shells alone leave it empty. */
   readonly remoteTaskParentIds: ReadonlySet<string>;
   /**
-   * The parent and root of every subagent with children of its own. Snapshots once kept those
-   * subagents, and so the older settled threads above them; these ids keep those threads listed.
+   * The parent and root of every subagent with children of its own, outside delegated branches.
+   * Snapshots once kept those subagents, and so the older settled threads above them; these ids
+   * keep those threads listed.
    */
   readonly nestedSubagentAncestorIds: ReadonlySet<string>;
   /** The newest settled threads of each sidebar folder, which stay listed in their folder. */
@@ -238,7 +260,9 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     if (row.hasRemoteTasks === true) remoteTaskParentIds.add(row.id);
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
-      if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
+      if (row.lineage.parentThreadId && !isDelegatedChild(row)) {
+        subagentParentIds.add(row.lineage.parentThreadId);
+      }
     } else if (
       isListedThreadLineage(row.lineage) &&
       row.settledOverride === "settled" &&
@@ -267,6 +291,7 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
   const counts = new Map<ProjectId, number>();
   const nestedSubagentAncestorIds = new Set<string>();
+  let byId: ReadonlyMap<string, ShellTrimRow> | undefined;
   for (const row of rows) {
     if (
       olderSettledBeforeMs !== undefined &&
@@ -274,7 +299,11 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     ) {
       counts.set(row.projectId, (counts.get(row.projectId) ?? 0) + 1);
     }
-    if (row.lineage.relationshipToParent === "subagent" && subagentParentIds.has(row.id)) {
+    if (
+      row.lineage.relationshipToParent === "subagent" &&
+      subagentParentIds.has(row.id) &&
+      !inDelegatedBranch(row, (byId ??= new Map(rows.map((entry) => [entry.id, entry]))))
+    ) {
       if (row.lineage.parentThreadId) nestedSubagentAncestorIds.add(row.lineage.parentThreadId);
       nestedSubagentAncestorIds.add(row.lineage.rootThreadId);
     }
@@ -322,10 +351,6 @@ function hiddenChildAncestorIds(
   }
   return ancestorIds;
 }
-
-/** A child T3's delegate tool started: clients list it under its parent, finished or not. */
-const isDelegatedChild = (row: { readonly creationSource?: string | undefined }) =>
-  row.creationSource === "mcp";
 
 /** The nearest thread above a subagent that is not one, when these rows hold the whole way up. */
 function listedParentId<Row extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
@@ -378,16 +403,19 @@ function omitOlderSettledShellsWith(
 } {
   const nowMs = DateTime.toEpochMillis(input.now);
   const beforeMs = facts.olderSettledBeforeMs ?? nowMs;
-  // A finished delegated child follows its parent: it neither keeps an older settled parent
-  // listed nor stays when its parent goes.
+  const byId = new Map<string, OrchestrationV2ThreadShell>(
+    input.threads.map((row) => [row.id, row]),
+  );
+  // A finished delegated branch, with the subagents above it, follows the thread that started it:
+  // it neither keeps an older settled thread listed nor stays when that thread goes.
   const liveChainIds = subagentChainIds(
     input.threads,
     (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
   );
+  const delegatedChainIds = subagentChainIds(input.threads, isDelegatedChild);
   const followsParent = (thread: OrchestrationV2ThreadShell) =>
-    thread.lineage.relationshipToParent === "subagent" &&
-    isDelegatedChild(thread) &&
-    !liveChainIds.has(thread.id);
+    !liveChainIds.has(thread.id) &&
+    (delegatedChainIds.has(thread.id) || inDelegatedBranch(thread, byId));
   const ancestorIds = hiddenChildAncestorIds(
     input.threads.filter((thread) => !followsParent(thread)),
   );
@@ -401,9 +429,6 @@ function omitOlderSettledShellsWith(
       facts.nestedSubagentAncestorIds.has(thread.id) ||
       facts.remoteTaskParentIds.has(thread.id) ||
       facts.folderKeptIds.has(thread.id),
-  );
-  const byId = new Map<string, OrchestrationV2ThreadShell>(
-    input.threads.map((row) => [row.id, row]),
   );
   const listedIds = new Set<string>(listed.map((thread) => thread.id));
   const threads = listed.filter((thread) => {

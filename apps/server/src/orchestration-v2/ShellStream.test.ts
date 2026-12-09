@@ -527,6 +527,16 @@ describe("omitOlderSettledShells with delegated children", () => {
       },
     });
 
+  const provider = (id: string, parent: string, root: string) =>
+    top(id, null, {
+      creationSource: "provider",
+      lineage: {
+        parentThreadId: ThreadId.make(parent),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make(root),
+      },
+    });
+
   it("drops a finished delegated child with its parent, and keeps it while its parent stays", () => {
     const newest = Array.from({ length: 25 }, (_, index) => top(`new-${index}`, index / 10));
     const result = omitOlderSettledShells({
@@ -546,6 +556,16 @@ describe("omitOlderSettledShells with delegated children", () => {
         delegated("of-fork", "old-fork", "old"),
         delegated("of-pinned", "old-pinned", "old-pinned"),
         delegated("of-filed", "old-filed", "old-filed"),
+        // Nested, under a provider's subagent, and with a provider's subagent of its own.
+        top("old-lead", 30),
+        delegated("lead-worker", "old-lead", "old-lead"),
+        delegated("lead-helper", "lead-worker", "old-lead"),
+        top("old-agent-lead", 30),
+        provider("agent", "old-agent-lead", "old-agent-lead"),
+        delegated("agent-worker", "agent", "old-agent-lead"),
+        top("old-busy-lead", 30),
+        delegated("busy-worker", "old-busy-lead", "old-busy-lead"),
+        provider("busy-explore", "busy-worker", "old-busy-lead"),
       ],
       snapshotSequence: 7,
       now,

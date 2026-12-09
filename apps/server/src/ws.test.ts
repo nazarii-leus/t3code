@@ -1513,6 +1513,17 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       { ...shell("filed-old", null, null, 60), tags: ["in:Tasks"] },
       // A finished child that T3's delegate tool started stays under its parent.
       { ...shell("delegated", "parent", null), creationSource: "mcp" },
+      // Finished delegated branches go with their older settled parent: nested, under a
+      // provider's subagent, and with a provider's subagent of their own.
+      shell("old-lead", null, null, 70),
+      { ...shell("lead-worker", "old-lead", null), creationSource: "mcp" },
+      { ...shell("lead-helper", "lead-worker", null, null, "old-lead"), creationSource: "mcp" },
+      shell("old-agent-lead", null, null, 80),
+      shell("agent", "old-agent-lead", null),
+      { ...shell("agent-worker", "agent", null, null, "old-agent-lead"), creationSource: "mcp" },
+      shell("old-busy-lead", null, null, 90),
+      { ...shell("busy-worker", "old-busy-lead", null), creationSource: "mcp" },
+      shell("busy-explore", "busy-worker", null, null, "old-busy-lead"),
     ];
     const firstSnapshot = (input: {
       readonly omitIdleSubagents?: boolean;
@@ -1585,6 +1596,14 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         "nested-root",
         "filed-old",
         "delegated",
+        "old-lead",
+        "lead-worker",
+        "lead-helper",
+        "old-agent-lead",
+        "agent",
+        "agent-worker",
+        "old-busy-lead",
+        "busy-worker",
       ],
     );
     // A linked environment's clients nest its task under its parent, so that parent stays: an
@@ -1606,7 +1625,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       ],
     );
     assert.deepEqual(withoutOld?.olderSettled?.counts, [
-      { projectId: ProjectId.make("project"), count: 4 },
+      { projectId: ProjectId.make("project"), count: 7 },
     ]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
