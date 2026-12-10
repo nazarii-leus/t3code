@@ -50,6 +50,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { ThreadPlaceCrumb } from "./ThreadPlaceCrumb";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -315,6 +316,15 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>
+        ) : null}
+        {isServerThread ? (
+          <WorkspaceBreadcrumbItem className="shrink">
+            <ThreadPlaceCrumb
+              environmentId={activeThreadEnvironmentId}
+              threadId={activeThreadId}
+              onOpenThread={onOpenThread}
+            />
+          </WorkspaceBreadcrumbItem>
         ) : null}
         {parentThreadLink ? (
           <>
