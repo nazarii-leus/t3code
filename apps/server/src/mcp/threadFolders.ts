@@ -1,4 +1,5 @@
 import {
+  threadDrawnParentOf,
   removeSidebarFolder,
   renameSidebarFolder,
   renameThreadFolderPath,
@@ -129,3 +130,23 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
       : [];
   return { layout: saved, removed };
 });
+
+/** The threads drawn under `rootId` in its folder, at any depth: they move when it moves. */
+export function drawnDescendantsInFolder<
+  Shell extends Pick<OrchestrationV2ThreadShell, "id" | "tags" | "lineage">,
+>(shells: ReadonlyArray<Shell>, rootId: string, folder: string | null): Shell[] {
+  const ids = new Set<string>([rootId]);
+  const found: Shell[] = [];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const shell of shells) {
+      const parent = threadDrawnParentOf(shell);
+      if (ids.has(shell.id) || parent === null || !ids.has(parent)) continue;
+      if ((threadFolderOf(shell.tags)?.path ?? null) !== folder) continue;
+      ids.add(shell.id);
+      found.push(shell);
+      grew = true;
+    }
+  }
+  return found;
+}

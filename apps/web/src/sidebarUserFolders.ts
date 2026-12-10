@@ -6,7 +6,7 @@ import {
   type SidebarFolderEntry,
   type SidebarFolderSort,
   threadFolderOf,
-  threadParentTagOf,
+  threadDrawnParentOf,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { keepOrder } from "./hooks/useOrderWhileOpen";
@@ -72,11 +72,7 @@ const compareNames = (left: string, right: string) =>
 
 /** A fork or delegated child names its parent in its lineage; a fresh sub-session in a tag. */
 function effectiveParentKey(thread: SidebarFolderThread): string | null {
-  const parentId =
-    thread.lineage.relationshipToParent === "fork" ||
-    thread.lineage.relationshipToParent === "subagent"
-      ? thread.lineage.parentThreadId
-      : threadParentTagOf(thread.source.tags);
+  const parentId = threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage });
   return parentId === null ? null : `${thread.environmentId}:${parentId}`;
 }
 

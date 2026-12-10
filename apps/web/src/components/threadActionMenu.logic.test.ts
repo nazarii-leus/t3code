@@ -71,6 +71,17 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
+  it("offers Make independent for a thread listed under another, after Move to folder", () => {
+    const ids = (canDetach: boolean) =>
+      buildThreadActionMenuItems({
+        ...baseState,
+        folders: { paths: ["Tasks"], current: "Tasks" },
+        canDetach,
+      }).map((item) => item.id);
+    expect(ids(true).slice(0, 3)).toEqual(["new-sub-session", "move-to-folder", "detach"]);
+    expect(ids(false)).not.toContain("detach");
+  });
+
   it("orders the menu by use, with the rare actions under More", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,

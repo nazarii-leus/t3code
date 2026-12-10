@@ -3,6 +3,7 @@ import {
   type ModelSelection,
   type RunId,
   type ThreadId,
+  planThreadDetachTagChanges,
   withThreadFolderTag,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -67,6 +68,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadFolder,
+  detachThread,
   setThreadAutoSettle,
   settleThread,
   snoozeThread,
@@ -372,6 +374,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setFolder: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-folder",
       execute: withShellReceipt(setThreadFolder),
+      scheduler,
+      concurrency,
+    }),
+    detach: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:detach",
+      execute: withShellReceipt(detachThread),
       scheduler,
       concurrency,
     }),
@@ -756,6 +764,20 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       tags: withThreadFolderTag(thread.tags ?? [], input.folder),
     })),
+    detach: optimistic.wrap(commands.detach, (thread, input) => {
+      const changes = planThreadDetachTagChanges({
+        tags: input.currentTags,
+        lineage: { relationshipToParent: input.relationshipToParent },
+      });
+      const removed = new Set(changes.flatMap((change) => (change.tagged ? [] : [change.tag])));
+      return {
+        ...thread,
+        tags: [
+          ...(thread.tags ?? []).filter((tag) => !removed.has(tag)),
+          ...changes.flatMap((change) => (change.tagged ? [change.tag] : [])),
+        ],
+      };
+    }),
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({
       ...thread,

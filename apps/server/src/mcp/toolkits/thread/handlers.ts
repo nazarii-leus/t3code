@@ -1,4 +1,6 @@
 import {
+  planThreadDetachTagChanges,
+  threadDrawnParentOf,
   SIDEBAR_FOLDER_CONTEXT_MAX_CHARS,
   setSidebarFolderAgentContextEdits,
   setSidebarFolderContext,
@@ -54,6 +56,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as McpClientInput from "../../McpClientInput.ts";
 import {
+  drawnDescendantsInFolder,
   editThreadFolder,
   readThreadFolders,
   resolveThreadFolder,
@@ -496,14 +499,50 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       if (input.action === "move" || input.action === "unfile") {
+        const { known, shells } = yield* readThreadFolders(threads);
         const folder =
           input.action === "unfile"
             ? null
-            : yield* resolveThreadFolder(
-                yield* required(input.folder, "folder"),
-                (yield* readThreadFolders(threads)).known,
-              );
-        return yield* setThreadFolder(threads, projection.thread, folder);
+            : yield* resolveThreadFolder(yield* required(input.folder, "folder"), known);
+        // The threads drawn under it in its folder go with it, as a drag in the sidebar takes them.
+        const children = drawnDescendantsInFolder(
+          shells,
+          projection.thread.id,
+          threadFolderOf(projection.thread.tags)?.path ?? null,
+        );
+        const moved = yield* setThreadFolder(threads, projection.thread, folder);
+        yield* Effect.forEach(children, (child) => setThreadFolder(threads, child, folder), {
+          discard: true,
+        });
+        return moved;
+      }
+      if (input.action === "detach") {
+        const thread = projection.thread;
+        if (thread.lineage.relationshipToParent === "subagent") {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "A delegated task is part of its parent's work. Fork it with t3_thread_transfer to go on as its own thread.",
+          });
+        }
+        if (threadDrawnParentOf(thread) === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "This thread is not listed under another one.",
+          });
+        }
+        let sequence = 0;
+        for (const change of planThreadDetachTagChanges(thread)) {
+          sequence = (yield* threads
+            .dispatch({
+              type: "thread.tag.set",
+              commandId: yield* newCommandId(),
+              threadId: thread.id,
+              ...change,
+            })
+            .pipe(Effect.mapError(dispatchFailure))).sequence;
+        }
+        return { sequence };
       }
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       if (input.action === "settle") {

@@ -328,6 +328,9 @@ export function useThreadActions() {
   const reorderPinnedThreadMutation = useOrchestrationCommand(threadEnvironment.reorderPin, {
     reportFailure: false,
   });
+  const detachThreadMutation = useOrchestrationCommand(threadEnvironment.detach, {
+    reportFailure: false,
+  });
   const setThreadFolderMutation = useOrchestrationCommand(threadEnvironment.setFolder, {
     reportFailure: false,
   });
@@ -922,6 +925,20 @@ export function useThreadActions() {
   };
 
   /** Files the thread in `folder` (`Top` or `Top/Sub`), or back under its project for null. */
+  /** Makes a sub-session or fork an ordinary thread in its folder. */
+  const detachThread = async (target: ScopedThreadRef) => {
+    const permissionFailure = threadOperationFailure(target);
+    if (permissionFailure) return permissionFailure;
+    const shell = readThreadShell(target);
+    return detachThreadMutation({
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        currentTags: shell?.source.tags ?? [],
+        relationshipToParent: shell?.lineage.relationshipToParent ?? null,
+      },
+    });
+  };
   const moveThreadToFolder = async (
     target: ScopedThreadRef,
     folder: string | null,
@@ -1173,6 +1190,7 @@ export function useThreadActions() {
     reorderPinnedThread,
     reorderActiveThread,
     moveThreadToFolder,
+    detachThread,
     markThreadUnread,
     setThreadAutoSettle,
     turnThreadIntoProject: (target: ScopedThreadRef) =>

@@ -38,6 +38,7 @@ export type ThreadActionMenuId =
   | "new-sub-session"
   | "new-sub-session:fresh"
   | "new-sub-session:fork"
+  | "detach"
   | MoveToFolderMenuId;
 
 export type MoveToFolderMenuId =
@@ -182,6 +183,8 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Set where the sidebar has folders: the known folders and the thread's own. */
   readonly folders?: { readonly paths: ReadonlyArray<string>; readonly current: string | null };
+  /** A sub-session or fork listed under another thread, which "Make independent" lifts out. */
+  readonly canDetach?: boolean;
   /** Labels of the bound shortcuts, shown beside their items. */
   readonly shortcuts?: Partial<
     Record<"newSubSession" | "moveToFolder" | "pin" | "settle" | "rename", string | null>
@@ -384,6 +387,15 @@ export function buildThreadActionMenuItems(
             ],
           },
           buildMoveToFolderMenuItem(state.folders, resolve, state.shortcuts?.moveToFolder),
+          ...(state.canDetach
+            ? [
+                {
+                  id: "detach" as const,
+                  label: resolve(msg("Make independent")),
+                  icon: "corner-up-left",
+                },
+              ]
+            : []),
         ]
       : []),
     ...(state.supports.pinning

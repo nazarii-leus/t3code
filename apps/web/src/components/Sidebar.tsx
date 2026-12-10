@@ -4,6 +4,7 @@ import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
+  threadDrawnParentOf,
   type EnvironmentId,
   type ScopedProjectRef,
   placeSidebarFolderUnit,
@@ -1328,6 +1329,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     markThreadUnread,
     archiveThread,
     deleteThread,
+    detachThread,
   } = useThreadActions();
   const sidebarFolderLayout = useSidebarFolderLayout();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -3911,6 +3913,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       paths: folderActions.knownPaths,
                       current: threadFolderOf(thread.source.tags)?.path ?? null,
                     },
+                    canDetach:
+                      thread.lineage.relationshipToParent !== "subagent" &&
+                      threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage }) !==
+                        null,
                   }),
               shortcuts: {
                 newSubSession: shortcutLabelForCommand(keybindings, "thread.newSubSession"),
@@ -3979,6 +3985,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "new-sub-session:fork":
             forkThreadUnder(thread);
+            return;
+          case "detach":
+            await detachThread(threadRef);
             return;
           case "new-sub-session":
           case "new-sub-session:fresh":

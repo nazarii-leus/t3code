@@ -42,14 +42,52 @@ export function threadFolderOf(tags: ReadonlyArray<string> | undefined): ThreadF
   return null;
 }
 
+/** Marks a fork made independent: it is no longer drawn under the thread it came from. */
+export const THREAD_INDEPENDENT_TAG = `${THREAD_PARENT_TAG_PREFIX}none`;
+
 export function threadParentTagOf(tags: ReadonlyArray<string> | undefined): string | null {
   for (let index = (tags?.length ?? 0) - 1; index >= 0; index -= 1) {
     const tag = tags![index]!;
+    if (tag === THREAD_INDEPENDENT_TAG) return null;
     if (tag.startsWith(THREAD_PARENT_TAG_PREFIX) && tag.length > THREAD_PARENT_TAG_PREFIX.length) {
       return tag.slice(THREAD_PARENT_TAG_PREFIX.length);
     }
   }
   return null;
+}
+
+/**
+ * The thread a thread is drawn under: a fork's or delegated child's parent in its lineage, else a
+ * sub-session's `parent:` tag; none once it was made independent.
+ */
+export function threadDrawnParentOf(thread: {
+  readonly tags?: ReadonlyArray<string> | undefined;
+  readonly lineage: {
+    readonly relationshipToParent: string | null;
+    readonly parentThreadId: string | null;
+  };
+}): string | null {
+  if (thread.tags?.includes(THREAD_INDEPENDENT_TAG)) return null;
+  return thread.lineage.relationshipToParent === "fork" ||
+    thread.lineage.relationshipToParent === "subagent"
+    ? thread.lineage.parentThreadId
+    : threadParentTagOf(thread.tags);
+}
+
+/** What makes a listed child an ordinary thread: no `parent:` tag, and a fork marked independent. */
+export function planThreadDetachTagChanges(thread: {
+  readonly tags?: ReadonlyArray<string> | undefined;
+  readonly lineage: { readonly relationshipToParent: string | null };
+}): Array<{ readonly tag: string; readonly tagged: boolean }> {
+  return [
+    ...(thread.tags ?? [])
+      .filter((tag) => tag.startsWith(THREAD_PARENT_TAG_PREFIX) && tag !== THREAD_INDEPENDENT_TAG)
+      .map((tag) => ({ tag, tagged: false })),
+    ...(thread.lineage.relationshipToParent === "fork" &&
+    !thread.tags?.includes(THREAD_INDEPENDENT_TAG)
+      ? [{ tag: THREAD_INDEPENDENT_TAG, tagged: true }]
+      : []),
+  ];
 }
 
 /** Adds the new folder tag first, then removes every other folder tag. Empty when nothing changes. */

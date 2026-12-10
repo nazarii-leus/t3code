@@ -434,6 +434,89 @@ it.effect("files a thread with move, adding the new folder before dropping the o
   );
 });
 
+it.effect("moves a thread with the threads listed under it, and makes a child independent", () => {
+  const dispatched: Array<{
+    readonly threadId: string;
+    readonly tag: string;
+    readonly tagged: boolean;
+  }> = [];
+  const shell = (
+    id: string,
+    tags: ReadonlyArray<string>,
+    lineage: { relationshipToParent: "fork" | "subagent" | null; parentThreadId: string | null } = {
+      relationshipToParent: null,
+      parentThreadId: null,
+    },
+  ) => ({
+    ...McpToolAccessTestkit.liveThreadShell(ThreadId.make(id)),
+    tags: [...tags],
+    lineage: { ...lineage, rootThreadId: id },
+  });
+  const shells = [
+    shell(threadId, ["in:Tasks"]),
+    shell("child", ["parent:mcp-core-thread", "in:Tasks"]),
+    shell("grandchild", ["parent:child", "in:Tasks"]),
+    shell("elsewhere", ["parent:mcp-core-thread", "in:Team"]),
+    shell("fork", ["in:Tasks"], { relationshipToParent: "fork", parentThreadId: threadId }),
+    shell("task", ["in:Tasks"], { relationshipToParent: "subagent", parentThreadId: threadId }),
+  ];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const organize = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_thread_organize", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    yield* organize({ action: "move", folder: "Team" });
+    // The thread first, then what is listed under it in its folder; "elsewhere" stays in Team.
+    expect(
+      dispatched.filter(({ tagged }) => tagged).map(({ threadId: id, tag }) => [id, tag]),
+    ).toEqual([
+      [threadId, "in:Team"],
+      ["child", "in:Team"],
+      ["grandchild", "in:Team"],
+      ["fork", "in:Team"],
+      ["task", "in:Team"],
+    ]);
+    dispatched.length = 0;
+    yield* organize({ action: "detach", threadId: "child" });
+    yield* organize({ action: "detach", threadId: "fork" });
+    expect(dispatched.map(({ threadId: id, tag, tagged }) => [id, tag, tagged])).toEqual([
+      ["child", "parent:mcp-core-thread", false],
+      ["fork", "parent:none", true],
+    ]);
+    expect(declaredFailure(yield* organize({ action: "detach", threadId: "task" }))).toMatchObject({
+      code: "invalid_request",
+    });
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(shells.find((entry) => entry.id === id) ?? shell(id, [])),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(
+                  shells.find((entry) => entry.id === id) ?? shell(id, []),
+                ),
+              ),
+            getShellSnapshot: () => Effect.succeed({ threads: shells } as never),
+            dispatch: (command) => {
+              dispatched.push(command as never);
+              return Effect.succeed({ sequence: 1 } as never);
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("renames a folder for agents by retagging its threads and saving the layout", () => {
   const dispatched: Array<{
     readonly threadId: string;

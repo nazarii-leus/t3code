@@ -39,7 +39,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, mark unread, or file a thread in a sidebar folder. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `move` needs `folder` (`Top` or `Top/Sub`); `unfile` puts it back under its project. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+    "Pin, snooze, settle, archive, mark unread, or file a thread in a sidebar folder. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `move` needs `folder` (`Top` or `Top/Sub`) and takes the threads listed under it; `unfile` puts it back under its project; `detach` makes a sub-session or fork an ordinary thread. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -55,6 +55,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "mark_unread",
       "move",
       "unfile",
+      "detach",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
     folder: Schema.optional(Schema.String),

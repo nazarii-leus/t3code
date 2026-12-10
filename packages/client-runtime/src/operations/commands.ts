@@ -33,6 +33,7 @@ import {
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
+  planThreadDetachTagChanges,
   planThreadFolderTagChanges,
 } from "@t3tools/contracts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -723,6 +724,30 @@ export const setThreadFolder = Effect.fn("EnvironmentCommands.setThreadFolder")(
 ) {
   let last: { readonly sequence: number } | null = null;
   for (const change of planThreadFolderTagChanges(input.currentTags, input.folder)) {
+    last = yield* dispatch({
+      type: "thread.tag.set",
+      commandId: yield* allocateCommandId({}),
+      threadId: input.threadId,
+      ...change,
+    });
+  }
+  return last ?? { sequence: 0 };
+});
+
+export interface DetachThreadInput extends ThreadCommandInput {
+  readonly currentTags: ReadonlyArray<string>;
+  readonly relationshipToParent: string | null;
+}
+
+/** Makes a listed child an ordinary thread, as `t3_thread_organize` `detach` does. */
+export const detachThread = Effect.fn("EnvironmentCommands.detachThread")(function* (
+  input: DetachThreadInput,
+) {
+  let last: { readonly sequence: number } | null = null;
+  for (const change of planThreadDetachTagChanges({
+    tags: input.currentTags,
+    lineage: { relationshipToParent: input.relationshipToParent },
+  })) {
     last = yield* dispatch({
       type: "thread.tag.set",
       commandId: yield* allocateCommandId({}),
