@@ -132,6 +132,7 @@ const provideNotes = (
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: (threadId) => Effect.sync(() => shells.get(threadId) ?? null),
+        listActiveShellIndex: () => Effect.sync(() => [...shells.values()] as never),
       }),
     ),
   );
@@ -165,6 +166,36 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect(
+  "tells a parent which of its sub-sessions wait for the user, and only while they do",
+  () => {
+    const asking = {
+      ...shell("sub", ["parent:lead"]),
+      pendingRuntimeRequest: { kind: "user_input" },
+    };
+    const shells = new Map<string, OrchestrationV2ThreadShell>([
+      ["lead", shell("lead", [])],
+      ["sub", asking as unknown as OrchestrationV2ThreadShell],
+      [
+        "fork",
+        {
+          ...asking,
+          id: "fork",
+          lineage: { relationshipToParent: "fork", parentThreadId: "lead" },
+        } as never,
+      ],
+    ]);
+    return Effect.gen(function* () {
+      expect(yield* noteOf("lead")).toContain(
+        'Your sub-session "Title of sub" (sub) waits for the user\'s answer to its question; leave it to them.',
+      );
+      expect(yield* noteOf("lead")).not.toContain("(fork)");
+      shells.set("sub", shell("sub", ["parent:lead"]));
+      expect(yield* noteOf("lead")).not.toContain("waits for the user");
+    }).pipe(Effect.provide(provideNotes(shells, [])));
+  },
 );
 
 it.effect("tells a thread it has no folder once the machine's last folder is gone", () => {

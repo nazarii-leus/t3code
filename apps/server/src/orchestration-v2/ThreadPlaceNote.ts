@@ -41,9 +41,14 @@ export function threadPlaceNote(input: {
   readonly parent: { readonly id: string; readonly title: string } | null;
   /** The titles of the threads whose agents wrote a context, where they still exist. */
   readonly authors?: ReadonlyMap<string, string> | undefined;
+  /** Its sub-sessions that wait for the user's answer, which is not this thread's to give. */
+  readonly waitingChildren?: ReadonlyArray<{ readonly id: string; readonly title: string }>;
 }): string | null {
   const { folder } = input;
-  if (folder === null && input.parent === null && !input.tellNone) return null;
+  const waiting = input.waitingChildren ?? [];
+  if (folder === null && input.parent === null && waiting.length === 0 && !input.tellNone) {
+    return null;
+  }
   const label = (path: string) => path.replaceAll("/", " / ");
   const describe = (projectId: string) => {
     const project = input.projectOf(projectId);
@@ -62,6 +67,11 @@ export function threadPlaceNote(input: {
   if (input.parent !== null) {
     lines.push(
       `Sub-session of: thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). Your final answer to its messages goes back to it.`,
+    );
+  }
+  for (const child of waiting) {
+    lines.push(
+      `Your sub-session ${JSON.stringify(child.title)} (${child.id}) waits for the user's answer to its question; leave it to them.`,
     );
   }
   const contexts = folder === null ? [] : sidebarFolderContexts(input.layout, folder);
@@ -153,8 +163,30 @@ export const layerOverAppNotes = Layer.effect(
         const shell = yield* projections.getThreadShell(ThreadId.make(by));
         if (shell !== null) authors.set(by, shell.title);
       }
+      // Its own sub-sessions that ask the user; a failed lookup only leaves them out.
+      const waitingChildren = yield* projections.listActiveShellIndex().pipe(
+        Effect.flatMap((index) =>
+          Effect.forEach(
+            index.filter((entry) => subSessionParentOf(entry) === thread.id),
+            (entry) => projections.getThreadShell(entry.id),
+          ),
+        ),
+        Effect.map((children) =>
+          children.flatMap((child) => {
+            const kind = child?.pendingRuntimeRequest?.kind;
+            return child === null ||
+              child === undefined ||
+              kind === undefined ||
+              kind === "auth_refresh"
+              ? []
+              : [{ id: child.id, title: child.title }];
+          }),
+        ),
+        Effect.catchCause(() => Effect.succeed([])),
+      );
       const text = threadPlaceNote({
         folder,
+        waitingChildren,
         authors,
         projectId: thread.projectId,
         layout,

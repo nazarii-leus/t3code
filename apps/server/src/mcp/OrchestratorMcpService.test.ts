@@ -2795,6 +2795,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual((yield* orchestrator.getThreadProjection(child.threadId)).thread.tags, [
             "in:Team",
           ]);
+          assert.deepEqual(child.placement, { folder: "Team" });
           const unfiled = yield* service.createThreads(scope, {
             threads: [{ ...request.threads[0]!, folder: null }],
             clientRequestId: "unfiled",
@@ -2803,6 +2804,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             (yield* orchestrator.getThreadProjection(unfiled.threads[0]!.threadId)).thread.tags,
             undefined,
           );
+          assert.deepEqual(unfiled.threads[0]!.placement, { folder: null });
 
           // The creation receipt exists, but this prompt has not been accepted yet.
           const withPrompt = {

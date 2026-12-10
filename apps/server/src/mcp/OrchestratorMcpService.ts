@@ -133,6 +133,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { recordReplyRequest } from "../orchestration-v2/ReplyRequests.ts";
 import { readThreadFolders, resolveThreadFolder, threadCreationTags } from "./threadFolders.ts";
 import {
   clientModeCeiling,
@@ -1574,6 +1575,15 @@ const make = Effect.gen(function* () {
     );
   });
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  // A question or approval only the user answers holds what is sent behind it.
+  const receiverWaitsForUser = (threadId: ThreadId) =>
+    threadManagement.getThreadShell(threadId).pipe(
+      Effect.map((shell) => {
+        const kind = shell?.pendingRuntimeRequest?.kind;
+        return kind !== undefined && kind !== "auth_refresh";
+      }),
+      Effect.orElseSucceed(() => false),
+    );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -3708,13 +3718,14 @@ const make = Effect.gen(function* () {
                 index,
               });
               // These threads share this checkout, so they keep its project; only the folder moves.
+              const placedFolder =
+                typeof request.folder === "string"
+                  ? yield* resolveThreadFolder(request.folder, folders?.known ?? [])
+                  : request.folder === null
+                    ? null
+                    : callerFolder;
               const tags = yield* threadCreationTags({
-                folder:
-                  typeof request.folder === "string"
-                    ? yield* resolveThreadFolder(request.folder, folders?.known ?? [])
-                    : request.folder === null
-                      ? null
-                      : callerFolder,
+                folder: placedFolder,
                 parent: request.parent,
                 caller: parent.thread,
               });
@@ -3867,6 +3878,7 @@ const make = Effect.gen(function* () {
                 creationSource: projection.thread.creationSource,
                 providerInstanceId: resolvedModelSelection.instanceId,
                 model: resolvedModelSelection.model,
+                placement: { folder: placedFolder },
               } satisfies OrchestratorMcpCreatedThread;
             }),
           { concurrency: 1 },
@@ -4147,6 +4159,15 @@ const make = Effect.gen(function* () {
           );
         }
       }
+      // Kept before the send: the answer can come before this call returns.
+      if (input.reply !== undefined && parent !== undefined) {
+        yield* recordReplyRequest({
+          messageId,
+          receiver: target.thread.id,
+          sender: parent.thread.id,
+          reply: input.reply,
+        });
+      }
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -4188,6 +4209,7 @@ const make = Effect.gen(function* () {
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: result.run.status,
         delivery: result.delivery,
+        ...((yield* receiverWaitsForUser(target.thread.id)) ? { receiverWaitsForUser: true } : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

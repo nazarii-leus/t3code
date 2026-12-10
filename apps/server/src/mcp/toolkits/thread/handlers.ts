@@ -1,4 +1,5 @@
 import {
+  ProjectId,
   drawnDescendantsInFolder,
   effectiveThreadFolder,
   subSessionParentOf,
@@ -31,6 +32,8 @@ import {
   upsertSidebarFolder,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as ThreadWorkspace from "../../../project/ThreadWorkspaceService.ts";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
@@ -131,6 +134,25 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
           : `The user-input request is no longer pending (${request.status}).`,
     });
   return { ...context, request, item };
+});
+/** An open project by its id or exact title, else a refusal that lists the open ones. */
+const openProjectNamed = Effect.fn("mcp.openProjectNamed")(function* (named: string) {
+  const open = (yield* Project.ProjectService.pipe(
+    Effect.flatMap((projects) => projects.snapshot),
+    Effect.mapError(unavailable),
+  )).projects.filter((entry) => entry.deletedAt === null && entry.archivedAt == null);
+  const byId = open.find((entry) => entry.id === named);
+  const byTitle = open.filter((entry) => entry.title === named);
+  if (byId === undefined && byTitle.length !== 1) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        byTitle.length > 1
+          ? `${byTitle.length} open projects are titled "${named}"; pass the project's id.`
+          : `No open project is "${named}". Open projects: ${open.map((entry) => entry.title).join(", ")}.`,
+    });
+  }
+  return (byId ?? byTitle[0]!).id;
 });
 /** A field the chosen action needs. `null` counts as given, as in `beforeRunId: null`. */
 const required = <A>(value: A | undefined, name: string) =>
@@ -540,6 +562,23 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         });
         return moved;
       }
+      if (input.action === "move_project") {
+        const projectId = yield* openProjectNamed(yield* required(input.project, "project"));
+        const workspaces = yield* Effect.serviceOption(ThreadWorkspace.ThreadWorkspaceService);
+        if (Option.isNone(workspaces)) return yield* unavailable();
+        yield* workspaces.value
+          .moveWorkspace({
+            threadId: projection.thread.id,
+            target: { type: "project", projectId: ProjectId.make(projectId) },
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+            ),
+          );
+        return { sequence: 0 };
+      }
       if (input.action === "detach") {
         const thread = projection.thread;
         if (thread.lineage.relationshipToParent === "subagent") {
@@ -820,23 +859,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         case "set_project": {
           const target = yield* existing();
           const named = yield* required(input.project, "project");
-          let project: string | null = null;
-          if (named !== "none") {
-            const open = (yield* Project.ProjectService.pipe(
-              Effect.flatMap((projects) => projects.snapshot),
-              Effect.mapError(unavailable),
-            )).projects.filter((entry) => entry.deletedAt === null && entry.archivedAt == null);
-            const byId = open.find((entry) => entry.id === named);
-            const byTitle = open.filter((entry) => entry.title === named);
-            if (byId === undefined && byTitle.length !== 1) {
-              return yield* refuse(
-                byTitle.length > 1
-                  ? `${byTitle.length} open projects are titled "${named}"; pass the project's id.`
-                  : `No open project is "${named}". Open projects: ${open.map((entry) => entry.title).join(", ")}.`,
-              );
-            }
-            project = (byId ?? byTitle[0]!).id;
-          }
+          const project = named === "none" ? null : yield* openProjectNamed(named);
           edit = (current) => setSidebarFolderProject(current, target, project);
           break;
         }

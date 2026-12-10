@@ -65,6 +65,7 @@ import {
 } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
+import { recordReplyRequest } from "../../../orchestration-v2/ReplyRequests.ts";
 import { readThreadFolders, resolveThreadFolder, threadCreationTags } from "../../threadFolders.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
@@ -554,6 +555,14 @@ const launchesThread = McpToolAccess.startsThreads(
         parent: input.parent,
         caller,
       });
+      if (input.reply !== undefined && caller !== undefined && input.message?.trim()) {
+        yield* recordReplyRequest({
+          messageId,
+          receiver: threadId,
+          sender: caller.id,
+          reply: input.reply,
+        });
+      }
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,

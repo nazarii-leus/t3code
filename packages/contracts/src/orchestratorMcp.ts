@@ -283,6 +283,11 @@ export const OrchestratorMcpThreadFolder = Schema.NullOr(Schema.String).annotate
     "Sidebar folder, `Top` or `Top/Sub`, up to four levels, reusing an existing spelling. Omit for yours; null for none.",
 });
 
+export const OrchestratorMcpThreadReply = Schema.Boolean.annotate({
+  description:
+    "Get the receiver's final answer to this message back in your thread, once. Default: on for your own sub-session, off otherwise.",
+});
+
 export const OrchestratorMcpThreadParent = Schema.Literal("self").annotate({
   description: "List it under your thread in the sidebar, in your folder unless `folder` is set.",
 });
@@ -325,6 +330,8 @@ export const OrchestratorMcpCreatedThread = Schema.Struct({
   creationSource: OrchestrationV2CreationSource,
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
+  /** Its sidebar folder; these threads share the caller's checkout, so they keep its project. */
+  placement: Schema.optional(Schema.Struct({ folder: Schema.NullOr(Schema.String) })),
 });
 export type OrchestratorMcpCreatedThread = typeof OrchestratorMcpCreatedThread.Type;
 
@@ -593,6 +600,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
         "JSON Schema for a result the turn must return as data, read back as `output` from `t3_thread_wait`. Never steers.",
     }),
   ),
+  reply: Schema.optional(OrchestratorMcpThreadReply),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
@@ -605,6 +613,8 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  /** The receiver waits for the user's answer, so the message is read after it. */
+  receiverWaitsForUser: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 

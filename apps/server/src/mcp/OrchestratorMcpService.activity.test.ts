@@ -15,17 +15,20 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "vite-plus/test";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -792,6 +795,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
 
 it("readThread and sendToThread reach threads in other projects", async () => {
   let parentShell: OrchestrationV2ThreadShell | null = null;
+  let foreignAsks = false;
   let parentRuns: ReadonlyArray<unknown> = [
     makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
   ];
@@ -865,7 +869,10 @@ it("readThread and sendToThread reach threads in other projects", async () => {
           getThreadShell: (threadId) =>
             Effect.succeed(
               threadId === foreignThreadId
-                ? (foreignProjection(threadId).thread as unknown as OrchestrationV2ThreadShell)
+                ? ({
+                    ...foreignProjection(threadId).thread,
+                    pendingRuntimeRequest: foreignAsks ? { kind: "user_input" } : null,
+                  } as unknown as OrchestrationV2ThreadShell)
                 : threadId === parentThreadId
                   ? parentShell
                   : null,
@@ -928,11 +935,32 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     expect(foreign.thread.projectId).toBe(foreignProjectId);
     expect(foreign.items.map((item) => item.text)).toEqual(["Foreign thread said hello"]);
 
-    const sent = yield* service.sendToThread(makeScope(), {
-      threadId: foreignThreadId,
-      message: "hi",
-    });
+    // The sender's wish for the answer is kept in the state folder before the message goes.
+    const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
+    const stateDir = yield* fs.makeTempDirectory({ prefix: "t3-reply-" });
+    const sent = yield* service
+      .sendToThread(makeScope(), { threadId: foreignThreadId, message: "hi", reply: true })
+      .pipe(
+        Effect.provide(
+          ServerConfig.layerTest(process.cwd(), stateDir).pipe(
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      );
     expect(sent.threadId).toBe(foreignThreadId);
+    expect(sent.receiverWaitsForUser).toBeUndefined();
+    const recorded = (yield* fs.readDirectory(stateDir, { recursive: true })).find((file) =>
+      file.endsWith("reply-requests.jsonl"),
+    );
+    expect(yield* fs.readFileString(`${stateDir}/${recorded}`)).toBe(
+      `{"messageId":"${sent.messageId}","receiver":"${foreignThreadId}","sender":"${parentThreadId}","reply":true}\n`,
+    );
+    foreignAsks = true;
+    expect(
+      (yield* service.sendToThread(makeScope(), { threadId: foreignThreadId, message: "and?" }))
+        .receiverWaitsForUser,
+    ).toBe(true);
+    foreignAsks = false;
 
     parentRuns = [];
     yield* service.readThread(makeScope(), { threadId: foreignThreadId });

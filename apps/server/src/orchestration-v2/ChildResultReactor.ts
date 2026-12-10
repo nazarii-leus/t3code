@@ -22,6 +22,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { makeReplyRequestReader } from "./ReplyRequests.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
 const RESULT_MAX_CHARS = 4_000;
@@ -31,10 +32,9 @@ const ENDED = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const LIVE = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 
 /**
- * Brings a child session's answer back to its parent: each turn of the child that read a message
- * from the parent, with the turns the app woke the child for right after it (a continuation after
- * a restart, a grandchild's result), ends in one card for the parent, after the parent's own
- * current turn. Delegated tasks have their own wake.
+ * Brings an answer back to whoever asked: a turn that read a message from a session's parent, or
+ * from a thread that asked for a reply, with the app's wakes right after it, ends in one card for
+ * that thread. A parent that sent `reply: false` gets none; delegated tasks have their own wake.
  */
 export class ChildResultReactor extends Context.Service<
   ChildResultReactor,
@@ -51,6 +51,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const readReplyRequests = makeReplyRequestReader(fs, path, config.stateDir);
 
   /**
    * Sends the card this ended turn owes, or returns the turn a restart may still continue;
@@ -63,22 +64,30 @@ const make = Effect.gen(function* () {
     if (event.type !== "run.updated" || !ENDED.has(event.payload.status)) return null;
     // Most finished turns are not a child's: the thread says so before history is read.
     const thread = yield* projections.findThread(event.threadId);
-    const parentId = thread === null ? null : subSessionParentOf(thread);
-    if (thread === null || parentId === null) return null;
+    if (thread === null) return null;
+    const parentId = subSessionParentOf(thread);
+    const replies = yield* readReplyRequests;
+    if (parentId === null && !replies.receivers.has(thread.id)) return null;
     const { runs, messages } = yield* projections.getThreadRecords(event.threadId, [
       "runs",
       "messages",
     ]);
     const ended = runs.find((run) => run.id === event.payload.id);
     if (ended === undefined) return null;
-    // A message steered into a turn, or promoted to one, belongs to the turn that read it.
-    const readsParent = (run: OrchestrationV2Run) =>
-      messages.some(
-        (message) =>
-          message.role === "user" &&
-          message.runId === run.id &&
-          message.senderThreadId === parentId,
-      );
+    // Who wants the answer of this turn: the sender that asked for it, else the parent unless it
+    // declined. A message steered into a turn, or promoted to one, belongs to the turn that read it.
+    const requesterOf = (run: OrchestrationV2Run): string | null => {
+      for (const message of messages) {
+        if (message.role !== "user" || message.runId !== run.id) continue;
+        const request = replies.byMessage.get(message.id);
+        if (request?.reply === true) return request.sender;
+        if (request === undefined && parentId !== null && message.senderThreadId === parentId) {
+          return parentId;
+        }
+      }
+      return null;
+    };
+    const readsParent = (run: OrchestrationV2Run) => requesterOf(run) !== null;
     // A pull request the child watches is its own business; other wakes go on with its work.
     const wokenByApp = (run: OrchestrationV2Run) => {
       const message = messages.find((entry) => entry.id === run.userMessageId);
@@ -117,14 +126,16 @@ const make = Effect.gen(function* () {
         (result.status === "failed" && result.restartContinuationOfRunId !== undefined);
       if (mayContinue && !decided) return result;
     }
-    const parent = yield* projections.findThread(ThreadId.make(parentId));
+    const requester = requesterOf(work[0])!;
+    const parent = yield* projections.findThread(ThreadId.make(requester));
     if (parent === null || parent.archivedAt !== null || parent.deletedAt !== null) return null;
     const answer =
       messages
         .filter((message) => message.role === "assistant" && message.runId === result.id)
         .at(-1)
         ?.text.trim() ?? "";
-    const name = `sub-session "${thread.title.replaceAll('"', "'")}" (${thread.id})`;
+    const kind = requester === parentId ? "sub-session" : "thread";
+    const name = `${kind} "${thread.title.replaceAll('"', "'")}" (${thread.id})`;
     // Keyed by the turn that answered, so a replayed or later event never sends it twice.
     const key = `${thread.id}:${result.id}`;
     yield* engine.dispatch({
@@ -155,7 +166,8 @@ const make = Effect.gen(function* () {
             : result.status === "failed"
               ? "failed"
               : "cancelled",
-        summary: `Result from ${thread.title}`,
+        summary:
+          requester === parentId ? `Result from ${thread.title}` : `Reply from ${thread.title}`,
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },

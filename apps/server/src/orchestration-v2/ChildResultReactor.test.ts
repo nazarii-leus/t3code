@@ -11,6 +11,7 @@ import { expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import { ChildResultReactor, layer } from "./ChildResultReactor.ts";
+import { recordReplyRequest } from "./ReplyRequests.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -93,6 +94,8 @@ const harness = (
     stateDir?: string;
     /** Dispatches that fail before one goes through. */
     failures?: number;
+    /** The thread's tags, a sub-session of `lead` unless given. */
+    tags?: ReadonlyArray<string>;
   } = {},
 ) => {
   const dispatched: Array<Record<string, unknown>> = [];
@@ -103,12 +106,13 @@ const harness = (
   const thread = {
     id: "child",
     title: "Codeword hunt",
-    tags: ["parent:lead", "in:Tasks"],
+    tags: options.tags ?? ["parent:lead", "in:Tasks"],
     lineage: { relationshipToParent: null, parentThreadId: null },
     archivedAt: null,
     deletedAt: options.deleted === true ? "2026-12-10T00:00:00.000Z" : null,
   };
   const lead = { id: "lead", tags: [], archivedAt: null, deletedAt: null };
+  const peer = { id: "peer", tags: [], archivedAt: null, deletedAt: null };
   const event = (id: string, status: string) =>
     ({ type: "run.updated", threadId: "child", runId: id, payload: { id, status } }) as never;
   const provided = layer.pipe(
@@ -162,18 +166,24 @@ const harness = (
           Effect.succeed(
             (threadId === "child" && options.deleted !== true ? thread : null) as never,
           ),
-        findThread: (threadId) => Effect.succeed((threadId === "child" ? thread : lead) as never),
+        findThread: (threadId) =>
+          Effect.succeed(
+            (threadId === "child" ? thread : threadId === "peer" ? peer : lead) as never,
+          ),
         getThreadRecords: (threadId) =>
           Effect.succeed(
             (threadId === "child" ? { thread, runs, messages } : { thread: lead }) as never,
           ),
       }),
     ),
-    Layer.provide(
+    Layer.provideMerge(
       ServerConfig.layerTest(process.cwd(), options.stateDir ?? { prefix: "t3-child-result-" }),
     ),
     Layer.provideMerge(NodeServices.layer),
   );
+  /** Records a sender's wish as t3_thread_send does. */
+  const asked = (request: { messageId: string; sender: string; reply: boolean }) =>
+    recordReplyRequest({ receiver: "child", ...request }).pipe(Effect.provide(provided));
   const ended = (id: string, status: string) =>
     Effect.gen(function* () {
       const reactor = yield* ChildResultReactor;
@@ -191,7 +201,7 @@ const harness = (
       yield* TestClock.adjust("1 minute");
       yield* Fiber.join(handling);
     }).pipe(Effect.provide(provided));
-  return { dispatched, streamedFrom, ended, endedAfterWaiting, follow };
+  return { dispatched, streamedFrom, asked, ended, endedAfterWaiting, follow };
 };
 const cards = (dispatched: ReadonlyArray<Record<string, unknown>>) =>
   dispatched.map((command) => [command.commandId, command.text]);
@@ -533,5 +543,53 @@ it.effect("keeps its place before a turn whose continuation is not decided when 
     expect(cards(next.dispatched)).toEqual([
       ["server:child-result:child:r1", expect.stringContaining("message: cancelled.")],
     ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const fromPeer = (id: string, runId: string): Message => ({
+  ...fromLead(id, runId),
+  senderThreadId: "peer",
+});
+
+it.effect("answers a thread that asked for a reply, once, and nobody who did not", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
+    const runs = [run("r1", "completed"), run("r2", "completed")];
+    const messages = [
+      fromPeer("m1", "r1"),
+      answer("r1", "Codeword HERON."),
+      fromPeer("m2", "r2"),
+      answer("r2", "Not asked."),
+    ];
+    const { dispatched, asked, ended } = harness(runs, messages, { tags: [], stateDir });
+    yield* asked({ messageId: "m1", sender: "peer", reply: true });
+    yield* ended("r1", "completed");
+    yield* ended("r2", "completed");
+    expect(dispatched.map((command) => [command.threadId, command.text])).toEqual([
+      [
+        "peer",
+        '[T3 Code: thread "Codeword hunt" (child) finished the turn that read your message: completed.]\n\nCodeword HERON.',
+      ],
+    ]);
+    expect(dispatched[0]).toMatchObject({
+      commandId: "server:child-result:child:r1",
+      notification: { summary: "Reply from Codeword hunt" },
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("sends a parent nothing for a message it sent with reply: false", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
+    const { dispatched, asked, ended } = harness(
+      [run("r1", "completed")],
+      [fromLead("m1", "r1"), answer("r1", "Done.")],
+      { stateDir },
+    );
+    yield* asked({ messageId: "m1", sender: "lead", reply: false });
+    yield* ended("r1", "completed");
+    expect(dispatched).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

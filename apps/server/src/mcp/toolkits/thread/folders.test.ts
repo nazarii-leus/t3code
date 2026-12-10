@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { it } from "@effect/vitest";
 import {
   EnvironmentId,
+  ProjectId,
   type OrchestrationV2ThreadShell,
   ProviderInstanceId,
   type SidebarFolderEntry,
@@ -14,6 +15,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { expect } from "vite-plus/test";
 
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ThreadWorkspace from "../../../project/ThreadWorkspaceService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -34,6 +36,9 @@ const machine = (input: {
   readonly folders: ReadonlyArray<SidebarFolderEntry>;
   /** What the person does with an approval card, and what happens while it is open. */
   readonly answer?: (message: string) => Effect.Effect<"accept" | "decline">;
+  /** Moves of a thread to another project, and the refusal to give instead. */
+  readonly moves?: Array<{ threadId: string; projectId: string }>;
+  readonly moveRefusal?: string;
 }) => {
   const asked: string[] = [];
   let onDispatch: Effect.Effect<unknown> = Effect.void;
@@ -103,7 +108,31 @@ const machine = (input: {
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
     ),
-    Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+    Layer.provide(
+      Layer.mock(ProjectService.ProjectService)({
+        snapshot: Effect.succeed({
+          projects: [
+            { id: "project:acme", title: "Acme", deletedAt: null, archivedAt: null },
+            { id: "project:old", title: "Old", deletedAt: null, archivedAt: "2026-12-01" },
+          ],
+        } as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(ThreadWorkspace.ThreadWorkspaceService, {
+        moveWorkspace: ({ threadId, target }) =>
+          input.moveRefusal !== undefined
+            ? Effect.fail(new ThreadWorkspace.ThreadWorkspaceError({ reason: input.moveRefusal }))
+            : Effect.sync(() => {
+                input.moves?.push({
+                  threadId,
+                  projectId: target.type === "project" ? target.projectId : "",
+                });
+                return { projectId: ProjectId.make("project:acme"), cwd: "/acme" };
+              }),
+        promote: () => Effect.die("unused"),
+      }),
+    ),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(NodeCrypto.layer),
     Layer.provide(
@@ -316,5 +345,41 @@ it.effect("detaches a sub-session for its parent, but not while it waits on the 
     threads[1]!.asks = false;
     yield* call("t3_thread_organize", detach);
     expect(threads[1]!.tags).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("moves a thread to another open project for an agent, as the menu does", () => {
+  const moves: Array<{ threadId: string; projectId: string }> = [];
+  const { call, layer } = machine({
+    threads: [
+      { id: "lead", tags: [] },
+      { id: "one", tags: [] },
+    ],
+    folders: [],
+    moves,
+  });
+  return Effect.gen(function* () {
+    yield* call("t3_thread_organize", { action: "move_project", threadId: "one", project: "Acme" });
+    expect(moves).toEqual([{ threadId: "one", projectId: "project:acme" }]);
+    expect(
+      yield* call("t3_thread_organize", {
+        action: "move_project",
+        threadId: "one",
+        project: "Old",
+      }),
+    ).toEqual({ refused: 'No open project is "Old". Open projects: Acme.' });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("says why a thread cannot move to another project", () => {
+  const { call, layer } = machine({
+    threads: [{ id: "lead", tags: [] }],
+    folders: [],
+    moveRefusal: "Finish or stop the thread's current work before moving it.",
+  });
+  return Effect.gen(function* () {
+    expect(yield* call("t3_thread_organize", { action: "move_project", project: "Acme" })).toEqual({
+      refused: "Finish or stop the thread's current work before moving it.",
+    });
   }).pipe(Effect.provide(layer));
 });
