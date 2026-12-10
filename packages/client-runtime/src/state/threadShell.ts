@@ -9,6 +9,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  threadParentTagOf,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
@@ -232,6 +233,15 @@ export function pendingSubagentRequestsByThread(
       if (parentId !== null && request !== null && requests.get(parentId) !== "approval") {
         requests.set(parentId, request);
       }
+      continue;
+    }
+    // A sub-session is the user's own session: its approvals and questions show on its parent's row.
+    const subSessionParent =
+      child.lineage.relationshipToParent === null ? threadParentTagOf(child.tags) : null;
+    if (subSessionParent !== null) {
+      const request = requestOf(child);
+      const parent = subSessionParent as ThreadId;
+      if (request !== null && requests.get(parent) !== "approval") requests.set(parent, request);
       continue;
     }
     if (child.lineage.relationshipToParent !== "subagent") continue;

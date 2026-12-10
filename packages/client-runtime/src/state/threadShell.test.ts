@@ -21,7 +21,11 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
-import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import {
+  childThreadInputsTitle,
+  createEnvironmentThreadShellAtoms,
+  pendingSubagentRequestsByThread,
+} from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
@@ -903,6 +907,30 @@ describe("v2 thread shell lists", () => {
       for (const unmount of dispose) unmount();
       harness.registry.dispose();
     }
+  });
+});
+
+describe("pendingSubagentRequestsByThread", () => {
+  it("shows a sub-session's approvals and questions on its parent's row: they are the user's", () => {
+    const parent = { ...v2ThreadShell, id: ThreadId.make("lead") };
+    const asking = (kind: "command" | "user_input") => ({
+      ...v2ThreadShell,
+      id: ThreadId.make("sub"),
+      tags: ["parent:lead", "in:Tasks"],
+      pendingRuntimeRequest: { id: RuntimeRequestId.make("q"), kind, createdAt: v2Now },
+    });
+    expect(pendingSubagentRequestsByThread([parent, asking("user_input")]).get(parent.id)).toBe(
+      "user_input",
+    );
+    expect(pendingSubagentRequestsByThread([parent, asking("command")]).get(parent.id)).toBe(
+      "approval",
+    );
+    expect(
+      pendingSubagentRequestsByThread([
+        parent,
+        { ...asking("user_input"), tags: ["parent:none", "in:Tasks"] },
+      ]).size,
+    ).toBe(0);
   });
 });
 

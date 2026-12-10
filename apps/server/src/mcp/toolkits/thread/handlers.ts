@@ -1,4 +1,5 @@
 import {
+  threadParentTagOf,
   planThreadDetachTagChanges,
   threadDrawnParentOf,
   SIDEBAR_FOLDER_CONTEXT_MAX_CHARS,
@@ -368,6 +369,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
+        // A sub-session is the user's own session: its questions are theirs, not its parent's.
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (
+          scope.thread !== undefined &&
+          threadParentTagOf(projection.thread.tags) === scope.thread.threadId
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "This sub-session's question is for the user, who sees it on your row too. Leave it to them.",
+          });
+        }
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",
