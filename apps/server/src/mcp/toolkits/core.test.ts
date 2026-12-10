@@ -498,11 +498,11 @@ it.effect("moves a thread with the threads listed under it, and makes a child in
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) =>
-              Effect.succeed(shells.find((entry) => entry.id === id) ?? shell(id, [])),
+              Effect.succeed((shells.find((entry) => entry.id === id) ?? shell(id, [])) as never),
             getProjectThreadRecords: ({ threadId: id }) =>
               Effect.succeed(
                 McpToolAccessTestkit.idleThreadProjection(
-                  shells.find((entry) => entry.id === id) ?? shell(id, []),
+                  (shells.find((entry) => entry.id === id) ?? shell(id, [])) as never,
                 ),
               ),
             getShellSnapshot: () => Effect.succeed({ threads: shells } as never),
