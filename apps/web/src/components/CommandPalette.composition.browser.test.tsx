@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -40,6 +40,7 @@ const scopes = vi.hoisted(() => ({
   waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
   projects: [] as ReadonlyArray<EnvironmentProject>,
   threads: [] as ReadonlyArray<ReturnType<typeof makeThreadFixture>>,
+  sidebarFolders: [] as ReadonlyArray<{ readonly path: string; readonly project?: string }>,
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
   scopes.denied = deniedScope;
@@ -74,6 +75,8 @@ vi.mock("../hooks/useSettings", async (original) => ({
   ...(await original<typeof import("../hooks/useSettings")>()),
   useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useUpdateEnvironmentSettings: () => () => undefined,
+  usePrimarySettings: <T,>(select: (settings: typeof DEFAULT_SERVER_SETTINGS) => T) =>
+    select({ ...DEFAULT_SERVER_SETTINGS, sidebarFolders: scopes.sidebarFolders }),
 }));
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({
@@ -269,8 +272,14 @@ it("starts a folder's thread in an archived project added again from its path", 
   // With every project archived the picker offers only Add project. The project's latest thread
   // is open; a thread started for a folder is a new one there all the same.
   scopes.threads = [makeThreadFixture({ environmentId, projectId })];
+  // The folder names that archived project, so the picker says why it asks.
+  scopes.sidebarFolders = [{ path: "Customers/PuL", project: projectId }];
+  using _folders = { [Symbol.dispose]: () => void (scopes.sidebarFolders = []) };
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "new-thread-in", tags: ["in:Customers/PuL"] }));
+  await expect
+    .element(page.getByText("Projects (the folder's project Known is archived or gone)"))
+    .toBeInTheDocument();
   await page.getByRole("option", { name: /Add project/ }).click();
   await page.getByText("Local folder", { exact: true }).click();
   await page.getByRole("combobox").fill("/workspace/known");

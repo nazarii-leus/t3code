@@ -955,6 +955,25 @@ describe("sidebar folders", () => {
     await expect.element(screen.getByRole("button", { name: "Needs you1" })).toBeInTheDocument();
   });
 
+  it("says whose child a session filed in another folder is", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Away child", { tags: ["in:Tasks", "parent:thread-1"] }),
+        thread(3, "Near child", { tags: ["in:Team", "parent:thread-1"] }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const row = (index: number) =>
+      screen.container.querySelector(`[data-thread-item="local:thread-${index}"]`)!.textContent;
+    await expect.element(screen.getByText("Away child")).toBeInTheDocument();
+    expect(row(2)).toContain("from Lead");
+    expect(row(3)).not.toContain("from Lead");
+  });
+
   it("moves a child with what is below it, and keeps it with its parent otherwise", async () => {
     const { stack, show, moveThreadToFolder } = setup({
       threads: [

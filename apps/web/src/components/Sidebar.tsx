@@ -1894,6 +1894,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : { tags },
     );
   };
+  const parentTitleOf = (thread: EnvironmentThreadShell) => {
+    const parentId = threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage });
+    if (parentId === null) return null;
+    const parent = threadByKey.get(`${thread.environmentId}:${parentId}`);
+    return parent === undefined || parent.archivedAt !== null ? null : parent.title;
+  };
   const folderContextAuthorTitle = (path: string) => {
     const by = sidebarFolderLayout.layout.find((entry) => entry.path === path)?.contextBy;
     return (
@@ -2224,6 +2230,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (result._tag === "Failure") return;
       const ref = scopeThreadRef(thread.environmentId, targetThreadId);
       if (await waitForThreadShell(ref)) navigateToThread(ref);
+    })();
+  };
+  // A delegated task belongs to its coordinator; a copy of it goes on as an ordinary session,
+  // in the task's folder.
+  const continueAsSession = (thread: EnvironmentThreadShell) => {
+    const targetThreadId = newThreadId();
+    const folder = listedThreadFolder(thread);
+    void (async () => {
+      const result = await forkThread({
+        environmentId: thread.environmentId,
+        input: { sourceThreadId: thread.id, targetThreadId },
+      });
+      if (result._tag === "Failure") return;
+      const ref = scopeThreadRef(thread.environmentId, targetThreadId);
+      if (!(await waitForThreadShell(ref))) return;
+      await detachThread(ref);
+      if (folder !== null) await moveThreadToFolder(ref, folder, { undoable: false });
+      navigateToThread(ref);
     })();
   };
   const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
@@ -3971,6 +3995,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              canContinueAsSession:
+                projectFolders !== null &&
+                thread.lineage.relationshipToParent === "subagent" &&
+                thread.source.creationSource === "mcp" &&
+                threadRuntimeCanArchive(thread.runtime),
               // A delegated task is always where the thread it works for is.
               ...(projectFolders === null || thread.lineage.relationshipToParent === "subagent"
                 ? {}
@@ -4050,6 +4079,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "new-sub-session:fork":
             forkThreadUnder(thread);
+            return;
+          case "continue-as-session":
+            continueAsSession(thread);
             return;
           case "detach": {
             const detached = await detachThread(threadRef);
@@ -4992,6 +5024,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         readonly relation: "fork" | "sub" | null;
                         readonly dropTarget: string;
                         readonly showProject?: boolean;
+                        readonly fromParent?: string | null;
                         readonly childFold?:
                           | {
                               readonly folded: boolean;
@@ -5042,6 +5075,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           relation={folderPlacement?.relation}
                           dropTarget={folderPlacement?.dropTarget}
                           showProject={folderPlacement?.showProject}
+                          fromParentTitle={folderPlacement?.fromParent ?? null}
                           childrenFolded={folderPlacement?.childFold?.folded}
                           foldedChildCount={folderPlacement?.childFold?.hidden.length}
                           foldedChildClass={
@@ -5426,6 +5460,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 relation: row.relation,
                                 dropTarget: `folder:${row.folderPath}`,
                                 childFold: row.childFold,
+                                // A child filed in another folder than its parent's says whose it is.
+                                fromParent:
+                                  row.relation === null ? parentTitleOf(row.thread) : null,
                               },
                             ),
                           );

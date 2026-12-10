@@ -711,6 +711,8 @@ type SidebarThreadRowProps = {
   onToggleChildren?: ((threadKey: string) => void) | undefined;
   // Unfiled rows: the project's name at the right, since no folder says where the row belongs.
   showProject?: boolean | undefined;
+  /** For a child filed in another folder than its parent: the parent's title. */
+  fromParentTitle?: string | null | undefined;
   // Folder rows: the hover button that offers a fresh sub-session or a fork.
   onNewSubSession?: ((threadKey: string) => void) | undefined;
   // Alt+Up and Alt+Down: moves the session among its folder's when the folder is in My order.
@@ -2032,6 +2034,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
+            {inFolder && props.fromParentTitle ? (
+              <span className="max-w-32 shrink truncate text-xs text-sidebar-muted-foreground">
+                {gt`from ${{ parent: props.fromParentTitle }}`}
+              </span>
+            ) : null}
             {inFolder && props.showProject && props.projectDisplayName && shows("projectName") ? (
               <span className="max-w-24 shrink truncate text-xs text-sidebar-muted-foreground">
                 {props.projectDisplayName}

@@ -82,6 +82,13 @@ describe("buildThreadActionMenuItems", () => {
     expect(ids(false)).not.toContain("detach");
   });
 
+  it("offers a delegated task that ended to go on as a session", () => {
+    const ids = (canContinueAsSession: boolean) =>
+      buildThreadActionMenuItems({ ...baseState, canContinueAsSession }).map((item) => item.id);
+    expect(ids(true)).toContain("continue-as-session");
+    expect(ids(false)).not.toContain("continue-as-session");
+  });
+
   it("orders the menu by use, with the rare actions under More", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,

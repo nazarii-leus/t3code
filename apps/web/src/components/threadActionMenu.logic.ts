@@ -37,6 +37,7 @@ export type ThreadActionMenuId =
   | "delete"
   | "new-sub-session"
   | "new-sub-session:fork"
+  | "continue-as-session"
   | "detach"
   | MoveToFolderMenuId;
 
@@ -184,6 +185,8 @@ export interface ThreadActionMenuState {
   readonly folders?: { readonly paths: ReadonlyArray<string>; readonly current: string | null };
   /** A sub-session or fork listed under another thread, which "Make independent" lifts out. */
   readonly canDetach?: boolean;
+  /** A delegated task that has ended: a copy of it can go on as an ordinary session. */
+  readonly canContinueAsSession?: boolean;
   /** Labels of the bound shortcuts, shown beside their items. */
   readonly shortcuts?: Partial<
     Record<"newSubSession" | "moveToFolder" | "pin" | "settle" | "rename", string | null>
@@ -394,6 +397,15 @@ export function buildThreadActionMenuItems(
                 },
               ]
             : []),
+        ]
+      : []),
+    ...(state.canContinueAsSession
+      ? [
+          {
+            id: "continue-as-session" as const,
+            label: resolve(msg("Continue as a session")),
+            icon: "corner-up-left",
+          },
         ]
       : []),
     ...(state.supports.pinning

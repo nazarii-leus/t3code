@@ -49,6 +49,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   knownThreadFolders,
+  sidebarFolderProject,
+  threadFolderOf,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
@@ -669,6 +671,10 @@ function OpenCommandPaletteDialog(props: {
   // Opened from a folder that names no project: the picked project's thread goes into the folder.
   const newThreadTags =
     props.openIntent?.kind === "new-thread-in" ? props.openIntent.tags : undefined;
+  // Or from one whose project is archived or gone, which the picker then names.
+  const pickerFolder = threadFolderOf(newThreadTags)?.path ?? null;
+  const pickerFolderProjectId =
+    pickerFolder === null ? null : sidebarFolderProject(folderLayout, pickerFolder);
   // "Add project" from a draft's project picker picks the new project for that draft.
   const [addProjectDraftId] = useState(() =>
     props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null,
@@ -2238,7 +2244,14 @@ function OpenCommandPaletteDialog(props: {
             ? [
                 {
                   value: NEW_THREAD_IN_GROUP,
-                  label: gt`Projects`,
+                  label:
+                    pickerFolderProjectId === null
+                      ? gt`Projects`
+                      : gt`Projects (the folder's project ${{
+                          project:
+                            projects.find((project) => project.id === pickerFolderProjectId)
+                              ?.title ?? pickerFolderProjectId,
+                        }} is archived or gone)`,
                   // Every project archived and no "No project" home leaves only adding one.
                   items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
                 },
