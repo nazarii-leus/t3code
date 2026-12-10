@@ -56,7 +56,9 @@ export function threadPlaceNote(input: {
         : `Project: ${describe(input.projectId)}, chosen for this thread; the folder's project is ${describe(source.project)}.`,
   ];
   if (input.parent !== null) {
-    lines.push(`Started by: thread ${JSON.stringify(input.parent.title)} (${input.parent.id}).`);
+    lines.push(
+      `Started by: thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). Your final answer to its messages goes back to it.`,
+    );
   }
   const contexts = folder === null ? [] : sidebarFolderContexts(input.layout, folder);
   const tail = [

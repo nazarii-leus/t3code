@@ -42,7 +42,7 @@ describe("threadPlaceNote", () => {
         "Your place in the T3 Code sidebar. T3 Code sends this again when it changes. Context, not a request.",
         "Folder: Customers / Acme",
         "Project: Acme (/work/customers/acme), the folder's project (from Customers / Acme).",
-        'Started by: thread "Weekly triage" (thread-lead).',
+        'Started by: thread "Weekly triage" (thread-lead). Your final answer to its messages goes back to it.',
         "Folder context, outer first; where they differ the inner one counts:",
         "[Customers, by the user] Each subfolder is one customer site.",
         "[Customers / Acme, by the agent in thread thread-setup] Site Acme. Card: SITE.md in the project.",
