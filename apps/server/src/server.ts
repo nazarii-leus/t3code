@@ -808,7 +808,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Effect.gen(function* () {
       yield* (yield* ChildResultReactor.ChildResultReactor).start();
     }),
-  ).pipe(Layer.provide(ChildResultReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  ).pipe(
+    Layer.provide(ChildResultReactor.layer),
+    // The runtime's own sink, memoized, so this hears its live events.
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+  ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
