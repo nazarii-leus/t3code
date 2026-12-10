@@ -242,4 +242,22 @@ describe("McpProviderSessions approval requests", () => {
       assert.isUndefined(yield* sessions.takeApprovalRequest(threadId, asked));
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
+
+  it.effect("keeps the remembered answer a request offered", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const always = yield* sessions.recordApprovalRequest(threadId, {
+        message: "Set the folder context?",
+        rememberLabel: "Always allow for this folder",
+      });
+      yield* sessions.answerApprovalRequests(threadId, "Set the folder context?", true, true);
+      const once = yield* sessions.recordApprovalRequest(threadId, { message: "Again?" });
+      yield* sessions.answerApprovalRequests(threadId, "Again?", true);
+      assert.deepInclude(yield* sessions.takeApprovalRequest(threadId, always), {
+        approved: true,
+        always: true,
+      });
+      assert.notProperty(yield* sessions.takeApprovalRequest(threadId, once), "always");
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
 });

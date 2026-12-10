@@ -5,10 +5,10 @@ import {
   settlePromise,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId } from "@t3tools/contracts";
 import {
   clearSidebarSubfolderOrder,
   type ContextMenuItem,
+  type EnvironmentId,
   type ContextMenuSource,
   matchKnownThreadFolder,
   otherThreadFolders,
@@ -16,6 +16,8 @@ import {
   removeSidebarFolder,
   renameSidebarFolder,
   renameThreadFolderPath,
+  setSidebarFolderAgentContextEdits,
+  setSidebarFolderContext,
   setSidebarFolderIcon,
   setSidebarFolderProject,
   setSidebarFolderSort,
@@ -57,7 +59,9 @@ type FolderMenuId =
   | `sort:${SidebarFolderSort}`
   | `icon:${string}`
   | `project:${string}`
-  | `move-into:${string}`;
+  | `move-into:${string}`
+  | "context"
+  | "agent-context-off";
 
 export function useSidebarFolderActions(input: {
   readonly folders: ReadonlyArray<SidebarUserFolder<EnvironmentThreadShell>>;
@@ -103,6 +107,8 @@ export function useSidebarFolderActions(input: {
       checked: sort === value,
     }));
   const [editTarget, setEditTarget] = useState<SidebarFolderEditTarget | null>(null);
+  // The folder whose context the dialog edits.
+  const [contextPath, setContextPath] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
 
   const topPaths = input.folders.map((folder) => folder.path);
@@ -421,6 +427,17 @@ export function useSidebarFolderActions(input: {
               })),
             ],
           },
+          { id: "context" as const, label: gt`Context…`, disabled: !writable },
+          ...(entry?.agentContextEdits === "allowed"
+            ? [
+                {
+                  id: "agent-context-off" as const,
+                  label: gt`Agents may change the context`,
+                  checked: true,
+                  disabled: !writable,
+                },
+              ]
+            : []),
           { id: "rename", label: gt`Rename…`, detail: "F2", separatorBefore: true },
           ...(isTop
             ? [
@@ -500,6 +517,14 @@ export function useSidebarFolderActions(input: {
           input.saveLayout(setSidebarFolderProject(input.layout, path, project || null));
           return;
         }
+        if (picked === "context") {
+          setContextPath(path);
+          return;
+        }
+        if (picked === "agent-context-off") {
+          input.saveLayout(setSidebarFolderAgentContextEdits(input.layout, path, false));
+          return;
+        }
         if (picked.startsWith("move-into:")) {
           applyDrop(path, picked.slice("move-into:".length), "into");
           return;
@@ -571,6 +596,18 @@ export function useSidebarFolderActions(input: {
 
   return {
     knownPaths,
+    /** The folder whose context dialog is open, and how to save or close it. */
+    contextEdit:
+      contextPath === null
+        ? null
+        : {
+            path: contextPath,
+            save: (text: string) =>
+              input.saveLayout(
+                setSidebarFolderContext(input.layout, contextPath, text.trim() || null, null),
+              ),
+            close: () => setContextPath(null),
+          },
     editTarget,
     editFor,
     moveThreads,

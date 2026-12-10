@@ -201,6 +201,7 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
+import { FolderContextDialog } from "./sidebar/FolderContextDialog";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
@@ -4433,6 +4434,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newSubSessionShortcutLabel = shortcutLabelForCommand(keybindings, "thread.newSubSession");
   return (
     <SidebarFolderDrop>
+      {folderActions.contextEdit === null ? null : (
+        <FolderContextDialog
+          path={folderActions.contextEdit.path}
+          layout={sidebarFolderLayout.layout}
+          onSave={folderActions.contextEdit.save}
+          onClose={folderActions.contextEdit.close}
+        />
+      )}
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}

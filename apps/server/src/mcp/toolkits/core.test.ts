@@ -648,6 +648,67 @@ it.effect("removes a subfolder by moving its threads up, and returns what it rem
   );
 });
 
+it.effect("sets a folder's context where the user allowed agents, and asks elsewhere", () => {
+  const shell = (id: string, tags: ReadonlyArray<string>) => ({
+    ...McpToolAccessTestkit.liveThreadShell(ThreadId.make(id)),
+    tags: [...tags],
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const folder = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_folder", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const set = yield* folder({
+      action: "set_context",
+      path: "customers/pul",
+      context: "Site PuL. Card: SITE.md.",
+    });
+    expect(set.isError).toBe(false);
+    const got = yield* folder({ action: "get", path: "Customers/PuL" });
+    expect(got.structuredContent).toMatchObject({
+      place: {
+        folder: "Customers/PuL",
+        contexts: [
+          { path: "Customers", text: "Customer sites.", by: null },
+          { path: "Customers/PuL", text: "Site PuL. Card: SITE.md.", by: threadId },
+        ],
+      },
+    });
+    // Without the user's standing permission this client, which cannot ask them, is refused.
+    expect(
+      declaredFailure(yield* folder({ action: "set_context", path: "Team", context: "Ours." })),
+    ).toMatchObject({ code: "invalid_request", message: expect.stringContaining("cannot ask") });
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkitWithoutSettings.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          ServerSettings.layerTest({
+            sidebarFolders: [
+              { path: "Customers", context: "Customer sites.", agentContextEdits: "allowed" },
+              { path: "Team" },
+            ],
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getShellSnapshot: () =>
+              Effect.succeed({
+                threads: [shell("pul", ["in:Customers/PuL"]), shell("team", ["in:Team"])],
+              } as never),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("lets an agent respell a folder or merge it into its twin", () => {
   const dispatched: Array<{ readonly threadId: string; readonly tag: string }> = [];
   const shell = (id: string, tag: string) => ({

@@ -29,7 +29,13 @@ export class McpClientInput extends Context.Service<
  * "unconfirmed": the client replied that the person accepted, and T3 Code, which showed the
  * request to the person itself, has no approval from them for it.
  */
-export type Approval = "accepted" | "declined" | "unconfirmed" | "asked" | "unavailable";
+export type Approval =
+  | "accepted"
+  | "acceptedAlways"
+  | "declined"
+  | "unconfirmed"
+  | "asked"
+  | "unavailable";
 
 const consentForm = { type: "object", properties: {} } as const;
 const decodeElicitRequest = Schema.decodeEffect(McpSchema.ElicitRequestFormParams);
@@ -68,7 +74,9 @@ const accepted = Effect.fnUntraced(function* (id: string | undefined, state?: st
     return "accepted" as const;
   }
   return request?.approved === true && (state === undefined || request.state === state)
-    ? ("accepted" as const)
+    ? request.always === true
+      ? ("acceptedAlways" as const)
+      : ("accepted" as const)
     : ("unconfirmed" as const);
 });
 
@@ -101,6 +109,8 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   readonly state: string;
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks;
+  /** Offers "always" with this label, where the thread's app shows T3's own requests. */
+  readonly rememberLabel?: string;
 }): Effect.fn.Return<Approval> {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
   const elicitation = context?.clientCapabilities.elicitation;
@@ -125,6 +135,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
           message: input.message,
           pushHooks: input.pushHooks,
           state: input.state,
+          rememberLabel: input.rememberLabel,
         });
 
   // A session: the server asks over it and waits here for the answer.

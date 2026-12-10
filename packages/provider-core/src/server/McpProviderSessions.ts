@@ -49,12 +49,16 @@ export interface T3ApprovalRequest {
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
   /** What an answer is given for; an answer to another state does not count for this request. */
   readonly state?: string | undefined;
+  /** Offers a third answer that T3 then remembers, labelled with what it covers. */
+  readonly rememberLabel?: string | undefined;
 }
 
 /** A request T3 is waiting on, and what the person answered once an adapter has shown it. */
 export interface KeptApprovalRequest extends T3ApprovalRequest {
   readonly id: string;
   readonly approved?: boolean | undefined;
+  /** The person chose the remembered answer `rememberLabel` offered. */
+  readonly always?: boolean | undefined;
 }
 
 interface ToolResultState {
@@ -145,6 +149,7 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       message: string,
       approved: boolean,
+      always?: boolean,
     ) => Effect.Effect<void>;
     // Ends the request and returns it as it was, with the person's answer if one was given.
     readonly takeApprovalRequest: (
@@ -485,21 +490,28 @@ const make = Effect.gen(function* () {
         );
       },
     ),
-    answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
-      function (threadId, message, approved) {
-        return Ref.update(approvalRequests, (current) => {
-          const kept = current.get(threadId);
-          // A request's first answer stands.
-          const waits = (request: KeptApprovalRequest) =>
-            request.message === message && request.approved === undefined;
-          if (kept === undefined || !kept.some(waits)) return current;
-          return new Map(current).set(
-            threadId,
-            kept.map((request) => (waits(request) ? { ...request, approved } : request)),
-          );
-        });
-      },
-    ),
+    answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(function (
+      threadId,
+      message,
+      approved,
+      always = false,
+    ) {
+      return Ref.update(approvalRequests, (current) => {
+        const kept = current.get(threadId);
+        // A request's first answer stands.
+        const waits = (request: KeptApprovalRequest) =>
+          request.message === message && request.approved === undefined;
+        if (kept === undefined || !kept.some(waits)) return current;
+        return new Map(current).set(
+          threadId,
+          kept.map((request) =>
+            waits(request)
+              ? { ...request, approved, ...(approved && always ? { always: true } : {}) }
+              : request,
+          ),
+        );
+      });
+    }),
     takeApprovalRequest: Effect.fn("McpProviderSessions.takeApprovalRequest")(takeApprovalRequest),
   });
 });

@@ -6982,7 +6982,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
-              options: described.options,
+              options:
+                ownRequest?.rememberLabel === undefined
+                  ? described.options
+                  : [
+                      ...described.options,
+                      { decision: "acceptAlways" as const, label: ownRequest.rememberLabel },
+                    ],
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7020,7 +7026,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
-            const response = toMcpElicitationResponse(payload, resolved);
+            // "Always" is T3's own answer; to Codex it is an approval.
+            const response = toMcpElicitationResponse(
+              payload,
+              resolved === "acceptAlways" ? "accept" : resolved,
+            );
             // The person's answer in the app is what T3 Code's own request goes by, so it is
             // left with the request before Codex carries a reply back.
             if (ownRequest !== undefined) {
@@ -7028,6 +7038,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 context.input.threadId,
                 payload.message,
                 response.action === "accept",
+                resolved === "acceptAlways",
               );
             }
             return response;

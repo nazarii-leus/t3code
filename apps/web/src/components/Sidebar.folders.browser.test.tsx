@@ -652,6 +652,43 @@ describe("sidebar folders", () => {
     );
   });
 
+  it("edits a folder's context from its menu and revokes agents' standing permission", async () => {
+    const { stack, show, save } = setup({
+      threads: THREADS,
+      layout: [
+        { path: "Customers", context: "Customer sites." },
+        { path: "Customers/PuL", agentContextEdits: "allowed" },
+      ],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using _screen = await renderSidebar();
+
+    show.mockResolvedValueOnce("context");
+    await userEvent.click(page.getByRole("button", { name: "Actions for PuL" }));
+    await vi.waitFor(() =>
+      expect(document.querySelector("[role=dialog]")?.textContent).toContain("Customer sites."),
+    );
+    await userEvent.fill(page.getByRole("textbox", { name: "Folder context" }), "Site PuL.");
+    // The harness leaves the dialog library's inert layer over the popup; the live run clicks it.
+    (page.getByRole("button", { name: "Save" }).element() as HTMLElement).click();
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith([
+        { path: "Customers", context: "Customer sites." },
+        { path: "Customers/PuL", agentContextEdits: "allowed", context: "Site PuL." },
+      ]),
+    );
+
+    show.mockResolvedValueOnce("agent-context-off");
+    await userEvent.click(page.getByRole("button", { name: "Actions for PuL" }));
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith([
+        { path: "Customers", context: "Customer sites." },
+        { path: "Customers/PuL" },
+      ]),
+    );
+  });
+
   it("lists a folder's settled threads under its folded Settled row, not in the Settled list", async () => {
     const { stack } = setup({
       threads: [

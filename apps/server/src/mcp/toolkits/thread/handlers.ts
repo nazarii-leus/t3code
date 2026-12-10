@@ -1,4 +1,10 @@
 import {
+  SIDEBAR_FOLDER_CONTEXT_MAX_CHARS,
+  setSidebarFolderAgentContextEdits,
+  setSidebarFolderContext,
+  sidebarFolderAllowsAgentContext,
+  sidebarFolderContexts,
+  sidebarFolderProjectSource,
   knownThreadFolders,
   type CommandId,
   type RuntimeRequestId,
@@ -44,6 +50,9 @@ import { ThreadToolkit } from "./tools.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
+import * as McpClientInput from "../../McpClientInput.ts";
 import {
   editThreadFolder,
   readThreadFolders,
@@ -565,6 +574,74 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       switch (input.action) {
         case "list":
           break;
+        case "get": {
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const own =
+            input.path === undefined && scope.thread !== undefined
+              ? shells.find((shell) => shell.id === scope.thread!.threadId)
+              : undefined;
+          const folder =
+            input.path === undefined
+              ? (threadFolderOf(own?.tags)?.path ?? null)
+              : yield* existing();
+          const source = folder === null ? null : sidebarFolderProjectSource(layout, folder);
+          return {
+            folders: listThreadFolders(layout, shells),
+            place: {
+              folder,
+              project: source === null ? null : { id: source.project, from: source.from },
+              contexts: folder === null ? [] : sidebarFolderContexts(layout, folder),
+            },
+          };
+        }
+        case "set_context": {
+          const target = yield* existing();
+          const text = (yield* required(input.context, "context")).trim();
+          if (text.length > SIDEBAR_FOLDER_CONTEXT_MAX_CHARS) {
+            return yield* refuse(
+              `A folder context has at most ${SIDEBAR_FOLDER_CONTEXT_MAX_CHARS} characters; this one has ${text.length}.`,
+            );
+          }
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const by = scope.thread?.threadId ?? "an MCP client";
+          let base = layout;
+          // Every thread in the folder reads this, so the user approves it unless they allowed it here.
+          if (!sidebarFolderAllowsAgentContext(layout, target)) {
+            const digest = yield* (yield* Digest.Digest)
+              .digest(Digest.sha256, new TextEncoder().encode(`${target}\n${text}`))
+              .pipe(Effect.mapError(unavailable));
+            const state = `folder-context ${Hex.encode(digest)}`;
+            const reply = yield* McpClientInput.answered("folder-context");
+            const caller = shells.find((shell) => shell.id === scope.thread?.threadId);
+            const who = caller === undefined ? "An agent" : `The agent in thread "${caller.title}"`;
+            const answer =
+              reply !== undefined && reply.state === state
+                ? reply.answer
+                : yield* McpClientInput.askApproval({
+                    key: "folder-context",
+                    state,
+                    message:
+                      text === ""
+                        ? `${who} wants to clear the context of folder "${target}", which every thread in it and its subfolders is told.`
+                        : `${who} wants to set the context of folder "${target}", which every thread in it and its subfolders is told, to:\n\n${text}`,
+                    rememberLabel: "Always allow for this folder",
+                  });
+            if (answer !== "accepted" && answer !== "acceptedAlways") {
+              return yield* refuse(
+                answer === "unavailable"
+                  ? "This client cannot ask the user. Ask them to set the folder's context in its menu."
+                  : answer === "asked"
+                    ? "Waiting for the user's approval."
+                    : "The user did not allow this change to the folder's context.",
+              );
+            }
+            if (answer === "acceptedAlways") {
+              base = setSidebarFolderAgentContextEdits(layout, target, true);
+            }
+          }
+          next = setSidebarFolderContext(base, target, text === "" ? null : text, by);
+          break;
+        }
         case "create":
           next = upsertSidebarFolder(layout, yield* path());
           break;

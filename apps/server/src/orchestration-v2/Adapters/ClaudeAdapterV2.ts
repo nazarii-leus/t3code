@@ -14502,9 +14502,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             options:
               ownRequest === undefined
                 ? CLAUDE_MCP_ELICITATION_OPTIONS
-                : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
-                    (option) => option.decision !== "acceptForSession",
-                  ),
+                : [
+                    ...CLAUDE_MCP_ELICITATION_OPTIONS.filter(
+                      (option) => option.decision !== "acceptForSession",
+                    ),
+                    ...(ownRequest.rememberLabel === undefined
+                      ? []
+                      : [{ decision: "acceptAlways" as const, label: ownRequest.rememberLabel }]),
+                  ],
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -14580,7 +14585,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* mcpSessions.answerApprovalRequests(
               context.input.threadId,
               request.message,
-              resolved === "accept" || resolved === "acceptForSession",
+              resolved === "accept" ||
+                resolved === "acceptForSession" ||
+                resolved === "acceptAlways",
+              resolved === "acceptAlways",
             );
           }
           if (resolved === "acceptForSession") {
@@ -14593,7 +14601,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           // Never null: the SDK reads null as answered out of band and leaves
           // the server waiting.
-          return resolved === "accept"
+          return resolved === "accept" || resolved === "acceptAlways"
             ? acceptance
             : ({
                 action: resolved === "cancel" ? "cancel" : "decline",

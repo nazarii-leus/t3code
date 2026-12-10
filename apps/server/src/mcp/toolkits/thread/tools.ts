@@ -34,6 +34,7 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as Digest from "effect/crypto/Digest";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
@@ -271,23 +272,26 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 
 const FolderTool = Tool.make("t3_folder", {
   description:
-    "List, create, rename, reorder or remove sidebar folders, set a top folder's icon, or set the project new threads in a folder start in. A folder holds threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` moves a subfolder's threads up to its top folder and a top folder's out of folders, and returns the removed entries. `reorder` puts a top folder before `before`, or last. `set_project` takes `project` (an open project's id or title, or `none`: a subfolder then uses its top folder's). Returns the folders after the change.",
+    "List, create, rename, reorder or remove sidebar folders, set a top folder's icon, or set the project new threads in a folder start in. A folder holds threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` moves a subfolder's threads up to its top folder and a top folder's out of folders, and returns the removed entries. `reorder` puts a top folder before `before`, or last. `set_project` takes `project` (an open project's id or title, or `none`: a subfolder then uses its top folder's). `set_context` sets the text threads in the folder and below are told (empty clears; the user approves it unless they allowed this folder). `get` returns a folder's place, or yours without `path`. Returns the folders after the change.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals([
       "list",
+      "get",
       "create",
       "rename",
       "remove",
       "reorder",
       "set_icon",
       "set_project",
+      "set_context",
     ]),
     path: Schema.optional(Schema.String),
     to: Schema.optional(Schema.String),
     before: Schema.optional(Schema.String),
     icon: Schema.optional(Schema.String),
     project: Schema.optional(Schema.String),
+    context: Schema.optional(Schema.String),
   }),
   success: Schema.Struct({
     folders: Schema.Array(
@@ -302,6 +306,20 @@ const FolderTool = Tool.make("t3_folder", {
     ),
     /** The layout entries a `remove` dropped, to put back with `create` and `set_*`. */
     removed: Schema.optional(Schema.Array(SidebarFolderEntry)),
+    /** For `get`: the folder, the project its threads start in and where from, the contexts down to it. */
+    place: Schema.optional(
+      Schema.Struct({
+        folder: Schema.NullOr(Schema.String),
+        project: Schema.NullOr(Schema.Struct({ id: Schema.String, from: Schema.String })),
+        contexts: Schema.Array(
+          Schema.Struct({
+            path: Schema.String,
+            text: Schema.String,
+            by: Schema.NullOr(Schema.String),
+          }),
+        ),
+      }),
+    ),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -311,6 +329,7 @@ const FolderTool = Tool.make("t3_folder", {
     SecureRandom.SecureRandom,
     ServerSettings.ServerSettingsService,
     Project.ProjectService,
+    Digest.Digest,
   ],
 })
   .annotate(Tool.Title, "Manage sidebar folders")
