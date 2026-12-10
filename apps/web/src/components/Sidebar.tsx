@@ -2321,38 +2321,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setRenamingTitle(title);
     renamingOriginalTitleRef.current = title;
   });
-  // Fresh or with the parent's context is a costly choice, so it is always asked.
-  const openSubSessionMenu = useStableCallback(
-    (
-      thread: EnvironmentThreadShell,
-      position: { x: number; y: number },
-      source: ContextMenuSource,
-    ) => {
-      void (async () => {
-        const api = readLocalApi();
-        if (!api) return;
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            [
-              { id: "fresh", label: gt`Fresh session` },
-              { id: "fork", label: gt`Fork with its context` },
-            ],
-            position,
-            source,
-          ),
-        );
-        if (clicked._tag === "Failure" || clicked.value === null) return;
-        if (clicked.value === "fresh") startSubSessionUnder(thread);
-        else if (checkThreadOperations([thread])) forkThreadUnder(thread);
-      })();
-    },
-  );
-  const openSubSessionMenuFor = useStableCallback(
-    (threadKey: string, position: { x: number; y: number }, source: ContextMenuSource) => {
-      const thread = threadByKey.get(threadKey);
-      if (thread) openSubSessionMenu(thread, position, source);
-    },
-  );
+  const startSubSessionFor = useStableCallback((threadKey: string) => {
+    const thread = threadByKey.get(threadKey);
+    if (thread) startSubSessionUnder(thread);
+  });
   const cancelThreadRename = () => setRenamingThreadRef(null);
   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
@@ -4091,7 +4063,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "new-sub-session":
-          case "new-sub-session:fresh":
             startSubSessionUnder(thread);
             return;
           case "new-thread-on-branch": {
@@ -4357,7 +4328,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ?.getBoundingClientRect();
         const position = rect ? { x: rect.left + 24, y: rect.bottom } : { x: 24, y: 24 };
         if (command === "thread.newSubSession") {
-          openSubSessionMenu(target, position, "keyboard");
+          startSubSessionFor(targetKey);
           return;
         }
         const selected = useThreadSelectionStore.getState().selectedThreadKeys;
@@ -4417,7 +4388,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keybindings,
     navigateToDraft,
     navigateToThread,
-    openSubSessionMenu,
+    startSubSessionFor,
     orderedRowKeys,
     projectFolders,
     routeRowKey,
@@ -4509,15 +4480,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : [
               {
                 id: "sub",
-                label: gt`New sub-session of ${{ title: openThread.title }}`,
-                children: [
-                  {
-                    id: "sub:fresh",
-                    label: gt`Fresh session`,
-                    ...(newSubSessionShortcutLabel ? { detail: newSubSessionShortcutLabel } : {}),
-                  },
-                  { id: "sub:fork", label: gt`Fork with its context` },
-                ],
+                label: gt`New child session of ${{ title: openThread.title }}`,
+                ...(newSubSessionShortcutLabel ? { detail: newSubSessionShortcutLabel } : {}),
               },
             ]),
         { id: "new-folder", label: gt`New folder…`, separatorBefore: true },
@@ -4528,10 +4492,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const picked = clicked.value;
       if (picked === "new") handleNewThreadClick();
       else if (picked.startsWith("new-in:")) startThreadInUserFolder(picked.slice(7));
-      else if (picked === "sub:fresh" && openThread !== null) startSubSessionUnder(openThread);
-      else if (picked === "sub:fork" && openThread !== null) {
-        if (checkThreadOperations([openThread])) forkThreadUnder(openThread);
-      } else if (picked === "new-folder") folderActions.startNewFolder([]);
+      else if (picked === "sub" && openThread !== null) startSubSessionUnder(openThread);
+      else if (picked === "new-folder") folderActions.startNewFolder([]);
       else if (picked === "add-project") openAddProjectCommandPalette();
     })();
   };
@@ -5093,7 +5055,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           onToggleChildren={folderPlacement?.childFold ? toggleChildren : undefined}
                           onMoveInFolder={folderPlacement ? moveSessionInFolder : undefined}
-                          onNewSubSession={folderPlacement ? openSubSessionMenuFor : undefined}
+                          onNewSubSession={folderPlacement ? startSubSessionFor : undefined}
                           navigationParent={
                             outline?.id ??
                             folderRow ??

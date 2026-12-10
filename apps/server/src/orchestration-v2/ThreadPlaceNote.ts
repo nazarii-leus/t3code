@@ -18,6 +18,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const PLACE_NOTE_MAX_CHARS = 8_000;
+const CHILDREN_LISTED = 10;
 /** The entry's id: the turn services key a note by it, and Claude resends it only when it changes. */
 export const PLACE_NOTE_ITEM_ID = "t3_place";
 
@@ -41,12 +42,16 @@ export function threadPlaceNote(input: {
   readonly parent: { readonly id: string; readonly title: string } | null;
   /** The titles of the threads whose agents wrote a context, where they still exist. */
   readonly authors?: ReadonlyMap<string, string> | undefined;
-  /** Its sub-sessions that wait for the user's answer, which is not this thread's to give. */
-  readonly waitingChildren?: ReadonlyArray<{ readonly id: string; readonly title: string }>;
+  /** Its child sessions; `waits`: one waits for the user's answer, which is not this thread's. */
+  readonly children?: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly waits: boolean;
+  }>;
 }): string | null {
   const { folder } = input;
-  const waiting = input.waitingChildren ?? [];
-  if (folder === null && input.parent === null && waiting.length === 0 && !input.tellNone) {
+  const children = input.children ?? [];
+  if (folder === null && input.parent === null && children.length === 0 && !input.tellNone) {
     return null;
   }
   const label = (path: string) => path.replaceAll("/", " / ");
@@ -66,12 +71,20 @@ export function threadPlaceNote(input: {
   ];
   if (input.parent !== null) {
     lines.push(
-      `Sub-session of: thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). Your final answer to its messages goes back to it.`,
+      `You are a child session of thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). Your final answer to its messages goes back to it.`,
     );
   }
-  for (const child of waiting) {
+  if (children.length > 0) {
+    const shown = children.slice(0, CHILDREN_LISTED);
     lines.push(
-      `Your sub-session ${JSON.stringify(child.title)} (${child.id}) waits for the user's answer to its question; leave it to them.`,
+      `Your child sessions, whose answers to your messages come back to you: ${shown
+        .map(
+          (child) =>
+            `${JSON.stringify(child.title)} (${child.id}${child.waits ? ", waits for the user's answer to its question; leave it to them" : ""})`,
+        )
+        .join(
+          ", ",
+        )}${children.length > shown.length ? `, and ${children.length - shown.length} more (t3_thread_list)` : ""}.`,
     );
   }
   const contexts = folder === null ? [] : sidebarFolderContexts(input.layout, folder);
@@ -163,30 +176,32 @@ export const layerOverAppNotes = Layer.effect(
         const shell = yield* projections.getThreadShell(ThreadId.make(by));
         if (shell !== null) authors.set(by, shell.title);
       }
-      // Its own sub-sessions that ask the user; a failed lookup only leaves them out.
-      const waitingChildren = yield* projections.listActiveShellIndex().pipe(
+      // Its own child sessions; a failed lookup only leaves them out.
+      const children = yield* projections.listActiveShellIndex().pipe(
         Effect.flatMap((index) =>
           Effect.forEach(
             index.filter((entry) => subSessionParentOf(entry) === thread.id),
             (entry) => projections.getThreadShell(entry.id),
           ),
         ),
-        Effect.map((children) =>
-          children.flatMap((child) => {
-            const kind = child?.pendingRuntimeRequest?.kind;
-            return child === null ||
-              child === undefined ||
-              kind === undefined ||
-              kind === "auth_refresh"
-              ? []
-              : [{ id: child.id, title: child.title }];
+        Effect.map((shells) =>
+          shells.flatMap((child) => {
+            if (child === null || child === undefined) return [];
+            const kind = child.pendingRuntimeRequest?.kind;
+            return [
+              {
+                id: child.id,
+                title: child.title,
+                waits: kind !== undefined && kind !== "auth_refresh",
+              },
+            ];
           }),
         ),
         Effect.catchCause(() => Effect.succeed([])),
       );
       const text = threadPlaceNote({
         folder,
-        waitingChildren,
+        children,
         authors,
         projectId: thread.projectId,
         layout,

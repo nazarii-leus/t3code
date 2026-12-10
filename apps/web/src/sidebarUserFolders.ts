@@ -348,6 +348,8 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
       if (allSettled) continue;
       unfiledRoots.push(thread);
     } else {
+      // A folder can leave its settled threads to the Settled section alone.
+      if (allSettled && entryByPath.get(folder.path)?.hideSettled === true) continue;
       const byPath = allSettled ? settledRootsByPath : rootsByPath;
       if (byPath.has(folder.path)) byPath.get(folder.path)!.push(thread);
       else byPath.set(folder.path, [thread]);

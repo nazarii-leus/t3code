@@ -36,7 +36,6 @@ export type ThreadActionMenuId =
   | "archive"
   | "delete"
   | "new-sub-session"
-  | "new-sub-session:fresh"
   | "new-sub-session:fork"
   | "detach"
   | MoveToFolderMenuId;
@@ -206,7 +205,6 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-thread",
     "copy-thread-id",
     "new-sub-session",
-    "new-sub-session:fresh",
     "more",
   ].includes(action);
 }
@@ -283,6 +281,16 @@ export function buildThreadActionMenuItems(
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const detail = (label: string | null | undefined) => (label ? { detail: label } : {});
   const more: ContextMenuItem<ThreadActionMenuId>[] = [
+    // A copy of the conversation, listed under this thread; a child session starts fresh.
+    ...(state.folders
+      ? [
+          {
+            id: "new-sub-session:fork" as const,
+            label: resolve(msg("Fork with its conversation")),
+            icon: "git-fork",
+          },
+        ]
+      : []),
     ...(state.branch
       ? [
           {
@@ -372,19 +380,9 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "new-sub-session" as const,
-            label: resolve(msg("New sub-session")),
+            label: resolve(msg("New child session")),
             icon: "corner-down-right",
-            children: [
-              {
-                id: "new-sub-session:fresh" as const,
-                label: resolve(msg("Fresh session")),
-                ...detail(state.shortcuts?.newSubSession),
-              },
-              {
-                id: "new-sub-session:fork" as const,
-                label: resolve(msg("Fork with its context")),
-              },
-            ],
+            ...detail(state.shortcuts?.newSubSession),
           },
           buildMoveToFolderMenuItem(state.folders, resolve, state.shortcuts?.moveToFolder),
           ...(state.canDetach
@@ -436,23 +434,6 @@ export function buildThreadActionMenuItems(
                     separatorBefore: state.snoozePresets.length > 0,
                   },
                 ],
-              },
-        ]
-      : []),
-    ...(state.supports.settlement
-      ? [
-          state.isSettled
-            ? {
-                id: "unsettle" as const,
-                label: resolve(msg("Un-settle thread")),
-                icon: "circle-check",
-                ...detail(state.shortcuts?.settle),
-              }
-            : {
-                id: "settle" as const,
-                label: resolve(msg("Settle thread")),
-                icon: "circle-check",
-                ...detail(state.shortcuts?.settle),
               },
         ]
       : []),
@@ -514,12 +495,32 @@ export function buildThreadActionMenuItems(
       label: resolve(msg({ context: "submenu of less used thread actions" })`More`),
       children: more,
     },
+    // Rare and easy to hit by mistake, so with the other endings of a thread.
+    ...(state.supports.settlement
+      ? [
+          state.isSettled
+            ? {
+                id: "unsettle" as const,
+                separatorBefore: true,
+                label: resolve(msg("Un-settle thread")),
+                icon: "circle-check",
+                ...detail(state.shortcuts?.settle),
+              }
+            : {
+                id: "settle" as const,
+                separatorBefore: true,
+                label: resolve(msg("Settle thread")),
+                icon: "circle-check",
+                ...detail(state.shortcuts?.settle),
+              },
+        ]
+      : []),
     {
       id: "archive",
       label: resolve(msg("Archive thread")),
       icon: "archive",
       disabled: state.isRunning,
-      separatorBefore: true,
+      ...(state.supports.settlement ? {} : { separatorBefore: true }),
     },
     {
       id: "delete",

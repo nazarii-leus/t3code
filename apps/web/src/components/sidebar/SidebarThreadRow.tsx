@@ -712,9 +712,7 @@ type SidebarThreadRowProps = {
   // Unfiled rows: the project's name at the right, since no folder says where the row belongs.
   showProject?: boolean | undefined;
   // Folder rows: the hover button that offers a fresh sub-session or a fork.
-  onNewSubSession?:
-    | ((threadKey: string, position: { x: number; y: number }, source: ContextMenuSource) => void)
-    | undefined;
+  onNewSubSession?: ((threadKey: string) => void) | undefined;
   // Alt+Up and Alt+Down: moves the session among its folder's when the folder is in My order.
   onMoveInFolder?: ((threadKey: string, direction: "up" | "down") => void) | undefined;
   variantAction: SidebarSweepAction;
@@ -1434,16 +1432,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {props.onNewSubSession ? (
           <button
             type="button"
-            aria-label={gt`New sub-session`}
+            aria-label={gt`New child session`}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
-              const bounds = event.currentTarget.getBoundingClientRect();
-              props.onNewSubSession?.(
-                threadKey,
-                { x: bounds.left, y: bounds.bottom },
-                contextMenuSourceOf(event),
-              );
+              props.onNewSubSession?.(threadKey);
             }}
             className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground"
           >
@@ -2185,7 +2178,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         environmentId={thread.environmentId}
                       />
                     ) : null}
-                    {props.settlementSupported ? (
+                    {/* In a folder, Settle is in the row's menu: rare, and easy to hit by mistake. */}
+                    {props.settlementSupported && !inFolder ? (
                       <SharedTooltipTrigger
                         side="right"
                         render={

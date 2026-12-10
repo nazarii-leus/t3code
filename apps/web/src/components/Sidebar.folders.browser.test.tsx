@@ -352,8 +352,12 @@ describe("sidebar folders", () => {
     expect(customers.element().textContent?.replace(/[^\w ]/gu, "")).toBe("Customers11 need you4");
   });
 
-  it("jumps with F8, opens Move to folder with Alt+M and the sub-session choice with Ctrl+Alt+C", async () => {
-    const { stack, show } = setup({ threads: THREADS, layout: [], routeThread: 1 });
+  it("jumps with F8, opens Move to folder with Alt+M and starts a child session with Ctrl+Alt+C", async () => {
+    const { stack, show, handleNewThread } = setup({
+      threads: THREADS,
+      layout: [],
+      routeThread: 1,
+    });
     using _stack = stack;
     await using screen = await renderSidebar();
     const row = screen.getByText("PuL incident");
@@ -378,11 +382,12 @@ describe("sidebar folders", () => {
     );
     row.element().closest<HTMLElement>("[data-sidebar-row]")!.focus();
     await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
-    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
-    expect(show.mock.lastCall![0].map((item: { id: string }) => item.id)).toEqual([
-      "fresh",
-      "fork",
-    ]);
+    // One kind of child session: under its parent, in its folder, no menu to choose from.
+    await vi.waitFor(() => expect(handleNewThread).toHaveBeenCalledOnce());
+    expect(handleNewThread.mock.lastCall![1]).toMatchObject({
+      tags: ["parent:thread-2", "in:Customers/PuL"],
+    });
+    expect(show).toHaveBeenCalledTimes(1);
   });
 
   it("filters the tree by a counter, keeps answered rows, and shows all again on Esc", async () => {

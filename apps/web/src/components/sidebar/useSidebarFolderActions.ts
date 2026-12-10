@@ -20,6 +20,7 @@ import {
   renameThreadFolderPath,
   setSidebarFolderAgentContextEdits,
   setSidebarFolderContext,
+  setSidebarFolderHideSettled,
   setSidebarFolderIcon,
   setSidebarFolderProject,
   setSidebarFolderSort,
@@ -71,7 +72,8 @@ type FolderMenuId =
   | `project:${string}`
   | `move-into:${string}`
   | "context"
-  | "agent-context-off";
+  | "agent-context-off"
+  | "show-settled";
 
 /** What the primary did: the layout it saved, the settings it dropped, the threads it moved. */
 export interface SidebarFolderEdited {
@@ -601,6 +603,12 @@ export function useSidebarFolderActions(input: {
             ],
           },
           { id: "context" as const, label: gt`Context…`, disabled: !writable },
+          {
+            id: "show-settled" as const,
+            label: gt`Show settled threads here`,
+            checked: entry?.hideSettled !== true,
+            disabled: !writable,
+          },
           ...(entry?.agentContextEdits === "allowed"
             ? [
                 {
@@ -696,6 +704,11 @@ export function useSidebarFolderActions(input: {
         }
         if (picked === "context") {
           setContextPath(path);
+          return;
+        }
+        if (picked === "show-settled") {
+          const hide = entry?.hideSettled !== true;
+          input.editLayout((layout) => setSidebarFolderHideSettled(layout, path, hide));
           return;
         }
         if (picked === "agent-context-off") {

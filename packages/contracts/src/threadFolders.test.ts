@@ -14,6 +14,7 @@ import {
   setSidebarFolderIcon,
   setSidebarFolderProject,
   sidebarFolderProject,
+  setSidebarFolderHideSettled,
   setSidebarFolderSort,
   upsertSidebarFolder,
   parseThreadFolderPath,
@@ -413,4 +414,12 @@ it("keeps the saved order of the folders below a renamed one, and drops a remove
   expect(renameSidebarFolder(layout, "A/B", "A/E")[0]?.order).toEqual(["/E/C", "/E", "t1", "/D"]);
   expect(renameSidebarFolder(layout, "A/B", "F")[0]?.order).toEqual(["t1", "/D"]);
   expect(removeSidebarFolder(layout, "A/B")[0]?.order).toEqual(["t1", "/D"]);
+});
+
+it("keeps a folder's choice to leave settled threads to the Settled section", () => {
+  const hidden = setSidebarFolderHideSettled([{ path: "Tasks", icon: "star" }], "Tasks", true);
+  expect(hidden).toEqual([{ path: "Tasks", icon: "star", hideSettled: true }]);
+  expect(setSidebarFolderHideSettled(hidden, "Tasks", false)).toEqual([
+    { path: "Tasks", icon: "star" },
+  ]);
 });

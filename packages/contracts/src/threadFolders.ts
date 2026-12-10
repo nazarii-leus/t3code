@@ -257,6 +257,8 @@ export const SidebarFolderEntry = Schema.Struct({
   contextBy: Schema.optionalKey(Schema.String),
   /** Agents may change the context here and below without asking the user each time. */
   agentContextEdits: Schema.optionalKey(Schema.Literal("allowed")),
+  /** Its settled threads are listed only in the Settled section, not in the folder. */
+  hideSettled: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SidebarFolderEntry = typeof SidebarFolderEntry.Type;
 
@@ -536,6 +538,12 @@ export function resolveThreadPlacement(input: {
   if (named !== null && closedFolderProject === null) return place(named, "folder");
   if (origin !== null) return place(origin.project, "origin");
   return place(null, "ask");
+}
+
+export function setSidebarFolderHideSettled(layout: Layout, path: string, hide: boolean): Layout {
+  return updateEntry(layout, path, ({ hideSettled: _hide, ...entry }) =>
+    hide ? { ...entry, hideSettled: true as const } : entry,
+  );
 }
 
 export function setSidebarFolderSort(

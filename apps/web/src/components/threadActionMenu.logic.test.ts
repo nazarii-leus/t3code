@@ -55,8 +55,8 @@ describe("buildThreadActionMenuItems", () => {
         isSnoozed: reversed,
       });
       const expected = reversed
-        ? ["unpin", "unsnooze", "unsettle", "rename", "regenerate-title", "archive", "delete"]
-        : ["pin", "snooze", "settle", "rename", "regenerate-title", "archive", "delete"];
+        ? ["unpin", "unsnooze", "rename", "regenerate-title", "unsettle", "archive", "delete"]
+        : ["pin", "snooze", "rename", "regenerate-title", "settle", "archive", "delete"];
       expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
       expect(
         items.find((item) => item.id === "snooze")?.children?.every((child) => child.disabled) ??
@@ -96,23 +96,25 @@ describe("buildThreadActionMenuItems", () => {
       "move-to-folder",
       "pin",
       "snooze",
-      "settle",
       "mark-unread",
       "rename",
       "regenerate-title",
       "copy",
       "more",
+      "settle",
       "archive",
       "delete",
     ]);
     expect(items.find((item) => item.id === "more")?.children?.map((child) => child.id)).toEqual([
+      "new-sub-session:fork",
       "new-thread-on-branch",
       "share-guest",
       "auto-settle",
       "turn-into-project",
       "project-settings",
     ]);
-    expect(items[0]?.children?.[0]?.detail).toBe("Ctrl+Alt+C");
+    expect(items[0]).toMatchObject({ label: "New child session", detail: "Ctrl+Alt+C" });
+    expect(items[0]?.children).toBeUndefined();
     expect(items[1]?.detail).toBe("Alt+M");
     expect(items[2]?.detail).toBeUndefined();
   });

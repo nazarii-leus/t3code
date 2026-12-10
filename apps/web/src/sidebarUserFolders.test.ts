@@ -399,6 +399,20 @@ describe("settled sessions in folders", () => {
     );
   });
 
+  it("leaves a folder's settled threads to the Settled section when the folder says so", () => {
+    const hidden = buildSidebarUserFolders({
+      threads: active,
+      settled,
+      layout: [{ path: "Tasks", hideSettled: true }],
+      classOf: (entry) => entry.cls,
+      activityOf: (entry) => entry.activeAt,
+    });
+    expect(hidden.folders.find((folder) => folder.path === "Tasks")?.settled).toEqual([]);
+    expect([...hidden.shownSettledKeys].toSorted()).toEqual(
+      ["child", "old-parent", "pul"].map((id) => `local:${id}`),
+    );
+  });
+
   it("draws a folded Settled row at the end of each folder, with the open thread under it", () => {
     const rows = (
       open: ReadonlyArray<string>,
