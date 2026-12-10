@@ -56,7 +56,9 @@ account. A new account becomes active only when no account is.
 ([`pickAccountSwitchTarget`](../../apps/server/src/provider/claudeAccounts/ClaudeAccounts.ts)):
 an account that is ready, included in automatic switching, not marked limited, with no window
 used up, and offering every model in use; among them, the soonest weekly reset first. More than
-five automatic switches in an hour pause automatic switching for the hour.
+five automatic switches in an hour pause automatic switching for the hour. An account is included
+when its index entry has `autoSwitch`; the per-account switch in the Accounts section sets it, and
+an account migrated from a separate provider takes that provider's `enabled`.
 
 ## Usage limits and continuing threads
 

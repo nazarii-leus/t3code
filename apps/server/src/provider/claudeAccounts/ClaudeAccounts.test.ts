@@ -136,7 +136,7 @@ const login = (accountUuid: string, organizationUuid: string, refreshToken: stri
 });
 
 /** A Claude folder with A signed in and B, C stored; C's probe fails with a timeout. */
-const service = Effect.fn("service")(function* () {
+const service = Effect.fn("service")(function* (extraFiles: Record<string, unknown> = {}) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-service-" });
@@ -155,6 +155,8 @@ const service = Effect.fn("service")(function* () {
     path.join(storeDir, "acct-c.org", ".credentials.json"),
     login("acct-c", "org", "rt-c"),
   );
+  for (const [file, value] of Object.entries(extraFiles))
+    yield* write(path.join(root, file), value);
   const probed: string[] = [];
   const accounts = yield* makeClaudeAccounts({
     instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -199,7 +201,12 @@ const service = Effect.fn("service")(function* () {
   const folderToken = fileSystem
     .readFileString(path.join(folder, ".credentials.json"))
     .pipe(Effect.map((text) => JSON.parse(text).claudeAiOauth.refreshToken as string));
-  return { accounts, probed, folderToken };
+  return {
+    accounts,
+    probed,
+    folderToken,
+    writeFile: (file: string, value: unknown) => write(path.join(root, file), value),
+  };
 });
 
 it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
@@ -240,6 +247,102 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           expect(second).toEqual(first);
           expect(yield* t.folderToken).toBe("rt-b");
         }),
+    );
+
+    it.effect("fills a known account's missing organization kind from that account's profile", () =>
+      Effect.gen(function* () {
+        const entry = (id: string, organizationKind: string | null) => ({
+          id,
+          name: id,
+          email: null,
+          organizationUuid: "org",
+          organizationName: null,
+          organizationKind,
+          plan: null,
+          autoSwitch: true,
+          addedAt: "2026-11-22T00:00:00.000Z",
+        });
+        const profile = (organizationUuid: string, organizationType: string) => ({
+          oauthAccount: { organizationUuid, organizationType },
+        });
+        const t = yield* service({
+          "store/index.json": {
+            version: 1,
+            accounts: [
+              entry("acct-a.org", null),
+              entry("acct-b.org", null),
+              entry("acct-c.org", "team"),
+              entry("acct-d.org", null),
+              entry("acct-e.org", null),
+            ],
+            history: [],
+            autoSwitchLog: [],
+            pausedUntil: null,
+            limitedUntil: {},
+          },
+          ".claude.json": profile("org", "claude_team"),
+          "store/acct-b.org/.claude.json": profile("org", "claude_max"),
+          "store/acct-c.org/.claude.json": profile("org", "claude_max"),
+          "store/acct-d.org/.credentials.json": login("acct-d", "org", "rt-d"),
+          // A profile that still describes another organization is not this account's.
+          "store/acct-d.org/.claude.json": profile("other", "claude_max"),
+          "store/acct-e.org/.credentials.json": login("acct-e", "org", "rt-e"),
+        });
+        const kinds = Object.fromEntries(
+          (yield* t.accounts.snapshot).accounts.map((account) => [
+            account.id,
+            account.organizationKind,
+          ]),
+        );
+        expect(kinds).toEqual({
+          "acct-a.org": "team",
+          "acct-b.org": "personal",
+          "acct-c.org": "team",
+          "acct-d.org": null,
+          "acct-e.org": null,
+        });
+      }),
+    );
+
+    it.effect("reads the active profile again while it still describes another account", () =>
+      Effect.gen(function* () {
+        const profile = (organizationUuid: string) => ({
+          oauthAccount: { organizationUuid, organizationType: "claude_team" },
+        });
+        const t = yield* service({
+          "store/index.json": {
+            version: 1,
+            accounts: [
+              {
+                id: "acct-a.org",
+                name: "A",
+                email: null,
+                organizationUuid: "org",
+                organizationName: null,
+                organizationKind: null,
+                plan: null,
+                autoSwitch: true,
+                addedAt: "2026-11-22T00:00:00.000Z",
+              },
+            ],
+            history: [],
+            autoSwitchLog: [],
+            pausedUntil: null,
+            limitedUntil: {},
+          },
+          ".claude.json": profile("previous"),
+        });
+        const kindOfA = t.accounts.snapshot.pipe(
+          Effect.map(
+            (snapshot) =>
+              snapshot.accounts.find((account) => account.id === "acct-a.org")?.organizationKind,
+          ),
+        );
+        expect(yield* kindOfA).toBeNull();
+        yield* t.writeFile(".claude.json", profile("org"));
+        yield* t.accounts.refresh;
+        expect(yield* kindOfA).toBe("team");
+      }),
     );
   });
 });

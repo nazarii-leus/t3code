@@ -1,5 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as Settings from "../../../serverSettings.ts";
+import { unavailable } from "../../threadAccess.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { ClaudeAccountsToolkit } from "./tools.ts";
 
@@ -8,6 +10,9 @@ export const layer = McpToolAccess.toLayer(ClaudeAccountsToolkit, {
     Effect.gen(function* () {
       const registry = yield* ProviderRegistry.ProviderRegistry;
       const providers = yield* registry.getProviders;
+      const settings = yield* Settings.ServerSettingsService;
+      const switchingOn = (yield* settings.getSettings.pipe(Effect.mapError(unavailable)))
+        .switchAccountsAtUsageLimits;
       return {
         providers: providers.flatMap((provider) => {
           const snapshot = provider.accounts;
@@ -18,7 +23,8 @@ export const layer = McpToolAccess.toLayer(ClaudeAccountsToolkit, {
             {
               instanceId: provider.instanceId,
               switching: snapshot.switching !== null,
-              nextAccount: name(snapshot.autoSwitch.targetId),
+              nextAccount: switchingOn ? name(snapshot.autoSwitch.targetId) : null,
+              switchingBlockedBy: switchingOn ? snapshot.autoSwitch.blockedReason : "off",
               accounts: snapshot.accounts.map((account) => ({
                 name: account.name,
                 plan: account.plan,
@@ -26,6 +32,7 @@ export const layer = McpToolAccess.toLayer(ClaudeAccountsToolkit, {
                 active: account.active,
                 state: account.state,
                 signInEndsAt: account.signInEndsAt,
+                inAutomaticSwitching: account.autoSwitch,
                 usage: (account.usageLimits?.windows ?? []).map((window) => ({
                   window: window.label,
                   leftPercent: Math.max(0, 100 - window.usedPercent),

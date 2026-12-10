@@ -283,6 +283,12 @@ export function ProviderMcpSection({
   }
 
   const menuLabel = (item: McpMenuItem) => mcpMenuLabel(item, m);
+  const scopeLabel = (scope: Draft["scope"]) =>
+    scope === "user" || !project
+      ? gt`All your projects`
+      : scope === "local"
+        ? gt`${{ project: project.name }}, only you`
+        : gt`${{ project: project.name }}, shared with the team`;
 
   function validate(current: Draft) {
     if (current.mode === "add") {
@@ -735,19 +741,15 @@ export function ProviderMcpSection({
                       }
                     >
                       <SelectTrigger>
-                        <SelectValue />
+                        <SelectValue>{scopeLabel(draft.scope)}</SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
-                        <SelectItem value="user">{gt`All your projects`}</SelectItem>
+                        <SelectItem value="user">{scopeLabel("user")}</SelectItem>
                         {project ? (
-                          <SelectItem value="local">
-                            {gt`${{ project: project.name }}, only you`}
-                          </SelectItem>
+                          <SelectItem value="local">{scopeLabel("local")}</SelectItem>
                         ) : null}
                         {project ? (
-                          <SelectItem value="project">
-                            {gt`${{ project: project.name }}, shared with the team`}
-                          </SelectItem>
+                          <SelectItem value="project">{scopeLabel("project")}</SelectItem>
                         ) : null}
                       </SelectPopup>
                     </Select>

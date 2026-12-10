@@ -243,7 +243,7 @@ function AccountsSection({
         : snapshot.switching && snapshot.switching.initiatorClientId !== mobileAccountsClientId
           ? gt`Switching to ${{ name: nameOf(snapshot.switching.toId) }}…`
           : null;
-  const autoSwitchStatus = autoSwitchStatusText(snapshot, formatAccountTime, m);
+  const autoSwitchStatus = autoSwitchStatusText(snapshot, now, formatAccountTime, m);
 
   return (
     <>

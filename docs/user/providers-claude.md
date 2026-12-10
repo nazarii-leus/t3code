@@ -17,8 +17,9 @@ One Claude folder (`~/.claude`, or the provider's **Claude folder**) can hold se
 - **Add account** signs in on Claude's page. The page signs in the account your browser is using, so open the link in a private window to add a different one. A new account becomes active only when no account is; otherwise choose **Use**.
 - **Use** makes an account active. When Claude threads are working, a confirmation names them: each finishes its current step, then continues on the new account.
 - Each row shows the account's plan, status and usage windows (5-hour, weekly, and each model's weekly window). **Check usage** reads them again. A sign-in lasts about 30 days; the row warns five days before it ends, and **Sign in again** renews it.
-- The menu also offers **Rename**, **Leave out of automatic switching**, and **Remove** (signs the account out on this machine; threads and their history stay).
+- The menu also offers **Rename** and **Remove** (signs the account out on this machine; threads and their history stay).
 - With **Switch accounts at usage limits** on, T3 Code makes the next account active when the active one runs out of usage and continues the stopped threads. The Accounts section shows which account is next and the last switches.
+- Each account's own switch (on mobile, its menu) includes it in automatic switching or leaves it out. An account that came from a turned-off Claude provider arrives left out; when no included account has room, the Accounts section names the left-out accounts that have.
 
 Switching needs Claude Code 2.1.328 or a later 2.1 release, on Linux. On macOS Claude keeps its login in the Keychain, and on Windows T3 Code can't sign Claude in yet, so there T3 Code manages one Claude account and the list shows why. On mobile, **Settings → Providers → Claude** offers the same list.
 

@@ -133,6 +133,14 @@ describe("accountRowModel", () => {
       },
     ],
     [
+      "ready, no usage reading",
+      account({
+        usageLimits: { checkedAt: "x", windows: [], unavailable: { reason: "probeFailed" } },
+      }),
+      [],
+      { status: "Usage unknown", tone: "plain", action: "use" },
+    ],
+    [
       "not in auto switch",
       account({ autoSwitch: false }),
       [],
@@ -284,6 +292,49 @@ describe("autoSwitchStatusText", () => {
     ],
     ["has no room left", snapshot([a, b]), "No other account has room left."],
     [
+      "names the left-out accounts with room, not those without",
+      snapshot([
+        a,
+        account({ id: "c", name: "Max 20x", autoSwitch: false }),
+        account({
+          id: "d",
+          name: "Office",
+          autoSwitch: false,
+          usageLimits: {
+            checkedAt: "x",
+            windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 100 }],
+          },
+        }),
+        account({ id: "e", name: "Unread", autoSwitch: false, usageLimits: null }),
+      ]),
+      "No included account has room left. Left out: Max 20x.",
+    ],
+    [
+      "names a left-out account whose full window has reset, not one that is signed out",
+      snapshot([
+        a,
+        account({
+          id: "f",
+          name: "Reset",
+          autoSwitch: false,
+          usageLimits: {
+            checkedAt: "x",
+            windows: [
+              {
+                id: "seven_day",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: 100,
+                resetsAt: "2026-11-21T11:00:00.000Z",
+              },
+            ],
+          },
+        }),
+        account({ id: "g", name: "Signed out", autoSwitch: false, state: "signed-out" }),
+      ]),
+      "No included account has room left. Left out: Reset.",
+    ],
+    [
       "has one account",
       snapshot([a]),
       "Add another account to keep working when this one runs out of usage.",
@@ -300,7 +351,7 @@ describe("autoSwitchStatusText", () => {
       "Automatic switching paused until 13:00: 5 switches in an hour.",
     ],
   ] as const)("%s", (_name, value, expected) => {
-    expect(autoSwitchStatusText(value, (iso) => iso.slice(11, 16))).toBe(expected);
+    expect(autoSwitchStatusText(value, NOW, (iso) => iso.slice(11, 16))).toBe(expected);
   });
 });
 

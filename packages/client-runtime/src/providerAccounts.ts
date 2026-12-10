@@ -211,7 +211,9 @@ export function accountRowModel(input: {
       ? resolve(msg`Couldn't check usage: ${{ error: account.usageError }}`)
       : !account.usageLimits
         ? resolve(msg("Usage not checked yet"))
-        : resolve(msg("Ready"));
+        : account.usageLimits.windows.length === 0
+          ? resolve(msg("Usage unknown"))
+          : resolve(msg("Ready"));
   return {
     status,
     tone: exhausted || account.usageError ? "warning" : "plain",
@@ -290,6 +292,7 @@ export const switchAccountsText = (
 /** What automatic switching will do next, under the automatic-switching row. */
 export function autoSwitchStatusText(
   snapshot: ProviderAccountsSnapshot,
+  now: number,
   formatTime: (iso: string) => string,
   resolve: M = mFallback,
 ): string {
@@ -304,8 +307,20 @@ export function autoSwitchStatusText(
     return resolve(msg("Add another account to keep working when this one runs out of usage."));
   }
   const next = snapshot.accounts.find((account) => account.id === autoSwitch.targetId);
-  return next
-    ? resolve(msg`Next: ${{ name: next.name }}.`)
+  if (next) return resolve(msg`Next: ${{ name: next.name }}.`);
+  // Accounts with room that switching may not use.
+  const leftOut = snapshot.accounts.filter(
+    (account) =>
+      !account.active &&
+      !account.autoSwitch &&
+      account.state === "ready" &&
+      (account.usageLimits?.windows.length ?? 0) > 0 &&
+      !exhaustedWindow(account, now),
+  );
+  return leftOut.length > 0
+    ? resolve(
+        msg`No included account has room left. Left out: ${{ names: leftOut.map((account) => account.name).join(", ") }}.`,
+      )
     : resolve(msg("No other account has room left."));
 }
 

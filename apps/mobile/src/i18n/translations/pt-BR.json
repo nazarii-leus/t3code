@@ -4995,6 +4995,7 @@
   "daac253c4c888b98": ["Sem uso · ", ["window"]],
   "13b23ed30474242c": ["Não foi possível verificar o uso: ", ["error"]],
   "b646f6a12a6953bc": "Uso ainda não verificado",
+  "59c9f68eb5bf5b18": "Uso desconhecido",
   "5d91deb6e6c5cb88": "Pronto",
   "a54f921621d6a620": [
     [
@@ -5053,6 +5054,7 @@
   "f011c11c9abd934f": ["Troca automática pausada até ", ["time"], ": 5 trocas em uma hora."],
   "a00d7b6345067c28": "Adicione outra conta para continuar trabalhando quando esta esgotar o uso.",
   "be525c9e8b9266ae": ["Próxima: ", ["name"], "."],
+  "16cbf755b4ff4aa6": ["Nenhuma conta incluída tem uso disponível. Excluídas: ", ["names"], "."],
   "2610ccdf96713d05": "Nenhuma outra conta tem uso disponível.",
   "f13b030dbd317a54": ["sem uso: ", ["window"]],
   "9563719dabc5e88a": "sem uso",

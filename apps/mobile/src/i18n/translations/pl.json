@@ -5170,6 +5170,7 @@
   "daac253c4c888b98": ["Out of usage · ", ["window"]],
   "13b23ed30474242c": ["Couldn't check usage: ", ["error"]],
   "b646f6a12a6953bc": "Usage not checked yet",
+  "59c9f68eb5bf5b18": "Usage unknown",
   "5d91deb6e6c5cb88": "Ready",
   "a54f921621d6a620": [
     [
@@ -5228,6 +5229,7 @@
   "f011c11c9abd934f": ["Automatic switching paused until ", ["time"], ": 5 switches in an hour."],
   "a00d7b6345067c28": "Add another account to keep working when this one runs out of usage.",
   "be525c9e8b9266ae": ["Next: ", ["name"], "."],
+  "16cbf755b4ff4aa6": ["No included account has room left. Left out: ", ["names"], "."],
   "2610ccdf96713d05": "No other account has room left.",
   "f13b030dbd317a54": ["out of usage: ", ["window"]],
   "9563719dabc5e88a": "out of usage",

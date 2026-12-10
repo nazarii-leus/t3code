@@ -357,6 +357,8 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     return `${wanted} ${n}`;
   };
 
+  // Entries whose own profile was read for a missing organization kind, once per process.
+  const kindLookedUp = new Set<string>();
   /** Brings the index in line with the logins that exist: the folder's and the store's. */
   const syncIndex = Effect.fn("ClaudeAccounts.syncIndex")(function* () {
     const current = yield* Ref.get(index);
@@ -398,11 +400,32 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
       });
       known.add(candidate.id);
     }
-    if (additions.length > 0) {
+    // Accounts folded in from older versions have no kind; their own profile has it.
+    const kinds = new Map<string, NonNullable<IndexEntry["organizationKind"]>>();
+    for (const entry of current.accounts) {
+      if (entry.organizationKind !== null || kindLookedUp.has(entry.id)) continue;
+      const file = candidates.find((candidate) => candidate.id === entry.id)?.profile;
+      if (!file) continue;
+      const profile = yield* readProfile(file);
+      const matches = text(profile.organizationUuid) === entry.organizationUuid;
+      // After a switch the folder's profile can still describe the previous account: read it again next time.
+      if (!matches && file === options.profileFile) continue;
+      kindLookedUp.add(entry.id);
+      const kind = matches
+        ? organizationKindOf(profile.organizationType ?? profile.billingType)
+        : null;
+      if (kind) kinds.set(entry.id, kind);
+    }
+    if (additions.length > 0 || kinds.size > 0) {
       yield* updateIndexQuietly((latest) => ({
         ...latest,
         accounts: [
-          ...latest.accounts,
+          ...latest.accounts.map((entry) => {
+            const kind = kinds.get(entry.id);
+            return entry.organizationKind === null && kind
+              ? { ...entry, organizationKind: kind }
+              : entry;
+          }),
           ...additions.filter((entry) => !latest.accounts.some((known) => known.id === entry.id)),
         ],
       }));

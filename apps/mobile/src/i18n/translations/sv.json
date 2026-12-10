@@ -4959,6 +4959,7 @@
   "daac253c4c888b98": ["Slut på användning · ", ["window"]],
   "13b23ed30474242c": ["Det gick inte att kontrollera användningen: ", ["error"]],
   "b646f6a12a6953bc": "Användningen är inte kontrollerad än",
+  "59c9f68eb5bf5b18": "Användningen är okänd",
   "5d91deb6e6c5cb88": "Redo",
   "a54f921621d6a620": [
     [
@@ -5017,6 +5018,7 @@
   "f011c11c9abd934f": ["Automatiskt byte pausat till ", ["time"], ": 5 byten på en timme."],
   "a00d7b6345067c28": "Lägg till ett konto till för att fortsätta arbeta när det här tar slut.",
   "be525c9e8b9266ae": ["Nästa: ", ["name"], "."],
+  "16cbf755b4ff4aa6": ["Inget medtaget konto har utrymme kvar. Uteslutna: ", ["names"], "."],
   "2610ccdf96713d05": "Inget annat konto har utrymme kvar.",
   "f13b030dbd317a54": ["slut på användning: ", ["window"]],
   "9563719dabc5e88a": "slut på användning",

@@ -39,6 +39,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../ui/empty
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
 import { Spinner } from "../../ui/spinner";
+import { Switch } from "../../ui/switch";
 import { toastManager } from "../../ui/toast";
 import { LimitWindows } from "../../usage/UsageLimits";
 import { ProviderAuthenticationSection } from "../ProviderAuthenticationSection";
@@ -132,15 +133,6 @@ export function ProviderAccountsSection({
       case "sign-in":
       case "sign-in-again":
         return signIn(`${PROVIDER_ACCOUNT_RENEW_METHOD_PREFIX}${account.id}`);
-      case "auto-switch-off":
-      case "auto-switch-on":
-        return outcome(
-          await setAutoSwitch({
-            ...target,
-            input: { ...target.input, enabled: item === "auto-switch-on" },
-          }),
-          gt`Couldn't change automatic switching`,
-        );
       case "rename":
         setRenameError(null);
         return setRenaming(account.id);
@@ -291,6 +283,67 @@ export function ProviderAccountsSection({
         </Empty>
       ) : (
         <SettingsGroup>
+          <SettingsRow
+            title={gt`Switch accounts at usage limits`}
+            description={gt`When the active account runs out of usage, T3 moves every Claude thread to another signed-in account with room left and continues the stopped threads. This setting also applies to other providers' accounts. An account's own switch leaves it out.`}
+            status={
+              <span className="flex flex-wrap items-center gap-1">
+                {snapshot.autoSwitch.blockedReason === "paused" ? (
+                  <span className="text-warning">
+                    {autoSwitchStatusText(snapshot, now, formatTime, m)}{" "}
+                    <Button
+                      size="xs"
+                      variant="link"
+                      onClick={async () =>
+                        outcome(
+                          await resume({ environmentId, input: { instanceId } }),
+                          gt`Couldn't resume`,
+                        )
+                      }
+                    >
+                      <T>Resume now</T>
+                    </Button>
+                  </span>
+                ) : (
+                  autoSwitchStatusText(snapshot, now, formatTime, m)
+                )}
+                {lastSwitch ? (
+                  <>
+                    <span>
+                      {gt`Last switch ${{ time: formatTime(lastSwitch.at) }}: ${{ accounts: switchAccountsText(lastSwitch) }} (${{ reason: switchReasonText(lastSwitch, providerAccountsClientId, m) }})`}
+                    </span>
+                    <Popover>
+                      <PopoverTrigger render={<Button size="xs" variant="link" />}>
+                        <T>History</T>
+                      </PopoverTrigger>
+                      <PopoverPopup align="start">
+                        <div className="grid max-w-md gap-1.5 text-xs">
+                          {snapshot.history.map((entry) => (
+                            <div key={entry.at}>
+                              {formatTime(entry.at)} · {switchAccountsText(entry)}{" "}
+                              <span className="text-muted-foreground">
+                                · {switchReasonText(entry, providerAccountsClientId, m)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </PopoverPopup>
+                    </Popover>
+                  </>
+                ) : null}
+              </span>
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["switchAccountsAtUsageLimits"]}
+                checked={switchEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ switchAccountsAtUsageLimits: Boolean(checked) })
+                }
+                aria-label={gt`Switch accounts at usage limits`}
+              />
+            }
+          />
           {snapshot.accounts.map((account) => {
             const renewId = `${PROVIDER_ACCOUNT_RENEW_METHOD_PREFIX}${account.id}`;
             const model = accountRowModel({
@@ -370,21 +423,18 @@ export function ProviderAccountsSection({
                         <T>Active</T>
                       </Badge>
                     ) : null}
-                    {account.plan ? (
+                    {account.plan && !account.name.includes(account.plan) ? (
                       <Badge variant="outline" size="sm">
                         {account.plan}
                       </Badge>
                     ) : null}
-                    {account.organizationName && account.organizationKind !== "personal" ? (
+                    {account.organizationName &&
+                    (account.organizationKind === "team" ||
+                      account.organizationKind === "enterprise") ? (
                       <Badge variant="secondary" size="sm">
                         {account.organizationName}
                       </Badge>
                     ) : null}
-                    {account.autoSwitch ? null : (
-                      <Badge variant="outline" size="sm">
-                        <T>Not in automatic switching</T>
-                      </Badge>
-                    )}
                   </div>
                   <div
                     aria-live="polite"
@@ -402,10 +452,15 @@ export function ProviderAccountsSection({
                         <span aria-hidden>·</span>
                       </>
                     ) : null}
-                    {model.tone === "busy" ? <Spinner size="xs" tone="muted" /> : null}
-                    {dot ? <span aria-hidden className={cn("size-1.5 rounded-full", dot)} /> : null}
-                    <span className={model.tone === "error" ? "text-destructive" : undefined}>
-                      {model.status}
+                    {/* One group, so a wrap never leaves the dot behind its text. */}
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      {model.tone === "busy" ? <Spinner size="xs" tone="muted" /> : null}
+                      {dot ? (
+                        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dot)} />
+                      ) : null}
+                      <span className={model.tone === "error" ? "text-destructive" : undefined}>
+                        {model.status}
+                      </span>
                     </span>
                     {model.signInEndsInDays !== null ? (
                       <span className="text-warning">
@@ -418,16 +473,6 @@ export function ProviderAccountsSection({
                       <span>· {gt`checked ${{ time: formatTime(account.usageCheckedAt) }}`}</span>
                     ) : null}
                   </div>
-                  {account.usageLimits && account.usageLimits.windows.length > 0 ? (
-                    <div className={cn("mt-2 max-w-xl", model.usageStale && "opacity-60")}>
-                      <LimitWindows
-                        driver={provider.driver}
-                        windows={account.usageLimits.windows}
-                        now={now}
-                        compact
-                      />
-                    </div>
-                  ) : null}
                   {showFlow(renewId) ? (
                     <div className="mt-2">
                       <ProviderAuthenticationSection
@@ -468,6 +513,21 @@ export function ProviderAccountsSection({
                       {actionLabel}
                     </Button>
                   ) : null}
+                  <Switch
+                    size="sm"
+                    checked={account.autoSwitch}
+                    disabled={readOnly || snapshot.switching !== null || flowActive}
+                    onCheckedChange={async (enabled) =>
+                      outcome(
+                        await setAutoSwitch({
+                          environmentId,
+                          input: { instanceId, accountId: account.id, enabled },
+                        }),
+                        gt`Couldn't change automatic switching`,
+                      )
+                    }
+                    aria-label={gt`${{ name: account.name }} in automatic switching`}
+                  />
                   {readOnly || model.menu.length === 0 ? null : (
                     <Menu>
                       <MenuTrigger
@@ -483,7 +543,12 @@ export function ProviderAccountsSection({
                       </MenuTrigger>
                       <MenuPopup align="end">
                         {model.menu
-                          .filter((item) => item !== "remove")
+                          .filter(
+                            (item) =>
+                              item !== "remove" &&
+                              item !== "auto-switch-on" &&
+                              item !== "auto-switch-off",
+                          )
                           .map((item) => (
                             <MenuItem
                               key={item}
@@ -508,6 +573,21 @@ export function ProviderAccountsSection({
                     </Menu>
                   )}
                 </div>
+                {account.usageLimits && account.usageLimits.windows.length > 0 ? (
+                  // Own grid row under the text, so every account's bars start and end at the same place.
+                  <div
+                    className={cn(
+                      "col-span-2 col-start-2 max-w-xl",
+                      model.usageStale && "opacity-60",
+                    )}
+                  >
+                    <LimitWindows
+                      driver={provider.driver}
+                      windows={account.usageLimits.windows}
+                      now={now}
+                    />
+                  </div>
+                ) : null}
               </div>
             );
           })}
@@ -550,67 +630,6 @@ export function ProviderAccountsSection({
               </div>
             </div>
           ) : null}
-          <SettingsRow
-            title={gt`Switch accounts at usage limits`}
-            description={gt`When the active account runs out of usage, T3 moves every Claude thread to another signed-in account with room left and continues the stopped threads. This setting also applies to other providers' accounts.`}
-            status={
-              <span className="flex flex-wrap items-center gap-1">
-                {snapshot.autoSwitch.blockedReason === "paused" ? (
-                  <span className="text-warning">
-                    {autoSwitchStatusText(snapshot, formatTime, m)}{" "}
-                    <Button
-                      size="xs"
-                      variant="link"
-                      onClick={async () =>
-                        outcome(
-                          await resume({ environmentId, input: { instanceId } }),
-                          gt`Couldn't resume`,
-                        )
-                      }
-                    >
-                      <T>Resume now</T>
-                    </Button>
-                  </span>
-                ) : (
-                  autoSwitchStatusText(snapshot, formatTime, m)
-                )}
-                {lastSwitch ? (
-                  <>
-                    <span>
-                      {gt`Last switch ${{ time: formatTime(lastSwitch.at) }}: ${{ accounts: switchAccountsText(lastSwitch) }} (${{ reason: switchReasonText(lastSwitch, providerAccountsClientId, m) }})`}
-                    </span>
-                    <Popover>
-                      <PopoverTrigger render={<Button size="xs" variant="link" />}>
-                        <T>History</T>
-                      </PopoverTrigger>
-                      <PopoverPopup align="start">
-                        <div className="grid max-w-md gap-1.5 text-xs">
-                          {snapshot.history.map((entry) => (
-                            <div key={entry.at}>
-                              {formatTime(entry.at)} · {switchAccountsText(entry)}{" "}
-                              <span className="text-muted-foreground">
-                                · {switchReasonText(entry, providerAccountsClientId, m)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </PopoverPopup>
-                    </Popover>
-                  </>
-                ) : null}
-              </span>
-            }
-            control={
-              <ScopedSwitch
-                settingKeys={["switchAccountsAtUsageLimits"]}
-                checked={switchEnabled}
-                onCheckedChange={(checked) =>
-                  updateSettings({ switchAccountsAtUsageLimits: Boolean(checked) })
-                }
-                aria-label={gt`Switch accounts at usage limits`}
-              />
-            }
-          />
         </SettingsGroup>
       )}
       {accountSwitch.dialog}
