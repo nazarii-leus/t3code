@@ -1,10 +1,5 @@
-import type {
-  ContextMenuSource,
-  SidebarFolderIconName,
-  SidebarFolderSort,
-} from "@t3tools/contracts";
+import type { ContextMenuSource, SidebarFolderIconName } from "@t3tools/contracts";
 import {
-  ArrowDownUpIcon,
   BookOpenIcon,
   BriefcaseIcon,
   BugIcon,
@@ -173,13 +168,6 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     to: string,
     zone: FolderDropZone,
   ) => { readonly ok: boolean; readonly label: string };
-  /** The session order of a top folder, shown and changed on its open heading. */
-  sort?: SidebarFolderSort;
-  onSortMenu?: (
-    path: string,
-    position: { x: number; y: number },
-    source: ContextMenuSource,
-  ) => void;
   onContextMenu?: (
     path: string,
     position: { x: number; y: number },
@@ -278,18 +266,6 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
     props.depth === 0
       ? (SIDEBAR_FOLDER_ICONS[(props.icon ?? "folder") as SidebarFolderIconName] ?? FolderIcon)
       : null;
-  const sortLabel =
-    props.sort === undefined
-      ? null
-      : {
-          state: gt`State`,
-          activity: gt`Last activity`,
-          created: gt`Created`,
-          title: gt`Title`,
-          manual: gt`My order`,
-        }[props.sort];
-  const showSort =
-    props.depth === 0 && !collapsed && !props.edit && props.onSortMenu && sortLabel !== null;
   const content = (
     <>
       <ChevronDownIcon
@@ -312,7 +288,13 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
           {name}
         </span>
       )}
-      <SidebarFolderCounts counts={props.counts} showClasses={collapsed} />
+      {/* Its buttons take the mark's place on hover, as ⋯ does on a row. */}
+      {collapsed ? (
+        <SidebarFolderCounts
+          counts={props.counts}
+          className="group-focus-within/user-folder:hidden group-hover/user-folder:hidden"
+        />
+      ) : null}
     </>
   );
   return (
@@ -322,7 +304,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       data-user-folder={props.edit || !props.onFolderDrop ? undefined : path}
       data-folder-path={props.edit ? undefined : path}
       className={cn(
-        "group/user-folder relative flex list-none items-center gap-0.5 rounded-(--control-radius) select-none data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
+        "group/user-folder relative flex list-none items-center gap-0.5 rounded-(--control-radius) select-none hover:bg-sidebar-row-hover data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
         props.depth === 0 && "mt-2 first:mt-0",
       )}
     >
@@ -361,40 +343,17 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
             );
           }}
           className={cn(
-            "flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            // The whole heading lights on hover, its buttons too.
+            "flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             folderInset(props.depth),
           )}
         >
           {content}
         </button>
       )}
-      {showSort ? (
-        <button
-          type="button"
-          data-sidebar-action-for={props.rowId}
-          aria-label={gt`Order: ${{ order: sortLabel }}`}
-          className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          onClick={(event) => {
-            const bounds = event.currentTarget.getBoundingClientRect();
-            props.onSortMenu?.(
-              path,
-              { x: bounds.left, y: bounds.bottom },
-              contextMenuSourceOf(event),
-            );
-          }}
-        >
-          <ArrowDownUpIcon aria-hidden className="size-3" />
-          {sortLabel}
-        </button>
-      ) : null}
       {props.onNewThread && !props.edit ? (
-        <span
-          className={cn(
-            "flex shrink-0 items-center pe-1",
-            !showSort &&
-              "opacity-0 focus-within:opacity-100 group-hover/user-folder:opacity-100 pointer-coarse:opacity-100",
-          )}
-        >
+        // Hidden, the buttons take no room, so a folded folder's mark stays in the rows' column.
+        <span className="flex max-w-0 shrink-0 items-center overflow-hidden opacity-0 focus-within:max-w-none focus-within:pe-1 focus-within:opacity-100 group-hover/user-folder:max-w-none group-hover/user-folder:pe-1 group-hover/user-folder:opacity-100 pointer-coarse:max-w-none pointer-coarse:pe-1 pointer-coarse:opacity-100">
           <Tooltip>
             <TooltipTrigger
               render={

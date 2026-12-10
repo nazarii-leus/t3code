@@ -13,7 +13,10 @@ import type { SidebarAttentionClass } from "../../sidebarUserFolders";
  * One mark per state, the same on rows, folded headings and the counters. Solid marks are the
  * user's move, hollow ones the agent's; shapes differ too, so no state depends on colour alone.
  */
-export function SidebarStateMark(props: { cls: SidebarAttentionClass; className?: string }) {
+export function SidebarStateMark(props: {
+  cls: SidebarAttentionClass;
+  className?: string | undefined;
+}) {
   switch (props.cls) {
     case "needsYou":
       return (

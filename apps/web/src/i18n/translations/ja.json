@@ -7831,6 +7831,7 @@
   "c3f232dde5df8094": "すべてのプロジェクトを表示",
   "a409465fa05529e4": "空",
   "edd7cb7dbaf04556": "Settled",
+  "25262c186eaf8e03": "Only the newest are loaded",
   "dd5909f43bec0eba": "未分類",
   "1c8202dc72ed807c": "ピン留め済み",
   "3b9253caa570fffe": "アクティブ",
@@ -21100,6 +21101,8 @@
       }
     ]
   ],
+  "7fade2c759adc13c": "Active now",
+  "2da6b2ea5e9e37ec": ["Active ", ["time"], " ago"],
   "5b43574dce682f85": "エラーが発生しました",
   "f923e3ed6cf7fd31": "スレッドをスヌーズ",
   "9440a93941cd8f94": "セットアップ中",
@@ -21113,9 +21116,12 @@
   "f2c2d92538d121a6": "失敗",
   "615d2fdc0a93bb24": "再開",
   "3289313a9cc92802": "完了",
-  "340927ff0844bc94": "Child asks",
-  "b28bf050addfb2c5": "質問",
-  "800a6662a4deefc5": "プラン",
+  "25daf16948ee146a": "A child session asks you",
+  "17f925b37b929c9f": "Waits for your approval",
+  "4e6eeb790936d49e": "Asks you a question",
+  "61eef3d524eacc4a": "Has a plan for you to review",
+  "fabc27a3be616f9f": "Has a guest request",
+  "eb63bac3e61e6d62": "Stopped at a usage limit",
   "915c92ecde05b381": "保留中",
   "231c9f85d96ddef0": ["課題 ", ["key"], ": ", ["title"], "、", ["state"]],
   "aa39617918698ec0": [
@@ -21130,26 +21136,6 @@
   "48d13bc9ce37be5e": "スレッドの操作",
   "ae995bf13359c919": "フォーク",
   "184ef2c4573aad26": "Delegated task",
-  "e96f13aee1bd8957": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " child session"],
-        "other": ["Show ", ["count"], " child sessions"]
-      }
-    ]
-  ],
-  "1a7c92ea9db8c43a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Hide ", ["count"], " child session"],
-        "other": ["Hide ", ["count"], " child sessions"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "ピン留め済み",
   "c44f94c59e5d5430": [
     [
@@ -21290,13 +21276,7 @@
     },
     " の変更内容"
   ],
-  "6522807e51cb29f1": "状態",
-  "c1792bc2cfdda8d8": "最終アクティビティ",
-  "e99415bce01b1962": "作成日時",
-  "b8280dcc9dac7ca8": "タイトル",
-  "4b92d191513a0a85": "手動の順序",
   "d5c8fa1b5d3127db": "フォルダー名",
-  "0c8b3010c739a33e": ["並び順: ", ["order"]],
   "3a32cca1383ddc70": [["folder"], " に新しいスレッド"],
   "c5b777bcc2e598c8": [["folder"], " の操作"],
   "bd552766bcbbe3b3": "デスクトップアプリ",
@@ -21621,10 +21601,15 @@
     ["version"],
     " をインストールしてください。"
   ],
+  "6522807e51cb29f1": "状態",
   "ec47c8f1e2bd9386": "対応待ちを先に",
+  "c1792bc2cfdda8d8": "最終アクティビティ",
   "0895defd82a7c4a4": "最近の活動順",
+  "e99415bce01b1962": "作成日時",
   "b0d3e83470390d28": "新しい順",
+  "b8280dcc9dac7ca8": "タイトル",
   "6c9c018e17eb4bb3": "A から Z",
+  "4b92d191513a0a85": "手動の順序",
   "baccbe590a585263": "ドラッグで並べ替え",
   "40def19c60cc587d": [["total"], " 件中 ", ["failed"], " 件のスレッドを移動できませんでした"],
   "cab0cdda66211faa": "ほかのスレッドは移動しました。接続が戻ったらもう一度お試しください。",

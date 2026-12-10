@@ -279,17 +279,22 @@ describe("sidebar folders", () => {
     ).toHaveLength(8);
   });
 
-  it("shows a folder's order on its heading and changes it from there", async () => {
+  it("sorts a folder from its menu, with no order label on its heading", async () => {
     const { stack, show, save } = setup({
       threads: THREADS,
       layout: [{ path: "Team" }, { path: "Customers" }],
       routeThread: 1,
     });
     using _stack = stack;
-    await using _screen = await renderSidebar();
+    await using screen = await renderSidebar();
+    expect(screen.container.querySelector('[aria-label^="Order:"]')).toBeNull();
     show.mockResolvedValueOnce("sort:title");
-    await userEvent.click(page.getByRole("button", { name: "Order: State" }).first());
-    const items = show.mock.calls[0]![0] as ReadonlyArray<{ id: string; checked?: boolean }>;
+    await userEvent.click(page.getByRole("button", { name: "Actions for Team" }));
+    const menu = show.mock.calls[0]![0] as ReadonlyArray<{
+      id: string;
+      children?: ReadonlyArray<{ id: string; checked?: boolean }>;
+    }>;
+    const items = menu.find((item) => item.id.startsWith("sort:"))!.children!;
     expect(items.map((item) => [item.id, item.checked])).toEqual([
       ["sort:state", true],
       ["sort:activity", false],
@@ -318,7 +323,7 @@ describe("sidebar folders", () => {
     ]);
     show.mockResolvedValueOnce("sort:title");
     // The click moves the pointer over the list, which holds the order.
-    await userEvent.click(page.getByRole("button", { name: "Order: State" }).nth(1));
+    await userEvent.click(page.getByRole("button", { name: "Actions for Customers" }));
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
     vi.mocked(useSidebarFolderLayout).mockReturnValue({
       layout: save.mock.calls[0]![0],
@@ -337,7 +342,7 @@ describe("sidebar folders", () => {
     ]);
   });
 
-  it("folds a folder to its counts and keeps the open thread", async () => {
+  it("folds a folder to one mark for what needs you and keeps the open thread", async () => {
     const { stack } = setup({ threads: THREADS, layout: [], routeThread: 2 });
     using _stack = stack;
     await using screen = await renderSidebar();
@@ -349,8 +354,13 @@ describe("sidebar folders", () => {
       .element(screen.getByText("Brummer camera", { exact: true }))
       .not.toBeInTheDocument();
     await expect.element(screen.getByText("PuL incident")).toBeInTheDocument();
-    // One thread needs you, four are in the folder; ICU wraps the count in bidi isolates.
-    expect(customers.element().textContent?.replace(/[^\w ]/gu, "")).toBe("Customers11 need you4");
+    // No number, only one mark for the one that needs you, which its buttons replace on hover;
+    // ICU wraps the count in bidi isolates.
+    expect(customers.element().textContent?.replace(/[^\w ]/gu, "")).toBe("Customers1 need you");
+    const mark = customers.element().querySelector("[data-testid=sidebar-folder-mark]")!;
+    expect(mark.className).toContain("group-hover/user-folder:hidden");
+    await userEvent.click(customers);
+    expect(customers.element().querySelector("[data-testid=sidebar-folder-mark]")).toBeNull();
   });
 
   it("jumps with F8, opens Move to folder with Alt+M and starts a child session with Ctrl+Alt+C", async () => {
@@ -590,21 +600,33 @@ describe("sidebar folders", () => {
     await expect.element(results).not.toBeInTheDocument();
   });
 
-  it("shows the strip only with folders or 13 threads", async () => {
-    const plain = (count: number) =>
-      Array.from({ length: count }, (_, index) => thread(index + 1, `Plain ${index + 1}`));
+  it("shows the strip only with folders or 13 threads, and only its counters above zero", async () => {
+    const plain = (count: number, asking: boolean) =>
+      Array.from({ length: count }, (_, index) =>
+        thread(index + 1, `Plain ${index + 1}`, { hasPendingApprovals: asking && index === 0 }),
+      );
     {
-      const { stack } = setup({ threads: plain(12), layout: [], routeThread: 1 });
+      const { stack } = setup({ threads: plain(12, true), layout: [], routeThread: 1 });
       using _stack = stack;
       await using screen = await renderSidebar();
       await expect.element(screen.getByText("Plain 12")).toBeInTheDocument();
       await expect.element(screen.getByTestId("sidebar-attention-strip")).not.toBeInTheDocument();
     }
     {
-      const { stack } = setup({ threads: plain(13), layout: [], routeThread: 1 });
+      const { stack } = setup({ threads: plain(13, true), layout: [], routeThread: 1 });
       using _stack = stack;
       await using screen = await renderSidebar();
-      await expect.element(screen.getByTestId("sidebar-attention-strip")).toBeInTheDocument();
+      const strip = screen.getByTestId("sidebar-attention-strip");
+      await expect.element(strip).toBeInTheDocument();
+      expect(strip.element().querySelectorAll("button")).toHaveLength(1);
+    }
+    {
+      // Nothing to count: no strip of zeros.
+      const { stack } = setup({ threads: plain(13, false), layout: [], routeThread: 1 });
+      using _stack = stack;
+      await using screen = await renderSidebar();
+      await expect.element(screen.getByText("Plain 13")).toBeInTheDocument();
+      await expect.element(screen.getByTestId("sidebar-attention-strip")).not.toBeInTheDocument();
     }
   });
 
@@ -979,6 +1001,35 @@ describe("sidebar folders", () => {
     expect(row(3)).not.toContain("from Lead");
   });
 
+  it("moves a settled child to its folder's Settled list, saying whose it is", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Done child", { tags: ["parent:thread-1"], settled: true }),
+        thread(3, "Live child", { tags: ["parent:thread-1"] }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    await using screen = await renderSidebar();
+    const row = (index: number) =>
+      screen.container.querySelector<HTMLElement>(`[data-thread-item="local:thread-${index}"]`);
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-3 <local:thread-1>"),
+    );
+    expect(row(2)).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "Settled", exact: true }));
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-2 <ufolder:Team>"),
+    );
+    expect(row(2)!.textContent).toContain("from Lead");
+  });
+
   it("moves a child with what is below it, and keeps it with its parent otherwise", async () => {
     const { stack, show, moveThreadToFolder } = setup({
       threads: [
@@ -1050,7 +1101,7 @@ describe("sidebar folders", () => {
     expect(save).toHaveBeenCalledWith([{ path: "Team", context: "Us." }]);
   });
 
-  it("draws child sessions as a tree whose lines meet the state marks, and folds it by the count", async () => {
+  it("draws child sessions as a tree hanging from the titles, always open", async () => {
     const { stack } = setup({
       threads: [
         thread(1, "Lead", { tags: ["in:Team"] }),
@@ -1061,6 +1112,12 @@ describe("sidebar folders", () => {
       layout: [],
       routeThread: 1,
     });
+    const TITLES: Record<number, string> = {
+      1: "Lead",
+      2: "Check the logs",
+      3: "Run the tests",
+      4: "Draft the fix",
+    };
     using _stack = stack;
     // The real styles, so positions are what the app draws.
     const style = document.createElement("style");
@@ -1073,11 +1130,19 @@ describe("sidebar folders", () => {
     const row = (index: number) =>
       screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-${index}"]`);
     await vi.waitFor(() => expect(row(4)).not.toBeNull());
-    const markOf = (index: number) => row(index)!.querySelector(".size-3")!.getBoundingClientRect();
+    // Where a title's text starts and where its row's middle is.
+    const titleOf = (index: number) =>
+      [...row(index)!.querySelectorAll("span")]
+        .find((span) => span.textContent === TITLES[index])!
+        .getBoundingClientRect();
+    const middleOf = (index: number) => {
+      const bounds = row(index)!.getBoundingClientRect();
+      return bounds.top + bounds.height / 2;
+    };
     const linesOf = (index: number) =>
       row(index)!.closest("li")!.querySelector("[data-testid=sidebar-branch-lines]")!;
-    // Each child's branch leaves its parent's line under the parent's mark and stops a pixel
-    // short of its own; a list that runs on passes the rows between.
+    // Each child's branch leaves its parent's line, 3px into the parent's title, and stops 3px
+    // short of its own title at its middle; a list that runs on passes the rows between.
     const near = (actual: number, expected: number) =>
       expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
     const part = (index: number, kinds: string) =>
@@ -1087,30 +1152,27 @@ describe("sidebar folders", () => {
       [3, 2],
       [4, 1],
     ] as const) {
-      const parentMark = markOf(parent);
-      const childMark = markOf(child);
-      near(part(child, "[data-branch=corner], [data-branch=trunk]").left, parentMark.left + 5);
+      near(part(child, "[data-branch=corner], [data-branch=trunk]").left, titleOf(parent).left + 3);
       const branch = part(child, "[data-branch=corner], [data-branch=stub]");
-      near(branch.right, childMark.left - 1);
-      near(branch.bottom, childMark.top + childMark.height / 2);
+      near(branch.right, titleOf(child).left - 3);
+      near(branch.bottom, middleOf(child));
+      // A child's title sits one short step (14px) further in than its parent's.
+      near(titleOf(child).left - titleOf(parent).left, 14);
     }
-    // The lead's line starts under its mark; the line of its list runs past its child's child.
-    expect(part(1, "[data-branch=opens]").top).toBeGreaterThan(markOf(1).bottom);
-    near(part(3, "[data-branch=through]").left, markOf(1).left + 5);
+    // The lead's line starts under its title; the line of its list runs past its child's child.
+    expect(part(1, "[data-branch=opens]").top).toBeGreaterThan(middleOf(1) + 5);
+    near(part(3, "[data-branch=through]").left, titleOf(1).left + 3);
     expect(linesOf(3).children).toHaveLength(2);
     expect(linesOf(4).children).toHaveLength(1);
 
-    // The count after the lead's title folds its three sessions, and then stays as +3.
-    const hide = screen.getByRole("button", { name: "Hide 3 child sessions" });
-    await userEvent.click(hide);
-    await vi.waitFor(() => expect(row(2)).toBeNull());
-    const show = screen.getByRole("button", { name: "Show 3 child sessions" });
-    await expect.element(show).toHaveTextContent("+3");
+    // Nothing folds a tree: → and ← only move between a parent and its first child.
+    expect(row(1)!.closest("li")!.querySelector("button[aria-expanded]")).toBeNull();
     row(1)!.focus();
     await userEvent.keyboard("{ArrowRight}");
-    await vi.waitFor(() => expect(row(4)).not.toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(row(2)));
     await userEvent.keyboard("{ArrowLeft}");
-    await vi.waitFor(() => expect(row(4)).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(row(1)));
+    expect(row(4)).not.toBeNull();
   });
 
   it("lists a child session under its parent before its first message, one short step in", async () => {
@@ -1142,24 +1204,35 @@ describe("sidebar folders", () => {
       Number.parseFloat(getComputedStyle(element).paddingInlineStart);
     const fontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
     expect(inset(draftRow.element().querySelector("[role=button]")!) - inset(parentRow)).toBe(
-      0.75 * fontSize,
+      0.875 * fontSize,
     );
   });
 
-  it("shows only ⋯ on a folder row's hover, and a ring for a thread with nothing going on", async () => {
+  it("ends a folder row with its state, no time or ask word, and puts ⋯ on it on hover", async () => {
     const { stack } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
     await using screen = await renderSidebar();
-    const row = screen.container.querySelector<HTMLElement>(
-      `[data-sidebar-row="${ENV}:thread-1"]`,
-    )!;
-    await vi.waitFor(() => expect(row).not.toBeNull());
-    const item = row.closest("li")!;
-    expect(item.querySelector('[aria-label="Thread actions"]')).not.toBeNull();
+    const row = (index: number) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-${index}"]`)!;
+    await vi.waitFor(() => expect(row(4)).not.toBeNull());
+    const state = (index: number) => row(index).querySelector("[data-testid=sidebar-row-state]")!;
+    // Idle says nothing; waiting for approval is one mark, without the word.
+    expect(state(1).querySelector("svg")).toBeNull();
+    expect(state(4).querySelector("svg")).not.toBeNull();
+    expect(row(4).textContent).not.toContain("Approval");
+    const item = row(4).closest("li")!;
     expect(item.querySelector('[aria-label="New child session"]')).toBeNull();
     expect(item.querySelector('[aria-label="Snooze thread"]')).toBeNull();
-    // The state slot is never empty.
-    expect(row.querySelector(".size-3 > svg")).not.toBeNull();
+    // The menu button sits on the mark, centred on it, at the row's end.
+    const center = (bounds: DOMRect) => bounds.left + bounds.width / 2;
+    const menu = item.querySelector('[aria-label="Thread actions"]')!.getBoundingClientRect();
+    const mark = state(4).getBoundingClientRect();
+    expect(Math.abs(center(menu) - center(mark))).toBeLessThanOrEqual(1);
+    expect(row(4).getBoundingClientRect().right - mark.right).toBeLessThanOrEqual(11);
   });
 
   it("takes a merge back with Undo, subfolders and the folder merged into as they were", async () => {
@@ -1266,7 +1339,7 @@ describe("sidebar folders", () => {
     stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
     await using screen = await renderSidebar();
     const row = (id: string) => screen.container.querySelector(`[data-sidebar-row="local:${id}"]`);
-    const toggle = page.getByRole("button", { name: "Settled 1" });
+    const toggle = page.getByRole("button", { name: "Settled", exact: true });
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     expect(row("thread-7")).toBeNull();
     await userEvent.click(toggle);
@@ -1291,7 +1364,11 @@ describe("sidebar folders", () => {
     const { stack } = setup({
       threads: [
         ...THREADS,
-        thread(7, "Worker", { tags: ["in:Customers/PuL"], childOf: { parent: 1, by: "mcp" } }),
+        thread(7, "Worker", {
+          tags: ["in:Customers/PuL"],
+          childOf: { parent: 1, by: "mcp" },
+          live: true,
+        }),
         thread(8, "Explore", { tags: ["in:Team"], childOf: { parent: 1, by: "provider" } }),
       ],
       layout: [],
@@ -1329,7 +1406,7 @@ describe("sidebar folders", () => {
     );
     expect(screen.container.querySelector('[data-sidebar-row="local:thread-3"]')).toBeNull();
     expect(screen.container.querySelector('[data-sidebar-row="local:thread-4"]')).toBeNull();
-    expect(page.getByRole("button", { name: "Settled 1" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Settled", exact: true }).query()).toBeNull();
   });
 
   it("files a dragged row into the folder it is dropped on, and out again on Unfiled", async () => {

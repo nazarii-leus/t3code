@@ -121,7 +121,7 @@ import {
   setFileDragActive,
 } from "../Sidebar.logic";
 import { SidebarStateMark } from "./SidebarStateMark";
-import type { SidebarAttentionClass, SidebarRowBranch } from "../../sidebarUserFolders";
+import type { SidebarRowBranch } from "../../sidebarUserFolders";
 import { SidebarBranchLines } from "./SidebarBranchLines";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
@@ -215,6 +215,24 @@ function RelativeTimeLabel(props: { timestamp: string | null }) {
   return props.timestamp === null
     ? null
     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
+}
+
+/** "Active 3h ago" in a thread's card, kept fresh by the minute tick. */
+function ActivityLine(props: { timestamp: string }) {
+  const gt = useGT();
+  const nowMinute = useNowMinute();
+  const m = useMessages();
+  const label = compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
+  if (label === "") return null;
+  const now = label === m(msg({ context: "relative time" })`now`);
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <ClockIcon aria-hidden className="size-3 shrink-0 stroke-muted-foreground" />
+      <div className="min-w-0 truncate text-foreground/75">
+        {now ? gt`Active now` : gt`Active ${{ time: label }} ago`}
+      </div>
+    </div>
+  );
 }
 
 export function JumpHintBadge(props: { label: string }) {
@@ -329,10 +347,16 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  ask,
+  activityAt,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
+  /** What the user is asked, which the row's mark only says is something. */
+  ask: { readonly text: string; readonly fromBelow: boolean } | null;
+  /** When the thread last did something; rows in folders do not show it. */
+  activityAt: string | null;
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -372,6 +396,18 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        {ask ? (
+          <div className="flex min-w-0 items-center gap-2 text-foreground/85">
+            <span className="flex size-3 shrink-0 items-center justify-center">
+              <SidebarStateMark
+                cls="needsYou"
+                className={ask.fromBelow ? "fill-transparent" : undefined}
+              />
+            </span>
+            <div className="min-w-0 truncate">{ask.text}</div>
+          </div>
+        ) : null}
+        {activityAt === null ? null : <ActivityLine timestamp={activityAt} />}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? (
@@ -704,19 +740,14 @@ type SidebarThreadRowProps = {
   childLevel?: number | undefined;
   /** A child's place in its parent's list, for the tree's lines. */
   branch?: SidebarRowBranch | null | undefined;
-  /** A parent's sessions below it in the tree, for the count that folds them. */
-  childCount?: number | undefined;
+  /** Its own children are drawn right below it, so its tree line starts under its title. */
+  childrenBelow?: boolean | undefined;
   /** An unsent child session is drawn under it. */
   childDraftBelow?: boolean | undefined;
   // How a child row came from the row above it.
   relation?: "fork" | "sub" | "task" | null | undefined;
   // `data-sidebar-drop` of the row: where a thread dropped on it is filed.
   dropTarget?: string | undefined;
-  // Folder rows of a parent only: its children folded, and what the fold hides.
-  childrenFolded?: boolean | undefined;
-  foldedChildCount?: number | undefined;
-  foldedChildClass?: SidebarAttentionClass | undefined;
-  onToggleChildren?: ((threadKey: string) => void) | undefined;
   // Unfiled rows: the project's name at the right, since no folder says where the row belongs.
   showProject?: boolean | undefined;
   /** For a child filed in another folder than its parent: the parent's title. */
@@ -1041,7 +1072,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       : runStatus;
   const isWokeStatus = topStatus?.icon === "woke";
-  // Folder rows show state as one mark at the left, and words only for what the user is asked.
+  // Folder rows show state as one mark at their end; the card says what is asked.
   const attentionClass = resolveSidebarAttentionClass({ ...thread, lastVisitedAt });
   const ask = resolveSidebarAsk({ ...thread, lastVisitedAt });
   // What a child session or task below asks shows here too, said as theirs.
@@ -1049,18 +1080,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (ask === "approval" || ask === "question") &&
     !thread.hasPendingApprovals &&
     !thread.hasPendingUserInput;
-  const askLabel = askedBelow
-    ? gt({ context: "thread status: a child session or task asks the user" })`Child asks`
+  const askDescription = askedBelow
+    ? gt`A child session asks you`
     : ask === "approval"
-      ? gt({ context: "thread status: needs approval" })`Approval`
+      ? gt`Waits for your approval`
       : ask === "question"
-        ? gt({ context: "thread status: asks the user a question" })`Question`
+        ? gt`Asks you a question`
         : ask === "plan"
-          ? gt({ context: "thread status: a plan to accept" })`Plan`
+          ? gt`Has a plan for you to review`
           : ask === "request"
-            ? gt({ context: "thread status: guest request" })`Request`
+            ? gt`Has a guest request`
             : ask === "limited"
-              ? gt({ context: "thread status: usage limited" })`Limited`
+              ? gt`Stopped at a usage limit`
               : null;
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1100,6 +1131,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      ask={askDescription === null ? null : { text: askDescription, fromBelow: askedBelow }}
+      activityAt={resolveThreadActivityTimestamp(thread)}
     />
   );
 
@@ -1303,16 +1336,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
   });
 
-  // A folder row of a parent folds its sessions by the count after its title.
-  const childCount = props.childCount ?? 0;
-  const foldsChildren =
-    (variant === "folder" || variant === "folder-multiline") &&
-    childCount > 0 &&
-    props.onToggleChildren !== undefined;
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
-  // A parent's title keeps it too, so its count sits right after it.
   const titleStretches =
-    (variant !== "card" && !foldsChildren) ||
+    variant !== "card" ||
     !(["top", "middle", "bottom"] as const).some(
       (line) =>
         props.layout[line].some((token) => token.id === "title") &&
@@ -1338,10 +1364,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
-        // A parent's title shares its room with its count, which keeps the minimum for both.
-        foldsChildren
-          ? "min-w-0 shrink"
-          : sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
@@ -1459,9 +1482,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Beside Settle under the pointer, so a row's menu never needs a right-click.
   const rowHoverActions =
     variant !== "card" && variant !== "slim" && variantAction === "settle" ? (
-      <span className="pointer-events-none absolute inset-y-0 right-5 flex items-center opacity-0 transition-opacity group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100">
+      <span
+        className={cn(
+          "pointer-events-none absolute inset-y-0 flex items-center opacity-0 transition-opacity group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
+          // A folder row's ⋯ takes the place of its state mark, centred on it.
+          variant === "folder" || variant === "folder-multiline" ? "-right-1" : "right-5",
+        )}
+      >
         <button
           type="button"
+          data-row-menu
           aria-label={gt`Thread actions`}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
@@ -1488,58 +1518,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       aria-label={props.relation === "fork" ? gt`Fork` : gt`Delegated task`}
       className="size-3 shrink-0 text-sidebar-muted-foreground"
     />
-  ) : null;
-  const foldedCount = props.foldedChildCount ?? childCount;
-  const childFoldLabel = props.childrenFolded
-    ? gt`${plural(
-        { count: foldedCount },
-        {
-          one: part`Show ${{ count: foldedCount }} child session`,
-          other: part`Show ${{ count: foldedCount }} child sessions`,
-        },
-      )}`
-    : gt`${plural(
-        { count: childCount },
-        {
-          one: part`Hide ${{ count: childCount }} child session`,
-          other: part`Hide ${{ count: childCount }} child sessions`,
-        },
-      )}`;
-  // Open, the count shows on hover; folded, it stays with the mark of the most urgent session.
-  const childFoldControl = foldsChildren ? (
-    <>
-      <SharedTooltipTrigger
-        render={
-          <button
-            type="button"
-            data-children-toggle
-            aria-expanded={!props.childrenFolded}
-            aria-label={childFoldLabel}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              props.onToggleChildren?.(threadKey);
-            }}
-            className={cn(
-              "inline-flex h-4.5 min-w-4.5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full px-1.5 text-2xs leading-none font-medium tabular-nums outline-none transition-[opacity,background-color,color] focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              props.childrenFolded
-                ? "bg-sidebar-foreground/7 text-sidebar-foreground/75 hover:bg-sidebar-foreground/12 hover:text-sidebar-foreground"
-                : "text-sidebar-muted-foreground opacity-0 group-any-hover/sidebar-row:opacity-100 hover:bg-sidebar-foreground/7 hover:text-sidebar-foreground",
-            )}
-          />
-        }
-        label={childFoldLabel}
-      >
-        {props.childrenFolded ? (
-          <>
-            <SidebarStateMark cls={props.foldedChildClass ?? "idle"} className="size-2" />
-            {`+${foldedCount}`}
-          </>
-        ) : (
-          String(childCount)
-        )}
-      </SharedTooltipTrigger>
-    </>
   ) : null;
   const terminalStatusIcon = (
     <ThreadTerminalStatusButton
@@ -1954,10 +1932,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
-    // A parent's sessions drawn below it start their line under its mark.
-    const opensBelow =
-      props.childDraftBelow === true ||
-      (foldsChildren && (!props.childrenFolded || foldedCount < childCount));
+    // A parent's sessions drawn below it start their line under its title.
+    const opensBelow = props.childrenBelow === true || props.childDraftBelow === true;
     const treeLines = inFolder && !outline && ((props.branch ?? null) !== null || opensBelow);
     return (
       <li
@@ -2016,9 +1992,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
-              data-children-folded={
-                foldsChildren ? String(props.childrenFolded === true) : undefined
-              }
               aria-label={accessibility.label}
               aria-current={accessibility.current}
               data-testid={
@@ -2074,29 +2047,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {inFolder ? (
+            {outline ? (
               <span className="flex size-3 shrink-0 items-center justify-center">
                 <SidebarStateMark cls={attentionClass} />
               </span>
             ) : null}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
-            {foldsChildren ? (
-              <>
-                {/* The count sits right after the title; what follows keeps its place at the end. */}
-                <span className="flex max-w-max min-w-12 grow-[100] basis-0 items-center gap-1.5">
-                  {title}
-                  {relationIndicator}
-                  {childFoldControl}
-                </span>
-                <span aria-hidden className="min-w-0 flex-1" />
-              </>
-            ) : (
-              <>
-                {title}
-                {relationIndicator}
-              </>
-            )}
+            {title}
+            {relationIndicator}
             {outline ? (
               // The title keeps most of the line: a long machine or model name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
@@ -2130,10 +2089,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "relative ml-auto flex h-6 shrink-0 items-center justify-end",
-                  !outline && "min-w-8",
+                  // A folder row's mark needs only its own width; ⋯ lies over it.
+                  !outline && !(inFolder && variantAction === "settle") && "min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
-                  rowHoverActions && "group-any-hover/sidebar-row:min-w-18",
+                  rowHoverActions &&
+                    variant !== "folder" &&
+                    variant !== "folder-multiline" &&
+                    "group-any-hover/sidebar-row:min-w-18",
                 )}
               >
                 {rowHoverActions}
@@ -2141,6 +2104,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
                     !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                    rowHoverActions &&
+                      "group-has-[[data-row-menu]:focus-visible]/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     ((variantAction === "settle" && showSnoozeButton) || outline) &&
@@ -2183,9 +2148,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
-                  ) : inFolder && !outline && askLabel !== null ? (
-                    // The mark says the state; the time slot says what the user is asked.
-                    <span className="text-xs font-medium text-warning-foreground">{askLabel}</span>
+                  ) : inFolder && !outline ? (
+                    // A folder row says its state by one mark at its end; its card says the rest.
+                    <span
+                      data-testid="sidebar-row-state"
+                      className="flex size-3 items-center justify-center"
+                    >
+                      {attentionClass === "idle" ? null : (
+                        <SidebarStateMark
+                          cls={attentionClass}
+                          // Hollow: what is asked is a child session's, below this one.
+                          className={askedBelow ? "fill-transparent" : undefined}
+                        />
+                      )}
+                    </span>
                   ) : outline ? null : (
                     <span className="text-xs">
                       <RelativeTimeLabel
@@ -2612,6 +2588,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             branchMismatch={branchMismatch}
             terminalStatus={terminalStatus}
             terminalProcessCount={runningTerminalIds.length}
+            ask={null}
+            activityAt={null}
           />
         }
         render={

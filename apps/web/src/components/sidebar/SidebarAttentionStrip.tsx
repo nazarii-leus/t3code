@@ -31,13 +31,18 @@ export function SidebarAttentionStrip(props: {
   onSelect: (cls: SidebarAttentionFilterClass) => void;
 }) {
   const m = useMessages();
+  // A counter at zero says nothing, so only those with threads show, and the one filtering.
+  const shown = COUNTERS.filter(
+    (counter) => props.counts[counter.cls] > 0 || props.active === counter.cls,
+  );
+  if (shown.length === 0) return null;
   return (
     <div
       data-testid="sidebar-attention-strip"
       data-sidebar-attention-strip
       className="@container flex items-center gap-1 px-(--sidebar-row-content-inset) pt-1"
     >
-      {COUNTERS.map((counter) => {
+      {shown.map((counter) => {
         const count = props.counts[counter.cls];
         return (
           <button

@@ -70,7 +70,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         {collapsed ? (
           <SidebarFolderCounts
             counts={props.hiddenCounts}
-            showClasses
             className="group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible"
           />
         ) : null}

@@ -850,22 +850,6 @@ export function useSidebarFolderActions(input: {
     },
   );
 
-  const openSortMenu = useStableCallback(
-    (path: string, position: { x: number; y: number }, source: ContextMenuSource) => {
-      void (async () => {
-        const api = readLocalApi();
-        if (!api || !input.layoutWritable) return;
-        const sort = input.layout.find((candidate) => candidate.path === path)?.sort ?? "state";
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(sortChoices(sort), position, source),
-        );
-        if (clicked._tag === "Failure" || clicked.value === null) return;
-        const next = clicked.value.slice(5) as SidebarFolderSort;
-        input.editLayout((layout) => setSidebarFolderSort(layout, path, next));
-      })();
-    },
-  );
-
   return {
     knownPaths,
     /** The folder whose context dialog is open, and how to save or close it. */
@@ -891,7 +875,6 @@ export function useSidebarFolderActions(input: {
     startNewFolder: (threads: ReadonlyArray<ScopedThreadRef>) =>
       startEdit({ kind: "new", parent: null, threads }, ""),
     openFolderMenu,
-    openSortMenu,
     runFolderAction,
     applyDrop,
     previewDrop,

@@ -8282,6 +8282,7 @@
   "c3f232dde5df8094": "Afficher tous les projets",
   "a409465fa05529e4": "Vide",
   "edd7cb7dbaf04556": "Settled",
+  "25262c186eaf8e03": "Only the newest are loaded",
   "dd5909f43bec0eba": "Sans dossier",
   "1c8202dc72ed807c": "Épinglés",
   "3b9253caa570fffe": "Actifs",
@@ -22158,6 +22159,8 @@
       }
     ]
   ],
+  "7fade2c759adc13c": "Active now",
+  "2da6b2ea5e9e37ec": ["Active ", ["time"], " ago"],
   "5b43574dce682f85": "Une erreur s’est produite",
   "f923e3ed6cf7fd31": "Reporter le fil",
   "9440a93941cd8f94": "Configuration",
@@ -22171,9 +22174,12 @@
   "f2c2d92538d121a6": "Échec",
   "615d2fdc0a93bb24": "Réveillé",
   "3289313a9cc92802": "Terminé",
-  "340927ff0844bc94": "Child asks",
-  "b28bf050addfb2c5": "Question",
-  "800a6662a4deefc5": "Plan",
+  "25daf16948ee146a": "A child session asks you",
+  "17f925b37b929c9f": "Waits for your approval",
+  "4e6eeb790936d49e": "Asks you a question",
+  "61eef3d524eacc4a": "Has a plan for you to review",
+  "fabc27a3be616f9f": "Has a guest request",
+  "eb63bac3e61e6d62": "Stopped at a usage limit",
   "915c92ecde05b381": "En attente",
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22189,26 +22195,6 @@
   "48d13bc9ce37be5e": "Actions du fil",
   "ae995bf13359c919": "Fork",
   "184ef2c4573aad26": "Delegated task",
-  "e96f13aee1bd8957": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " child session"],
-        "other": ["Show ", ["count"], " child sessions"]
-      }
-    ]
-  ],
-  "1a7c92ea9db8c43a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Hide ", ["count"], " child session"],
-        "other": ["Hide ", ["count"], " child sessions"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "Épinglés",
   "c44f94c59e5d5430": [
     [
@@ -22352,13 +22338,7 @@
       "v": "v"
     }
   ],
-  "6522807e51cb29f1": "État",
-  "c1792bc2cfdda8d8": "Dernière activité",
-  "e99415bce01b1962": "Création",
-  "b8280dcc9dac7ca8": "Titre",
-  "4b92d191513a0a85": "Mon ordre",
   "d5c8fa1b5d3127db": "Nom du dossier",
-  "0c8b3010c739a33e": ["Ordre : ", ["order"]],
   "3a32cca1383ddc70": ["Nouveau fil dans ", ["folder"]],
   "c5b777bcc2e598c8": ["Actions pour ", ["folder"]],
   "bd552766bcbbe3b3": "App de bureau",
@@ -22704,10 +22684,15 @@
     ["version"],
     " depuis le bouton de mise à jour."
   ],
+  "6522807e51cb29f1": "État",
   "ec47c8f1e2bd9386": "à vous d'abord",
+  "c1792bc2cfdda8d8": "Dernière activité",
   "0895defd82a7c4a4": "activité récente d'abord",
+  "e99415bce01b1962": "Création",
   "b0d3e83470390d28": "plus récents d'abord",
+  "b8280dcc9dac7ca8": "Titre",
   "6c9c018e17eb4bb3": "A à Z",
+  "4b92d191513a0a85": "Mon ordre",
   "baccbe590a585263": "glisser pour ranger",
   "40def19c60cc587d": ["Impossible de déplacer ", ["failed"], " fils sur ", ["total"]],
   "cab0cdda66211faa": "Les autres ont été déplacés. Réessayez quand la connexion sera rétablie.",

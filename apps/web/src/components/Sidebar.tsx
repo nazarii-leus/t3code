@@ -226,7 +226,7 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
-import { folderInset } from "./sidebar/folderInset";
+import { sessionRowInset } from "./sidebar/folderInset";
 import { useStartChildSession } from "../hooks/useStartChildSession";
 import { childSessionsOf } from "../lib/childSessions";
 import { SidebarChildDraftRow } from "./sidebar/SidebarChildDraftRow";
@@ -375,10 +375,8 @@ import {
   resolveSidebarSessionDrop,
   type SidebarSessionDrop,
   sidebarSessionRows,
-  sidebarChildrenFoldKey,
   sidebarSubSessionRequests,
   sidebarFolderSettledKey,
-  mostUrgentSidebarClass,
   sidebarUserFolderExpansionKey,
   resolveAdjacentAttentionKey,
   type SidebarAttentionClass,
@@ -812,10 +810,6 @@ function useSidebarThreads(input: {
   } = shelves;
   const isFolderCollapsed = (path: string) =>
     !resolveProjectExpanded(projectExpandedById, [sidebarUserFolderExpansionKey(path)]);
-  // Children are open unless their parent was folded on this device.
-  const isChildrenFolded = (threadKey: string) =>
-    projectExpandedById[sidebarChildrenFoldKey(threadKey)] === false;
-  const childFold = { isChildrenFolded, routeKey: routeRowThreadKey };
   const userFolderRows =
     folderTree === null
       ? []
@@ -824,7 +818,6 @@ function useSidebarThreads(input: {
           isCollapsed: isFolderCollapsed,
           isSettledOpen: (path) => projectExpandedById[sidebarFolderSettledKey(path)] === true,
           routeKey: routeRowThreadKey,
-          isChildrenFolded,
         });
   // Once the user has folders, the sessions without one form a single Unfiled section, newest first.
   const unfiled =
@@ -832,27 +825,24 @@ function useSidebarThreads(input: {
       ? null
       : (() => {
           const collapsed = isFolderCollapsed(SIDEBAR_UNFILED_PATH);
-          const rowsOf = (fold?: typeof childFold) =>
-            folderTree.unfiledRoots
-              .toSorted((left, right) =>
-                left.createdAt < right.createdAt ? 1 : left.createdAt > right.createdAt ? -1 : 0,
-              )
-              .flatMap((thread) =>
-                sidebarSessionRows(
-                  {
-                    thread,
-                    children: folderTree.childrenByParentKey.get(threadShellKey(thread)) ?? [],
-                  },
-                  1,
-                  sidebarUserFolderExpansionKey(SIDEBAR_UNFILED_PATH),
-                  null,
-                  fold,
-                ),
-              );
-          const allRows = rowsOf();
+          const allRows = folderTree.unfiledRoots
+            .toSorted((left, right) =>
+              left.createdAt < right.createdAt ? 1 : left.createdAt > right.createdAt ? -1 : 0,
+            )
+            .flatMap((thread) =>
+              sidebarSessionRows(
+                {
+                  thread,
+                  children: folderTree.childrenByParentKey.get(threadShellKey(thread)) ?? [],
+                },
+                1,
+                sidebarUserFolderExpansionKey(SIDEBAR_UNFILED_PATH),
+                null,
+              ),
+            );
           const rows = collapsed
             ? allRows.filter((row) => threadShellKey(row.thread) === routeRowThreadKey)
-            : rowsOf(childFold);
+            : allRows;
           return {
             collapsed,
             rows,
@@ -1000,8 +990,6 @@ function useSidebarThreads(input: {
       const keys = [sidebarUserFolderExpansionKey(path)];
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
     },
-    toggleChildren: (threadKey: string) =>
-      setProjectExpanded([sidebarChildrenFoldKey(threadKey)], isChildrenFolded(threadKey)),
     toggleFolderSettled: (path: string) => {
       const key = sidebarFolderSettledKey(path);
       setProjectExpanded([key], projectExpandedById[key] !== true);
@@ -1806,7 +1794,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attentionOrderedThreads,
     attentionOrderedKeys,
     toggleUserFolder,
-    toggleChildren: toggleChildrenNow,
     toggleFolderSettled,
     allFoldersFolded,
     toggleAllFolders,
@@ -1843,7 +1830,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderLayout: sidebarFolderLayout.layout,
     holdOrder: orderHeld,
   });
-  const toggleChildren = useStableCallback(toggleChildrenNow);
   const [recentOpen, setRecentOpen] = useState(false);
   // A counter's list keeps the threads it had when clicked, so answering one does not move it.
   const [attentionFilter, setAttentionFilter] = useState<{
@@ -2689,8 +2675,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         side: point.y < bounds.top + bounds.height / 2 ? "before" : "after",
         dragged: refs.map((ref) => {
           const key = scopedThreadKey(ref);
-          const parentKey = parentByKey.get(key);
           const thread = threadByKey.get(key);
+          // A settled task listed apart from its parent still works for it.
+          const parentKey =
+            parentByKey.get(key) ??
+            (thread?.lineage.relationshipToParent === "subagent" &&
+            thread.lineage.parentThreadId !== null
+              ? `${ref.environmentId}:${thread.lineage.parentThreadId}`
+              : undefined);
           return {
             id: ref.threadId,
             folder: thread ? listedThreadFolder(thread) : null,
@@ -3170,7 +3162,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ? row.rowId
           : row.kind === "settled"
             ? `${sidebarFolderSettledKey(row.path)}:${row.expanded}`
-            : threadShellKey(row.thread),
+            : row.kind === "settled-more"
+              ? `settled-more:${row.path}`
+              : threadShellKey(row.thread),
       )
       .join("\n"),
     draftIds.join("\n"),
@@ -5058,13 +5052,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         readonly dropTarget: string;
                         readonly showProject?: boolean;
                         readonly fromParent?: string | null;
-                        readonly childFold?:
-                          | {
-                              readonly folded: boolean;
-                              readonly count: number;
-                              readonly hidden: ReadonlyArray<EnvironmentThreadShell>;
-                            }
-                          | undefined;
+                        readonly childrenBelow?: boolean;
                       },
                     ) => {
                       const threadKey = scopedThreadKey(
@@ -5111,21 +5099,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           dropTarget={folderPlacement?.dropTarget}
                           showProject={folderPlacement?.showProject}
                           fromParentTitle={folderPlacement?.fromParent ?? null}
-                          childrenFolded={folderPlacement?.childFold?.folded}
-                          childCount={folderPlacement?.childFold?.count}
                           branch={folderPlacement?.branch}
+                          childrenBelow={folderPlacement?.childrenBelow}
                           childDraftBelow={folderPlacement?.childDraftBelow}
-                          foldedChildCount={folderPlacement?.childFold?.hidden.length}
-                          foldedChildClass={
-                            folderPlacement?.childFold
-                              ? mostUrgentSidebarClass(
-                                  folderPlacement.childFold.hidden.map(
-                                    (child) => classByKey.get(threadShellKey(child)) ?? "idle",
-                                  ),
-                                )
-                              : undefined
-                          }
-                          onToggleChildren={folderPlacement?.childFold ? toggleChildren : undefined}
                           onMoveInFolder={folderPlacement ? moveSessionInFolder : undefined}
                           navigationParent={
                             outline?.id ??
@@ -5237,18 +5213,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       readonly depth: number;
                       readonly childLevel: number;
                       readonly branch: SidebarRowBranch | null;
-                      readonly childFold?: {
-                        readonly folded: boolean;
-                        readonly count: number;
-                        readonly hidden: ReadonlyArray<unknown>;
-                      };
+                      readonly childrenBelow: boolean;
                     }) => {
                       const drafts = childDraftsShown.get(threadShellKey(row.thread)) ?? [];
                       // The drafts come first in the parent's list, above its drawn sessions.
-                      const kidsBelow =
-                        row.childFold !== undefined &&
-                        (!row.childFold.folded ||
-                          row.childFold.hidden.length < row.childFold.count);
+                      const kidsBelow = row.childrenBelow;
                       const through =
                         row.branch === null ? [] : [...row.branch.through, !row.branch.last];
                       return drafts.map((draftId, index) => (
@@ -5491,8 +5460,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onNewThread={startThreadInUserFolder}
                                 onFolderDrop={folderActions.applyDrop}
                                 onFolderDropPreview={folderActions.previewDrop}
-                                sort={row.sort}
-                                onSortMenu={folderActions.openSortMenu}
                                 onContextMenu={folderActions.openFolderMenu}
                                 onFolderKey={folderActions.runFolderAction}
                               />,
@@ -5504,10 +5471,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               items.push(
                                 <li
                                   key={`user-folder-empty:${row.path}`}
-                                  className={cn(
-                                    "flex h-7 list-none items-center text-xs text-sidebar-muted-foreground in-data-folder-drag:hidden",
-                                    folderInset(row.depth + 1),
-                                  )}
+                                  className="flex h-7 list-none items-center text-xs text-sidebar-muted-foreground in-data-folder-drag:hidden"
+                                  // Where the folder's session titles would start.
+                                  style={{ paddingInlineStart: sessionRowInset(row.depth + 1, 0) }}
                                 >
                                   {gt({ context: "a folder with nothing in it" })`Empty`}
                                 </li>,
@@ -5525,10 +5491,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   type="button"
                                   aria-expanded={row.expanded}
                                   onClick={() => toggleFolderSettled(row.path)}
-                                  className={cn(
-                                    "flex h-7 w-full items-center gap-1 rounded-(--control-radius) text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                                    folderInset(row.depth),
-                                  )}
+                                  className="flex h-7 w-full items-center gap-1 rounded-(--control-radius) text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                                  // Its word starts where the titles do; the chevron sits before it.
+                                  style={{
+                                    paddingInlineStart: `calc(${sessionRowInset(row.depth, 0)} - 1rem)`,
+                                  }}
                                 >
                                   <ChevronRightIcon
                                     aria-hidden
@@ -5537,11 +5504,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       row.expanded && "rotate-90",
                                     )}
                                   />
-                                  {gt({ context: "finished threads of a folder" })`Settled`}{" "}
-                                  <span className="tabular-nums">
-                                    {row.more ? `${row.count}+` : row.count}
-                                  </span>
+                                  {gt({ context: "finished threads of a folder" })`Settled`}
                                 </button>
+                              </li>,
+                            );
+                            continue;
+                          }
+                          if (row.kind === "settled-more") {
+                            items.push(
+                              <li
+                                key={`user-folder-settled-more:${row.path}`}
+                                className="flex h-7 list-none items-center text-xs text-sidebar-muted-foreground/70 in-data-folder-drag:hidden"
+                                style={{ paddingInlineStart: sessionRowInset(row.depth, 0) }}
+                              >
+                                {gt`Only the newest are loaded`}
                               </li>,
                             );
                             continue;
@@ -5560,10 +5536,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
                                 relation: row.relation,
                                 dropTarget: `folder:${row.folderPath}`,
-                                childFold: row.childFold,
-                                // A child filed in another folder than its parent's says whose it is.
-                                fromParent:
-                                  row.relation === null ? parentTitleOf(row.thread) : null,
+                                childrenBelow: row.childrenBelow,
+                                // A child drawn apart from its parent (filed elsewhere, or settled) says whose it is.
+                                fromParent: row.childLevel === 0 ? parentTitleOf(row.thread) : null,
                               },
                             ),
                           );
@@ -5623,10 +5598,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
                                   relation: row.relation,
                                   dropTarget: "project",
-                                  childFold: row.childFold,
+                                  childrenBelow: row.childrenBelow,
                                   showProject: true,
                                   fromParent:
-                                    row.relation === null ? parentTitleOf(row.thread) : null,
+                                    row.childLevel === 0 ? parentTitleOf(row.thread) : null,
                                 }),
                               );
                               items.push(...childDraftRows(row));

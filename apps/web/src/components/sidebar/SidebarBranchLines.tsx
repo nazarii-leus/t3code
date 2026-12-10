@@ -1,17 +1,17 @@
 import type { SidebarRowBranch } from "../../sidebarUserFolders";
 import { branchLineInset } from "./folderInset";
 
-// The state mark's middle, from the row's top: one-line rows are 28px tall, two-line rows centre
-// it in their 24px first line below 6px of padding.
-const MARK_MIDDLE_PX = { single: 14, multiline: 18 } as const;
-// Below the middle, the tallest mark (12px) has ended.
-const BELOW_MARK_PX = 7;
-// From a line to the next level's mark slot, one pixel short of it.
-const STUB_WIDTH = "calc(0.75rem - 6px)";
+// The middle of the title's first line, from the row's top: one-line rows are 28px tall, two-line
+// rows centre it in their 24px first line below 6px of padding.
+const LINE_MIDDLE_PX = { single: 14, multiline: 18 } as const;
+// Below the middle, the title's letters have ended.
+const BELOW_TITLE_PX = 7;
+// From a line to 3px short of the next level's title.
+const STUB_WIDTH = "calc(0.875rem - 6px)";
 
 /**
  * A row's part of the session tree: the lines of the lists above it that run on past it, its own
- * branch (├ or └) into its mark, and, when its children are drawn below, the start of their line.
+ * branch (├ or └) up to its title, and, when its children are drawn below, the start of their line.
  * The lines are one opacity group, so they meet without doubling up where they cross.
  */
 export function SidebarBranchLines(props: {
@@ -19,9 +19,9 @@ export function SidebarBranchLines(props: {
   readonly childLevel: number;
   readonly branch: SidebarRowBranch | null;
   readonly opensBelow: boolean;
-  readonly lines: keyof typeof MARK_MIDDLE_PX;
+  readonly lines: keyof typeof LINE_MIDDLE_PX;
 }) {
-  const middle = MARK_MIDDLE_PX[props.lines];
+  const middle = LINE_MIDDLE_PX[props.lines];
   const left = (level: number) => branchLineInset(props.depth, props.childLevel, level);
   const { branch } = props;
   return (
@@ -68,7 +68,7 @@ export function SidebarBranchLines(props: {
         <span
           data-branch="opens"
           className="absolute bottom-0 w-px bg-current"
-          style={{ left: left(props.childLevel + 1), top: middle + BELOW_MARK_PX }}
+          style={{ left: left(props.childLevel + 1), top: middle + BELOW_TITLE_PX }}
         />
       ) : null}
     </span>

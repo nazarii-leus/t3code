@@ -8227,6 +8227,7 @@
   "c3f232dde5df8094": "Mostrar todos os projetos",
   "a409465fa05529e4": "Vazia",
   "edd7cb7dbaf04556": "Settled",
+  "25262c186eaf8e03": "Only the newest are loaded",
   "dd5909f43bec0eba": "Sem pasta",
   "1c8202dc72ed807c": "Fixadas",
   "3b9253caa570fffe": "Ativas",
@@ -22058,6 +22059,8 @@
       }
     ]
   ],
+  "7fade2c759adc13c": "Active now",
+  "2da6b2ea5e9e37ec": ["Active ", ["time"], " ago"],
   "5b43574dce682f85": "Ocorreu um erro",
   "f923e3ed6cf7fd31": "Adiar thread",
   "9440a93941cd8f94": "Configurando",
@@ -22071,9 +22074,12 @@
   "f2c2d92538d121a6": "Falhou",
   "615d2fdc0a93bb24": "Despertou",
   "3289313a9cc92802": "Pronta",
-  "340927ff0844bc94": "Child asks",
-  "b28bf050addfb2c5": "Pergunta",
-  "800a6662a4deefc5": "Plano",
+  "25daf16948ee146a": "A child session asks you",
+  "17f925b37b929c9f": "Waits for your approval",
+  "4e6eeb790936d49e": "Asks you a question",
+  "61eef3d524eacc4a": "Has a plan for you to review",
+  "fabc27a3be616f9f": "Has a guest request",
+  "eb63bac3e61e6d62": "Stopped at a usage limit",
   "915c92ecde05b381": "Pendente",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22089,26 +22095,6 @@
   "48d13bc9ce37be5e": "Ações da thread",
   "ae995bf13359c919": "Fork",
   "184ef2c4573aad26": "Delegated task",
-  "e96f13aee1bd8957": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " child session"],
-        "other": ["Show ", ["count"], " child sessions"]
-      }
-    ]
-  ],
-  "1a7c92ea9db8c43a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Hide ", ["count"], " child session"],
-        "other": ["Hide ", ["count"], " child sessions"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "Fixadas",
   "c44f94c59e5d5430": [
     [
@@ -22252,13 +22238,7 @@
       "v": "v"
     }
   ],
-  "6522807e51cb29f1": "Estado",
-  "c1792bc2cfdda8d8": "Última atividade",
-  "e99415bce01b1962": "Criação",
-  "b8280dcc9dac7ca8": "Título",
-  "4b92d191513a0a85": "Minha ordem",
   "d5c8fa1b5d3127db": "Nome da pasta",
-  "0c8b3010c739a33e": ["Ordem: ", ["order"]],
   "3a32cca1383ddc70": ["Nova thread em ", ["folder"]],
   "c5b777bcc2e598c8": ["Ações de ", ["folder"]],
   "bd552766bcbbe3b3": "App desktop",
@@ -22605,10 +22585,15 @@
     ["version"],
     " novamente pelo botão de atualização."
   ],
+  "6522807e51cb29f1": "Estado",
   "ec47c8f1e2bd9386": "o que espera você primeiro",
+  "c1792bc2cfdda8d8": "Última atividade",
   "0895defd82a7c4a4": "atividade recente primeiro",
+  "e99415bce01b1962": "Criação",
   "b0d3e83470390d28": "mais novos primeiro",
+  "b8280dcc9dac7ca8": "Título",
   "6c9c018e17eb4bb3": "A a Z",
+  "4b92d191513a0a85": "Minha ordem",
   "baccbe590a585263": "arraste para ordenar",
   "40def19c60cc587d": ["Não foi possível mover ", ["failed"], " de ", ["total"], " threads"],
   "cab0cdda66211faa": "As outras foram movidas. Tente de novo quando a conexão voltar.",

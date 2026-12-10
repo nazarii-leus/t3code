@@ -334,6 +334,56 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   const childrenByParentKey = new Map(
     [...children].map(([key, list]) => [key, list.toSorted(byCreation)] as const),
   );
+  // A settled child leaves its parent's tree once nothing below it is live: it heads its own row
+  // where its parent is filed, with its settled children under it, and so lists with the settled.
+  const drawnIn = new Map<string, T>();
+  // Only the roots found so far: those this loop adds keep their settled families whole.
+  for (const root of roots.slice()) {
+    const rootKey = threadKeyOf(root);
+    const members = childrenByParentKey.get(rootKey) ?? [];
+    if (!members.some((member) => settledKeys.has(threadKeyOf(member)))) continue;
+    const memberKeys = new Set([rootKey, ...members.map(threadKeyOf)]);
+    const ownParent = (member: T) => {
+      const parent = effectiveParentKey(member);
+      return parent !== null && memberKeys.has(parent) && parent !== threadKeyOf(member)
+        ? parent
+        : rootKey;
+    };
+    const kids = new Map<string, T[]>();
+    for (const member of members) {
+      const parent = ownParent(member);
+      kids.set(parent, [...(kids.get(parent) ?? []), member]);
+    }
+    const below = (key: string, seen = new Set([key])): T[] =>
+      (kids.get(key) ?? []).flatMap((kid) => {
+        const kidKey = threadKeyOf(kid);
+        if (seen.has(kidKey)) return [];
+        seen.add(kidKey);
+        return [kid, ...below(kidKey, seen)];
+      });
+    const leaves = (member: T) =>
+      settledKeys.has(threadKeyOf(member)) &&
+      below(threadKeyOf(member)).every((kid) => settledKeys.has(threadKeyOf(kid)));
+    const byKey = new Map(members.map((member) => [threadKeyOf(member), member] as const));
+    const detached = members.filter((member) => {
+      if (!leaves(member)) return false;
+      const parent = byKey.get(ownParent(member));
+      return parent === undefined || !leaves(parent);
+    });
+    if (detached.length === 0) continue;
+    const gone = new Set<string>();
+    for (const member of detached) {
+      const subtree = below(threadKeyOf(member));
+      roots.push(member);
+      drawnIn.set(threadKeyOf(member), root);
+      childrenByParentKey.set(threadKeyOf(member), subtree);
+      for (const thread of [member, ...subtree]) gone.add(threadKeyOf(thread));
+    }
+    childrenByParentKey.set(
+      rootKey,
+      members.filter((member) => !gone.has(threadKeyOf(member))),
+    );
+  }
   const nodeOf = (thread: T): SidebarSessionNode<T> => ({
     thread,
     children: childrenByParentKey.get(threadKeyOf(thread)) ?? [],
@@ -373,7 +423,7 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   for (const thread of roots) {
     const family = [thread, ...(childrenByParentKey.get(threadKeyOf(thread)) ?? [])];
     const allSettled = family.every((member) => settledKeys.has(threadKeyOf(member)));
-    const path = folderOf(thread);
+    const path = folderOf(drawnIn.get(threadKeyOf(thread)) ?? thread);
     const folder = path === null ? null : parseThreadFolderPath(path);
     if (folder === null) {
       if (allSettled) continue;
@@ -480,19 +530,7 @@ export function countSidebarThreadsByClass<T>(
 
 /** Fold state lives beside the project folders' in the UI state store, per device. */
 export const sidebarUserFolderExpansionKey = (path: string) => `ufolder:${path}`;
-export const sidebarChildrenFoldKey = (threadKey: string) => `children:${threadKey}`;
 export const sidebarFolderSettledKey = (path: string) => `ufolder-settled:${path}`;
-
-/** The class that asks most of the user among several, for one mark that stands for them. */
-export function mostUrgentSidebarClass(
-  classes: ReadonlyArray<SidebarAttentionClass>,
-): SidebarAttentionClass {
-  return classes.reduce<SidebarAttentionClass>(
-    (best, cls) =>
-      STATE_RANK[cls] < STATE_RANK[best] || (best === "idle" && cls !== "idle") ? cls : best,
-    "idle",
-  );
-}
 
 const ATTENTION_TIERS = ["needsYou", "failed", "done"] as const;
 
@@ -700,7 +738,6 @@ export type SidebarFolderListRow<T> =
       /** 0 for a top folder, then one more per level. */
       readonly depth: number;
       readonly icon: string | null;
-      readonly sort: SidebarFolderSort;
       readonly collapsed: boolean;
       readonly counts: SidebarFolderCounts;
       /** Nothing inside, not even a subfolder. */
@@ -721,22 +758,22 @@ export type SidebarFolderListRow<T> =
       readonly relation: "fork" | "sub" | "task" | null;
       /** The folder the row is drawn in: its own for a root, its parent's for a child. */
       readonly folderPath: string | null;
-      /** On a parent: whether its children are folded, how many it has below, and those hidden. */
-      readonly childFold?: {
-        readonly folded: boolean;
-        readonly count: number;
-        readonly hidden: ReadonlyArray<T>;
-      };
+      /** Its own children are drawn right below it, so its tree line starts under its title. */
+      readonly childrenBelow: boolean;
     }
   | {
       /** The folded list of a folder's settled sessions, after its other rows. */
       readonly kind: "settled";
       readonly path: string;
       readonly depth: number;
-      readonly count: number;
-      /** The server may have left older ones out. */
-      readonly more: boolean;
       readonly expanded: boolean;
+      readonly parentRowId: string;
+    }
+  | {
+      /** Ends an open Settled list that the server may have cut. */
+      readonly kind: "settled-more";
+      readonly path: string;
+      readonly depth: number;
       readonly parentRowId: string;
     };
 
@@ -752,23 +789,22 @@ export interface SidebarRowBranch {
 type ThreadRow<T> = Extract<SidebarFolderListRow<T>, { kind: "thread" }>;
 type SubfolderUnit<T> = Extract<SidebarFolderUnit<T>, { kind: "subfolder" }>;
 
-/** How children fold: a folded parent keeps only the open child under it. */
-export interface SidebarChildFold {
-  readonly isChildrenFolded: (threadKey: string) => boolean;
-  readonly routeKey: string | null;
-}
-
 /**
  * A session row with its family below it, each child under its own parent, one level deeper.
- * A folded parent keeps only the open thread under it, with the rows that lead to it.
  */
 export function sidebarSessionRows<T extends SidebarFolderThread>(
   node: SidebarSessionNode<T>,
   depth: number,
   parentRowId: string,
   folderPath: string | null,
-  fold?: SidebarChildFold,
 ): ThreadRow<T>[] {
+  // A fork or a task keeps its mark also where it heads its own row.
+  const markOf = (thread: T) =>
+    thread.lineage.relationshipToParent === "fork"
+      ? "fork"
+      : thread.lineage.relationshipToParent === "subagent"
+        ? "task"
+        : null;
   if (node.children.length === 0) {
     return [
       {
@@ -777,9 +813,10 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
         depth,
         childLevel: 0,
         parentRowId,
-        relation: null,
+        relation: markOf(node.thread),
         folderPath,
         branch: null,
+        childrenBelow: false,
       },
     ];
   }
@@ -797,54 +834,24 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
     const parent = parentIn(child);
     below.set(parent, [...(below.get(parent) ?? []), child]);
   }
-  const onRoute = new Set<string>();
-  const byKey = new Map(node.children.map((child) => [threadKeyOf(child), child] as const));
-  for (
-    let key = fold?.routeKey ?? null;
-    key !== null && byKey.has(key) && !onRoute.has(key);
-    key = parentIn(byKey.get(key)!)
-  ) {
-    onRoute.add(key);
-  }
-  const descendants = (key: string, seen = new Set([key])): T[] =>
-    (below.get(key) ?? []).flatMap((kid) => {
-      const kidKey = threadKeyOf(kid);
-      if (seen.has(kidKey)) return [];
-      seen.add(kidKey);
-      return [kid, ...descendants(kidKey, seen)];
-    });
   const drawn = new Set<string>();
-  // `routeOnly`: a parent above is folded, so only the way to the open thread is drawn.
   const rowsOf = (
     thread: T,
     rowDepth: number,
     parentRow: string,
     relation: ThreadRow<T>["relation"],
     branch: SidebarRowBranch | null,
-    routeOnly: boolean,
   ): ThreadRow<T>[] => {
     const key = threadKeyOf(thread);
     drawn.add(key);
     const kids = (below.get(key) ?? []).filter((kid) => !drawn.has(threadKeyOf(kid)));
-    const folded = fold !== undefined && kids.length > 0 && fold.isChildrenFolded(key);
-    const shownKids =
-      routeOnly || folded ? kids.filter((kid) => onRoute.has(threadKeyOf(kid))) : kids;
     const through = branch === null ? [] : [...branch.through, !branch.last];
-    const childRows = shownKids.flatMap((kid, index) =>
-      rowsOf(
-        kid,
-        rowDepth + 1,
-        key,
-        kid.lineage.relationshipToParent === "fork"
-          ? "fork"
-          : kid.lineage.relationshipToParent === "subagent"
-            ? "task"
-            : "sub",
-        { last: index === shownKids.length - 1, through },
-        routeOnly || folded,
-      ),
+    const childRows = kids.flatMap((kid, index) =>
+      rowsOf(kid, rowDepth + 1, key, markOf(kid) ?? "sub", {
+        last: index === kids.length - 1,
+        through,
+      }),
     );
-    const family = kids.length === 0 ? [] : descendants(key);
     return [
       {
         kind: "thread",
@@ -855,22 +862,12 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
         relation,
         folderPath,
         branch,
-        ...(fold !== undefined && kids.length > 0
-          ? {
-              childFold: {
-                folded,
-                count: family.length,
-                hidden: folded
-                  ? family.filter((child) => !childRows.some((row) => row.thread === child))
-                  : [],
-              },
-            }
-          : {}),
+        childrenBelow: childRows.length > 0,
       },
       ...childRows,
     ];
   };
-  return rowsOf(node.thread, depth, parentRowId, null, null, false);
+  return rowsOf(node.thread, depth, parentRowId, markOf(node.thread), null);
 }
 
 /**
@@ -945,11 +942,7 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
   /** Settled lists are folded unless opened. */
   readonly isSettledOpen?: (path: string) => boolean;
   readonly routeKey: string | null;
-  readonly isChildrenFolded?: (threadKey: string) => boolean;
 }): SidebarFolderListRow<T>[] {
-  const fold = input.isChildrenFolded
-    ? { isChildrenFolded: input.isChildrenFolded, routeKey: input.routeKey }
-    : undefined;
   const keepRoute = (rows: ThreadRow<T>[], collapsed: boolean) =>
     collapsed ? rows.filter((row) => threadKeyOf(row.thread) === input.routeKey) : rows;
   // Under a folded folder only the open thread stays, without the Settled row.
@@ -964,7 +957,7 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
     if (nodes.length === 0) return [];
     const expanded = input.isSettledOpen?.(path) ?? false;
     const rows = keepRoute(
-      nodes.flatMap((node) => sidebarSessionRows(node, depth, rowId, path, fold)),
+      nodes.flatMap((node) => sidebarSessionRows(node, depth, rowId, path)),
       collapsed || !expanded,
     );
     if (collapsed) return rows;
@@ -972,12 +965,12 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
       kind: "settled",
       path,
       depth,
-      count: nodes.reduce((sum, node) => sum + 1 + node.children.length, 0),
-      more,
       expanded,
       parentRowId: rowId,
     };
-    return [toggle, ...rows];
+    const end: SidebarFolderListRow<T>[] =
+      expanded && more ? [{ kind: "settled-more", path, depth, parentRowId: rowId }] : [];
+    return [toggle, ...rows, ...end];
   };
   return input.folders.flatMap((folder) => {
     const collapsed = input.isCollapsed(folder.path);
@@ -988,7 +981,6 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
       name: folder.name,
       depth: 0,
       icon: folder.icon,
-      sort: folder.sort,
       collapsed,
       counts: folder.counts,
       empty: folder.units.length === 0 && folder.settled.length === 0,
@@ -1016,7 +1008,7 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
           [
             ...keepRoute(
               unit.sessions.flatMap((node) =>
-                sidebarSessionRows(node, depth + 1, subRowId, unit.path, fold),
+                sidebarSessionRows(node, depth + 1, subRowId, unit.path),
               ),
               hidden,
             ),
@@ -1045,7 +1037,6 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
           name: unit.path.slice(unit.path.lastIndexOf("/") + 1),
           depth,
           icon: null,
-          sort: folder.sort,
           collapsed: input.isCollapsed(unit.path),
           counts: subtree(unit.path).reduce(
             (sum, inner) => plusCounts(sum, inner.counts),
@@ -1070,7 +1061,7 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
         .flatMap(subfolderRows),
       ...folder.units.flatMap((unit) =>
         unit.kind === "session"
-          ? keepRoute(sidebarSessionRows(unit.session, 1, rowId, folder.path, fold), collapsed)
+          ? keepRoute(sidebarSessionRows(unit.session, 1, rowId, folder.path), collapsed)
           : [],
       ),
     ];

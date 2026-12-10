@@ -8,7 +8,6 @@ import { cn } from "~/lib/utils";
 import type { SidebarRowBranch } from "../../sidebarUserFolders";
 import { SidebarBranchLines } from "./SidebarBranchLines";
 import { sessionRowInset } from "./folderInset";
-import { SidebarStateMark } from "./SidebarStateMark";
 
 /**
  * A child session not sent yet, drawn under its parent like the child it becomes, so starting
@@ -64,9 +63,6 @@ export function SidebarChildDraftRow(props: {
         )}
         style={{ paddingInlineStart: sessionRowInset(props.depth, props.childLevel) }}
       >
-        <span className="flex size-3 shrink-0 items-center justify-center">
-          <SidebarStateMark cls="idle" />
-        </span>
         <span className="min-w-0 flex-1 truncate text-sidebar-muted-foreground italic">
           {gt`New child session`}
         </span>

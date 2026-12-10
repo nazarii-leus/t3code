@@ -7534,6 +7534,7 @@
   "c3f232dde5df8094": "显示所有项目",
   "a409465fa05529e4": "空",
   "edd7cb7dbaf04556": "Settled",
+  "25262c186eaf8e03": "Only the newest are loaded",
   "dd5909f43bec0eba": "未归档",
   "1c8202dc72ed807c": "已置顶",
   "3b9253caa570fffe": "活跃",
@@ -20571,6 +20572,8 @@
       }
     ]
   ],
+  "7fade2c759adc13c": "Active now",
+  "2da6b2ea5e9e37ec": ["Active ", ["time"], " ago"],
   "5b43574dce682f85": "发生错误",
   "f923e3ed6cf7fd31": "稍后处理",
   "9440a93941cd8f94": "正在设置",
@@ -20584,9 +20587,12 @@
   "f2c2d92538d121a6": "失败",
   "615d2fdc0a93bb24": "已唤醒",
   "3289313a9cc92802": "完成",
-  "340927ff0844bc94": "Child asks",
-  "b28bf050addfb2c5": "问题",
-  "800a6662a4deefc5": "计划",
+  "25daf16948ee146a": "A child session asks you",
+  "17f925b37b929c9f": "Waits for your approval",
+  "4e6eeb790936d49e": "Asks you a question",
+  "61eef3d524eacc4a": "Has a plan for you to review",
+  "fabc27a3be616f9f": "Has a guest request",
+  "eb63bac3e61e6d62": "Stopped at a usage limit",
   "915c92ecde05b381": "待同步",
   "231c9f85d96ddef0": ["议题 ", ["key"], "：", ["title"], "，", ["state"]],
   "aa39617918698ec0": [
@@ -20601,26 +20607,6 @@
   "48d13bc9ce37be5e": "线程操作",
   "ae995bf13359c919": "分叉",
   "184ef2c4573aad26": "Delegated task",
-  "e96f13aee1bd8957": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " child session"],
-        "other": ["Show ", ["count"], " child sessions"]
-      }
-    ]
-  ],
-  "1a7c92ea9db8c43a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Hide ", ["count"], " child session"],
-        "other": ["Hide ", ["count"], " child sessions"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "已置顶",
   "c44f94c59e5d5430": [
     [
@@ -20762,13 +20748,7 @@
     },
     " 中的更改"
   ],
-  "6522807e51cb29f1": "状态",
-  "c1792bc2cfdda8d8": "最近活动",
-  "e99415bce01b1962": "创建时间",
-  "b8280dcc9dac7ca8": "标题",
-  "4b92d191513a0a85": "我的顺序",
   "d5c8fa1b5d3127db": "文件夹名称",
-  "0c8b3010c739a33e": ["排序：", ["order"]],
   "3a32cca1383ddc70": ["在 ", ["folder"], " 中新建线程"],
   "c5b777bcc2e598c8": [["folder"], " 的操作"],
   "bd552766bcbbe3b3": "桌面应用",
@@ -21076,10 +21056,15 @@
     ["version"],
     "。"
   ],
+  "6522807e51cb29f1": "状态",
   "ec47c8f1e2bd9386": "等你处理的在前",
+  "c1792bc2cfdda8d8": "最近活动",
   "0895defd82a7c4a4": "最近活动在前",
+  "e99415bce01b1962": "创建时间",
   "b0d3e83470390d28": "最新的在前",
+  "b8280dcc9dac7ca8": "标题",
   "6c9c018e17eb4bb3": "A 到 Z",
+  "4b92d191513a0a85": "我的顺序",
   "baccbe590a585263": "拖动来排列",
   "40def19c60cc587d": ["有 ", ["failed"], "/", ["total"], " 个线程无法移动"],
   "cab0cdda66211faa": "其余线程已移动。连接恢复后请重试。",

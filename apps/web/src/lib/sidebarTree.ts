@@ -78,8 +78,6 @@ export function installSidebarTree(root: HTMLElement) {
     focusedParent = row.dataset.sidebarParent;
     focusedIndex = visibleRows().indexOf(row);
   };
-  const foldToggle = (row: HTMLElement) =>
-    row.querySelector<HTMLElement>("[data-children-toggle]") ?? undefined;
   const onKeyDown = (event: KeyboardEvent) => {
     const row = event.target;
     if (
@@ -126,8 +124,6 @@ export function installSidebarTree(root: HTMLElement) {
         break;
       case "ArrowRight":
         if (row.getAttribute("aria-expanded") === "false") row.click();
-        // A session with folded child sessions opens them by its count.
-        else if (row.dataset.childrenFolded === "true") foldToggle(row)?.click();
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarParent === row.dataset.sidebarRow,
@@ -135,7 +131,6 @@ export function installSidebarTree(root: HTMLElement) {
         break;
       case "ArrowLeft":
         if (row.getAttribute("aria-expanded") === "true") row.click();
-        else if (row.dataset.childrenFolded === "false") foldToggle(row)?.click();
         else
           target = rows.find(
             (candidate) => candidate.dataset.sidebarRow === row.dataset.sidebarParent,

@@ -8165,6 +8165,7 @@
   "c3f232dde5df8094": "Visa alla projekt",
   "a409465fa05529e4": "Tom",
   "edd7cb7dbaf04556": "Settled",
+  "25262c186eaf8e03": "Only the newest are loaded",
   "dd5909f43bec0eba": "Utan mapp",
   "1c8202dc72ed807c": "Fästa",
   "3b9253caa570fffe": "Aktiva",
@@ -21926,6 +21927,8 @@
       }
     ]
   ],
+  "7fade2c759adc13c": "Active now",
+  "2da6b2ea5e9e37ec": ["Active ", ["time"], " ago"],
   "5b43574dce682f85": "Ett fel uppstod",
   "f923e3ed6cf7fd31": "Snooza tråd",
   "9440a93941cd8f94": "Konfigurerar",
@@ -21939,9 +21942,12 @@
   "f2c2d92538d121a6": "Misslyckades",
   "615d2fdc0a93bb24": "Väckt",
   "3289313a9cc92802": "Klar",
-  "340927ff0844bc94": "Child asks",
-  "b28bf050addfb2c5": "Fråga",
-  "800a6662a4deefc5": "Plan",
+  "25daf16948ee146a": "A child session asks you",
+  "17f925b37b929c9f": "Waits for your approval",
+  "4e6eeb790936d49e": "Asks you a question",
+  "61eef3d524eacc4a": "Has a plan for you to review",
+  "fabc27a3be616f9f": "Has a guest request",
+  "eb63bac3e61e6d62": "Stopped at a usage limit",
   "915c92ecde05b381": "Väntar",
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -21957,26 +21963,6 @@
   "48d13bc9ce37be5e": "Trådåtgärder",
   "ae995bf13359c919": "Förgrening",
   "184ef2c4573aad26": "Delegated task",
-  "e96f13aee1bd8957": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show ", ["count"], " child session"],
-        "other": ["Show ", ["count"], " child sessions"]
-      }
-    ]
-  ],
-  "1a7c92ea9db8c43a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Hide ", ["count"], " child session"],
-        "other": ["Hide ", ["count"], " child sessions"]
-      }
-    ]
-  ],
   "5d951bbad16901a1": "Fäst",
   "c44f94c59e5d5430": [
     [
@@ -22120,13 +22106,7 @@
       "v": "v"
     }
   ],
-  "6522807e51cb29f1": "Status",
-  "c1792bc2cfdda8d8": "Senaste aktivitet",
-  "e99415bce01b1962": "Skapad",
-  "b8280dcc9dac7ca8": "Titel",
-  "4b92d191513a0a85": "Min ordning",
   "d5c8fa1b5d3127db": "Mappnamn",
-  "0c8b3010c739a33e": ["Ordning: ", ["order"]],
   "3a32cca1383ddc70": ["Ny tråd i ", ["folder"]],
   "c5b777bcc2e598c8": ["Åtgärder för ", ["folder"]],
   "bd552766bcbbe3b3": "Skrivbordsapp",
@@ -22466,10 +22446,15 @@
     ["version"],
     " igen med uppdateringsknappen."
   ],
+  "6522807e51cb29f1": "Status",
   "ec47c8f1e2bd9386": "det som väntar på dig först",
+  "c1792bc2cfdda8d8": "Senaste aktivitet",
   "0895defd82a7c4a4": "senaste aktivitet först",
+  "e99415bce01b1962": "Skapad",
   "b0d3e83470390d28": "nyaste först",
+  "b8280dcc9dac7ca8": "Titel",
   "6c9c018e17eb4bb3": "A till Ö",
+  "4b92d191513a0a85": "Min ordning",
   "baccbe590a585263": "dra för att ordna",
   "40def19c60cc587d": ["Kunde inte flytta ", ["failed"], " av ", ["total"], " trådar"],
   "cab0cdda66211faa": "De andra flyttades. Försök igen när anslutningen är tillbaka.",

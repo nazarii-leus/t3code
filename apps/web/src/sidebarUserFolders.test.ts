@@ -306,22 +306,17 @@ describe("flattenSidebarUserFolders", () => {
     thread("b", 3, { tags: ["in:Tasks/Two"] }),
     thread("fork", 4, { forkOf: "a" }),
   ];
-  const rows = (
-    collapsed: ReadonlyArray<string>,
-    routeKey: string | null = null,
-    foldedParents?: ReadonlyArray<string>,
-  ) =>
+  const rows = (collapsed: ReadonlyArray<string>, routeKey: string | null = null) =>
     flattenSidebarUserFolders({
       folders: build(threads).folders,
       isCollapsed: (path) => collapsed.includes(path),
       routeKey,
-      ...(foldedParents ? { isChildrenFolded: (key: string) => foldedParents.includes(key) } : {}),
     }).map((row) =>
       row.kind === "heading"
         ? `${"  ".repeat(row.depth)}[${row.name}] <${row.parentRowId ?? "-"}>`
-        : row.kind === "settled"
-          ? `settled ${row.path}`
-          : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>${row.childFold?.hidden.length ? ` +${row.childFold.hidden.length}` : ""}`,
+        : row.kind === "settled" || row.kind === "settled-more"
+          ? `${row.kind} ${row.path}`
+          : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
     );
 
   it("draws every subfolder with its heading and nests children under their parent", () => {
@@ -410,7 +405,7 @@ describe("flattenSidebarUserFolders", () => {
     ]);
   });
 
-  it("draws a child's own children under it, a level deeper, each foldable", () => {
+  it("draws a child's own children under it, a level deeper, with the tree's branches", () => {
     const family = [
       thread("lead", 1, { tags: ["in:Tasks"] }),
       thread("child", 2, { tags: ["in:Tasks", "parent:lead"] }),
@@ -418,72 +413,29 @@ describe("flattenSidebarUserFolders", () => {
       thread("second", 4, { tags: ["in:Tasks", "parent:lead"] }),
       thread("copy", 5, { forkOf: "child" }),
     ];
-    const relations = flattenSidebarUserFolders({
+    const drawn = flattenSidebarUserFolders({
       folders: build(family).folders,
       isCollapsed: () => false,
       routeKey: null,
-      isChildrenFolded: () => false,
     }).flatMap((row) =>
       row.kind === "thread"
         ? [
-            `${row.thread.id}:${row.relation}:${row.childLevel}:${
+            `${"  ".repeat(row.depth)}${row.thread.id}:${row.relation}:${row.childLevel}:${
               row.branch === null
                 ? "root"
                 : `${row.branch.last ? "└" : "├"}${row.branch.through.map((runs) => (runs ? "│" : " ")).join("")}`
-            }:${row.childFold?.count ?? 0}`,
+            }${row.childrenBelow ? " v" : ""} <${row.parentRowId}>`,
           ]
         : [],
     );
-    // ├ and └ end each row's branch; │ marks a list above that runs on past the row.
-    expect(relations).toEqual([
-      "lead:null:0:root:4",
-      "child:sub:1:├:2",
-      "grandchild:sub:2:├│:0",
-      "copy:fork:2:└│:0",
-      "second:sub:1:└:0",
-    ]);
-    const drawn = (folded: ReadonlyArray<string>, routeKey: string | null = null) =>
-      flattenSidebarUserFolders({
-        folders: build(family).folders,
-        isCollapsed: () => false,
-        routeKey,
-        isChildrenFolded: (key) => folded.includes(key),
-      }).flatMap((row) =>
-        row.kind === "thread"
-          ? [
-              `${"  ".repeat(row.depth)}${row.thread.id} <${row.parentRowId}>${row.childFold?.hidden.length ? ` +${row.childFold.hidden.length}` : ""}`,
-            ]
-          : [],
-      );
-    expect(drawn([])).toEqual([
-      "  lead <ufolder:Tasks>",
-      "    child <local:lead>",
-      "      grandchild <local:child>",
-      "      copy <local:child>",
-      "    second <local:lead>",
-    ]);
-    expect(drawn(["local:child"])).toEqual([
-      "  lead <ufolder:Tasks>",
-      "    child <local:lead> +2",
-      "    second <local:lead>",
-    ]);
-    // A folded lead keeps the way down to the open thread.
-    expect(drawn(["local:lead"], "local:grandchild")).toEqual([
-      "  lead <ufolder:Tasks> +2",
-      "    child <local:lead>",
-      "      grandchild <local:child>",
-    ]);
-  });
-
-  it("hides the children of a folded parent, keeping the open child, and counts the rest", () => {
-    expect(rows([], null, ["local:a"]).slice(3)).toEqual([
-      "  [Two] <ufolder:Tasks>",
-      "    a <ufolder:Tasks/Two> +1",
-      "    b <ufolder:Tasks/Two>",
-    ]);
-    expect(rows([], "local:fork", ["local:a"]).slice(4, 6)).toEqual([
-      "    a <ufolder:Tasks/Two>",
-      "      fork (fork) <local:a>",
+    // ├ and └ end each row's branch; │ marks a list above that runs on past the row; v: its own
+    // children follow it.
+    expect(drawn).toEqual([
+      "  lead:null:0:root v <ufolder:Tasks>",
+      "    child:sub:1:├ v <local:lead>",
+      "      grandchild:sub:2:├│ <local:child>",
+      "      copy:fork:2:└│ <local:child>",
+      "    second:sub:1:└ <local:lead>",
     ]);
   });
 });
@@ -523,7 +475,7 @@ describe("settled sessions in folders", () => {
       ]),
     ).toEqual([
       ["Customers: PuL[]", [], ["PuL: pul"]],
-      ["Tasks: a parent(child)", ["s2", "s1"], []],
+      ["Tasks: a parent", ["s2", "child", "s1"], []],
       ["Team: old-parent(young)", [], []],
     ]);
     expect(tree.unfiledRoots.map((entry) => entry.id)).toEqual([]);
@@ -542,7 +494,7 @@ describe("settled sessions in folders", () => {
     });
     expect(hidden.folders.find((folder) => folder.path === "Tasks")?.settled).toEqual([]);
     expect([...hidden.shownSettledKeys].toSorted()).toEqual(
-      ["child", "old-parent", "pul"].map((id) => `local:${id}`),
+      ["old-parent", "pul"].map((id) => `local:${id}`),
     );
   });
 
@@ -561,31 +513,34 @@ describe("settled sessions in folders", () => {
         row.kind === "heading"
           ? `[${row.name}]`
           : row.kind === "settled"
-            ? `${row.expanded ? "v" : ">"} Settled ${row.count}${row.more ? "+" : ""} <${row.parentRowId}>`
-            : `${row.thread.id} <${row.parentRowId}>`,
+            ? `${row.expanded ? "v" : ">"} Settled <${row.parentRowId}>`
+            : row.kind === "settled-more"
+              ? "(older not loaded)"
+              : `${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
       );
     expect(rows([]).slice(3)).toEqual([
       "[Tasks]",
       "a <ufolder:Tasks>",
       "parent <ufolder:Tasks>",
-      "child <local:parent>",
-      "> Settled 2 <ufolder:Tasks>",
+      "> Settled <ufolder:Tasks>",
       "[Team]",
       "old-parent <ufolder:Team>",
-      "young <local:old-parent>",
+      "young (fork) <local:old-parent>",
     ]);
     expect(rows([]).slice(0, 3)).toEqual([
       "[Customers]",
       "[PuL]",
-      "> Settled 1 <ufolder:Customers/PuL>",
+      "> Settled <ufolder:Customers/PuL>",
     ]);
-    expect(rows(["Tasks"]).slice(7, 10)).toEqual([
-      "v Settled 2 <ufolder:Tasks>",
+    // A settled child with nothing live below it leaves its parent for the Settled list.
+    expect(rows(["Tasks"]).slice(6, 10)).toEqual([
+      "v Settled <ufolder:Tasks>",
       "s2 <ufolder:Tasks>",
+      "child (fork) <ufolder:Tasks>",
       "s1 <ufolder:Tasks>",
     ]);
-    expect(rows([], "local:s1").slice(7, 9)).toEqual([
-      "> Settled 2 <ufolder:Tasks>",
+    expect(rows([], "local:s1").slice(6, 8)).toEqual([
+      "> Settled <ufolder:Tasks>",
       "s1 <ufolder:Tasks>",
     ]);
     expect(rows(["Tasks"], "local:s1", ["Tasks"]).slice(3)).toEqual([
@@ -593,11 +548,70 @@ describe("settled sessions in folders", () => {
       "s1 <ufolder:Tasks>",
       "[Team]",
       "old-parent <ufolder:Team>",
-      "young <local:old-parent>",
+      "young (fork) <local:old-parent>",
     ]);
   });
 
-  it("marks a Settled count that the server may have cut", () => {
+  it("takes a settled child out of its parent's tree once nothing below it is live", () => {
+    const task: TestThread = {
+      ...thread("task", 7, { tags: ["in:Other"], activeMinute: 7 }),
+      lineage: {
+        parentThreadId: ThreadId.make("lead"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("lead"),
+      },
+    };
+    const family = buildSidebarUserFolders({
+      threads: [
+        thread("lead", 1, { tags: ["in:Tasks"] }),
+        thread("live", 2, { tags: ["parent:lead"] }),
+        thread("busy", 4, { tags: ["parent:held"] }),
+        thread("home", 8),
+      ],
+      settled: [
+        thread("held", 3, { tags: ["parent:lead"] }),
+        thread("done", 5, { tags: ["parent:lead"], activeMinute: 9 }),
+        thread("done-below", 6, { tags: ["parent:done"] }),
+        task,
+        thread("home-done", 10, { tags: ["parent:home"] }),
+      ],
+      layout: [],
+      classOf: (entry) => entry.cls,
+      activityOf: (entry) => entry.activeAt,
+    });
+    const rows = flattenSidebarUserFolders({
+      folders: family.folders,
+      isCollapsed: () => false,
+      isSettledOpen: () => true,
+      routeKey: null,
+    }).map((row) =>
+      row.kind === "heading"
+        ? `[${row.name}]`
+        : row.kind === "settled" || row.kind === "settled-more"
+          ? row.kind
+          : `${"  ".repeat(row.depth - 1)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
+    );
+    // A settled child with a live child stays; one with nothing live below goes with its own.
+    expect(rows).toEqual([
+      "[Tasks]",
+      "lead <ufolder:Tasks>",
+      "  live (sub) <local:lead>",
+      "  held (sub) <local:lead>",
+      "    busy (sub) <local:held>",
+      "settled",
+      "done <ufolder:Tasks>",
+      "  done-below (sub) <local:done>",
+      "task (task) <ufolder:Tasks>",
+    ]);
+    // Unfiled has no Settled list: its settled children go to the Settled section.
+    expect(family.unfiledRoots.map((entry) => entry.id)).toEqual(["home"]);
+    expect(family.childrenByParentKey.get("local:home") ?? []).toEqual([]);
+    expect([...family.shownSettledKeys].toSorted()).toEqual(
+      ["done", "done-below", "held", "task"].map((id) => `local:${id}`),
+    );
+  });
+
+  it("ends an open Settled list with a note when the server may have cut it", () => {
     // The server keeps 25 settled threads a folder, forks counted as threads of their own.
     const many = Array.from({ length: 13 }, (_, index) => [
       thread(`s${index}`, index, { tags: ["in:Tasks"] }),
@@ -605,35 +619,35 @@ describe("settled sessions in folders", () => {
         ? [thread(`f${index}`, index, { tags: ["in:Tasks"], forkOf: `s${index}` })]
         : []),
     ]).flat();
-    const [row] = flattenSidebarUserFolders({
-      folders: buildSidebarUserFolders({
-        threads: [],
-        settled: many,
-        layout: [],
-        classOf: (entry) => entry.cls,
-        activityOf: (entry) => entry.activeAt,
-      }).folders,
-      isCollapsed: () => false,
-      routeKey: null,
-    }).filter((entry) => entry.kind === "settled");
-    expect(row).toMatchObject({ kind: "settled", count: 25, more: true });
-
-    // A settled fork under an active thread counts too, though its row is not under Settled.
-    const [cut] = flattenSidebarUserFolders({
-      folders: buildSidebarUserFolders({
-        threads: [thread("live", 30, { tags: ["in:Tasks"] })],
-        settled: [
-          ...many.slice(0, 24),
-          thread("live-fork", 31, { tags: ["in:Tasks"], forkOf: "live" }),
-        ],
-        layout: [],
-        classOf: (entry) => entry.cls,
-        activityOf: (entry) => entry.activeAt,
-      }).folders,
-      isCollapsed: () => false,
-      routeKey: null,
-    }).filter((entry) => entry.kind === "settled");
-    expect(cut).toMatchObject({ kind: "settled", more: true });
+    const ends = (
+      threads: ReadonlyArray<TestThread>,
+      settled: ReadonlyArray<TestThread>,
+      open = true,
+    ) =>
+      flattenSidebarUserFolders({
+        folders: buildSidebarUserFolders({
+          threads,
+          settled,
+          layout: [],
+          classOf: (entry) => entry.cls,
+          activityOf: (entry) => entry.activeAt,
+        }).folders,
+        isCollapsed: () => false,
+        isSettledOpen: () => open,
+        routeKey: null,
+      })
+        .slice(-1)
+        .map((row) => row.kind);
+    expect(ends([], many)).toEqual(["settled-more"]);
+    expect(ends([], many, false)).toEqual(["settled"]);
+    expect(ends([], many.slice(0, 24))).toEqual(["thread"]);
+    // A settled fork under an active thread counts too.
+    expect(
+      ends(
+        [thread("live", 30, { tags: ["in:Tasks"] })],
+        [...many.slice(0, 24), thread("live-fork", 31, { tags: ["in:Tasks"], forkOf: "live" })],
+      ),
+    ).toEqual(["settled-more"]);
   });
 });
 
