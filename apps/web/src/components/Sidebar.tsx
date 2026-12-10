@@ -511,7 +511,7 @@ function parentKeysByChild(
 const SIDEBAR_UNFILED_PATH = "/unfiled";
 /** Where a filed thread sits, as a row caption says it: "Customers / PuL". */
 const threadPlaceOf = (thread: EnvironmentThreadShell) =>
-  threadFolderOf(thread.source.tags)?.path.replace("/", " / ") ?? null;
+  threadFolderOf(thread.source.tags)?.path.replaceAll("/", " / ") ?? null;
 const NO_FOLDER_COUNTS = { needsYou: 0, failed: 0, done: 0, working: 0, total: 0 };
 // Handled after the jump keys, in the bubble phase.
 const SIDEBAR_FOLDER_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
@@ -2645,7 +2645,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
   const sessionDropNote = (drop: SidebarSessionDrop) => {
-    const name = (path: string) => path.replace("/", " / ");
+    const name = (path: string) => path.replaceAll("/", " / ");
     switch (drop.kind) {
       case "file":
         return { text: gt`Move to ${{ folder: name(drop.path) }}`, refused: false };
@@ -4398,7 +4398,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 label: gt`New thread in`,
                 children: folderActions.knownPaths.map((path) => ({
                   id: `new-in:${path}`,
-                  label: path.replace("/", " / "),
+                  label: path.replaceAll("/", " / "),
                 })),
               },
             ]),

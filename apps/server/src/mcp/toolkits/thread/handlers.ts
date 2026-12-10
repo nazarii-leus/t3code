@@ -1,4 +1,5 @@
 import {
+  parseThreadFolderPath,
   threadParentTagOf,
   planThreadDetachTagChanges,
   threadDrawnParentOf,
@@ -705,8 +706,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             yield* required(input.to, "to"),
             otherThreadFolders(known, from),
           );
-          if (to.includes("/") && known.some((candidate) => candidate.startsWith(`${from}/`))) {
-            return yield* refuse("A folder with subfolders can only be renamed to a top folder.");
+          // Every folder renamed along must still parse: four levels deep at most.
+          if (
+            known.some((candidate) => {
+              const moved = renameThreadFolderPath(candidate, from, to);
+              return moved !== null && parseThreadFolderPath(moved) === null;
+            })
+          ) {
+            return yield* refuse(
+              "That would put a folder deeper than four levels or over the length limit.",
+            );
           }
           if (to === from || to.startsWith(`${from}/`)) {
             return yield* refuse("`to` must name a different folder outside this one.");

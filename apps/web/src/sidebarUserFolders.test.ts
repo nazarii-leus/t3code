@@ -98,12 +98,23 @@ describe("buildSidebarUserFolders", () => {
     const result = build([
       thread("a", 1, { tags: ["in:Team", "in:Tasks"] }),
       thread("b", 2, { tags: ["in:Tasks/TASK-1"] }),
-      thread("c", 3, { tags: ["in:A/B/C"] }),
+      thread("c", 3, { tags: ["in:A/B/C/D/E"] }),
       thread("d", 4),
     ]);
     expect(summarize(result)).toEqual({
       folders: ["Tasks: TASK-1[b] a"],
       unfiled: ["c", "d"],
+    });
+  });
+
+  it("files a thread in a folder inside a customer's folder, among that customer's subfolders", () => {
+    const result = build([
+      thread("a", 1, { tags: ["in:Customers/Acme"] }),
+      thread("b", 2, { tags: ["in:Customers/Acme/Migration"] }),
+    ]);
+    expect(summarize(result)).toEqual({
+      folders: ["Customers: Acme[a] Acme/Migration[b]"],
+      unfiled: [],
     });
   });
 

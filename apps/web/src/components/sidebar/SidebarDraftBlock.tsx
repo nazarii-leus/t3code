@@ -387,7 +387,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             }
             projectDisplayName={
               // A draft started in a folder says where it will land.
-              threadFolderOf(session.tags)?.path.replace("/", " / ") ??
+              threadFolderOf(session.tags)?.path.replaceAll("/", " / ") ??
               props.projectDisplayNameByKey.get(projectKey) ??
               null
             }

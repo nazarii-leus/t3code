@@ -61,7 +61,7 @@ export function buildMoveToFolderMenuItem(
     children: [
       ...folders.paths.map((path) => ({
         id: `move-to-folder:path:${path}` as const,
-        label: path.replace("/", " / "),
+        label: path.replaceAll("/", " / "),
         checked: path === folders.current,
       })),
       {

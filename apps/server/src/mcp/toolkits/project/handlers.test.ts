@@ -652,7 +652,7 @@ it.effect("a launch files its thread in a folder, in the folder's existing spell
     expect(launched.map((input) => input.tags)).toEqual([["in:Customers/PuL"], undefined]);
     // An outside client has no thread to nest the new one under.
     expect(yield* launch({ parent: "self" })).toMatchObject({ code: "invalid_request" });
-    expect(yield* launch({ folder: "A/B/C" })).toMatchObject({ code: "invalid_request" });
+    expect(yield* launch({ folder: "A/B/C/D/E" })).toMatchObject({ code: "invalid_request" });
     expect(launched).toHaveLength(2);
   }),
 );

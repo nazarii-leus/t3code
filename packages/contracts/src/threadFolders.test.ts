@@ -25,7 +25,7 @@ import {
 import { ThreadTag } from "./threadTags.ts";
 
 describe("parseThreadFolderPath", () => {
-  it("accepts one or two trimmed segments", () => {
+  it("accepts one to four trimmed segments", () => {
     expect(parseThreadFolderPath(" Customers ")).toEqual({
       path: "Customers",
       top: "Customers",
@@ -36,16 +36,31 @@ describe("parseThreadFolderPath", () => {
       top: "Customers",
       sub: "PuL",
     });
+    expect(parseThreadFolderPath("Customers / PuL / Fleet update / Logs")).toEqual({
+      path: "Customers/PuL/Fleet update/Logs",
+      top: "Customers",
+      sub: "PuL/Fleet update/Logs",
+    });
   });
 
-  it.each(["", " / ", "A/", "/B", "A/B/C", `${"x".repeat(61)}`, "A\nB"])("refuses %j", (input) => {
+  it.each([
+    "",
+    " / ",
+    "A/",
+    "/B",
+    "A/B/C/D/E",
+    `${"x".repeat(61)}`,
+    // Longer than a folder tag can hold.
+    `${"x".repeat(60)}/${"y".repeat(60)}/zzzz`,
+    "A\nB",
+  ])("refuses %j", (input) => {
     expect(parseThreadFolderPath(input)).toBeNull();
   });
 });
 
 describe("folder and parent tags", () => {
   it("reads the last valid folder tag", () => {
-    expect(threadFolderOf(["in:Tasks", "other", "in:Customers/PuL", "in:A/B/C"])?.path).toBe(
+    expect(threadFolderOf(["in:Tasks", "other", "in:Customers/PuL", "in:A/B/C/D/E"])?.path).toBe(
       "Customers/PuL",
     );
     expect(threadFolderOf(["in:", "private"])).toBeNull();
@@ -297,6 +312,14 @@ describe("resolveThreadPlacement", () => {
       "Customers/Acme",
       "tasks",
       "origin",
+    ]);
+  });
+
+  it("inherits a project through every level down to a folder inside a customer's folder", () => {
+    expect(place({ folder: "Customers/Acme/Migration/Logs", fromHere: false })).toEqual([
+      "Customers/Acme/Migration/Logs",
+      "acme",
+      "folder",
     ]);
   });
 

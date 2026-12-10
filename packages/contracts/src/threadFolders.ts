@@ -11,21 +11,29 @@ const THREAD_FOLDER_TAG_PREFIX = "in:";
 const THREAD_PARENT_TAG_PREFIX = "parent:";
 const THREAD_FOLDER_SEGMENT_MAX = 60;
 
+/** How deep folders go: a customer's folder inside a top folder can have folders of its own. */
+export const THREAD_FOLDER_MAX_DEPTH = 4;
+/** A thread tag holds at most 128 characters, and the folder tag starts with `in:`. */
+const THREAD_FOLDER_PATH_MAX = 125;
+
 export interface ThreadFolderPath {
   readonly path: string;
   readonly top: string;
+  /** Everything below the top folder, `B` or `B/C`; null for a top folder. */
   readonly sub: string | null;
 }
 
 const isValidSegment = (segment: string) =>
   segment.length > 0 && segment.length <= THREAD_FOLDER_SEGMENT_MAX && !/\p{Cc}/u.test(segment);
 
-/** Null when empty, deeper than two segments, over the length limit, or with a control character. */
+/** Null when empty, deeper than four levels, over a length limit, or with a control character. */
 export function parseThreadFolderPath(input: string): ThreadFolderPath | null {
   const segments = input.split("/").map((segment) => segment.trim());
-  if (segments.length > 2 || !segments.every(isValidSegment)) return null;
-  const [top, sub = null] = segments as [string, string?];
-  return { path: sub === null ? top : `${top}/${sub}`, top, sub };
+  if (segments.length > THREAD_FOLDER_MAX_DEPTH || !segments.every(isValidSegment)) return null;
+  const path = segments.join("/");
+  if (path.length > THREAD_FOLDER_PATH_MAX) return null;
+  const [top, ...rest] = segments as [string, ...string[]];
+  return { path, top, sub: rest.length === 0 ? null : rest.join("/") };
 }
 
 export const threadFolderTag = (path: string) => `${THREAD_FOLDER_TAG_PREFIX}${path}`;
@@ -231,9 +239,10 @@ export function upsertSidebarFolder(layout: Layout, path: string): Layout {
   const parsed = parseThreadFolderPath(path);
   if (parsed === null) return layout;
   const next = [...layout];
-  if (!next.some((entry) => entry.path === parsed.top)) next.push({ path: parsed.top });
-  if (parsed.sub !== null && !next.some((entry) => entry.path === parsed.path)) {
-    next.push({ path: parsed.path });
+  const segments = parsed.path.split("/");
+  for (let depth = 1; depth <= segments.length; depth += 1) {
+    const at = segments.slice(0, depth).join("/");
+    if (!next.some((entry) => entry.path === at)) next.push({ path: at });
   }
   return next;
 }

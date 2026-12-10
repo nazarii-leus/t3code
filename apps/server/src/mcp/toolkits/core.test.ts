@@ -536,8 +536,8 @@ it.effect("renames a folder for agents by retagging its threads and saving the l
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    // Its subfolder would end three levels deep, where no folder is read.
-    expect(declaredFailure(yield* rename("Archive/Customers"))).toMatchObject({
+    // Its subfolder would end five levels deep, where no folder is read.
+    expect(declaredFailure(yield* rename("Archive/2025/Q4/Customers"))).toMatchObject({
       code: "invalid_request",
     });
     expect(dispatched).toEqual([]);

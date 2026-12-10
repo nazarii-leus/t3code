@@ -763,7 +763,8 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
         {
           kind: "heading",
           path: unit.path,
-          name: unit.name,
+          // A folder deeper than a subfolder is drawn among them, named by its path below the top.
+          name: unit.name.replaceAll("/", " / "),
           depth: 1,
           icon: null,
           sort: folder.sort,

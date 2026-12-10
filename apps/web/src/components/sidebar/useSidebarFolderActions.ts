@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  THREAD_FOLDER_MAX_DEPTH,
   clearSidebarSubfolderOrder,
   type ContextMenuItem,
   type EnvironmentId,
@@ -182,7 +183,7 @@ export function useSidebarFolderActions(input: {
     toastManager.add({
       type: "warning",
       title: gt`Folder name not used`,
-      description: gt`A name has 1 to 60 characters. Folders go two levels deep: Top, or Top/Sub for a new folder.`,
+      description: gt`A name has 1 to 60 characters, and folders go four levels deep.`,
     });
 
   const startEdit = (target: SidebarFolderEditTarget, value: string) => {
@@ -201,7 +202,11 @@ export function useSidebarFolderActions(input: {
       const next =
         parsed === null || name.includes("/")
           ? null
-          : parseThreadFolderPath(parsed.sub === null ? name : `${parsed.top}/${name}`);
+          : parseThreadFolderPath(
+              parsed.sub === null
+                ? name
+                : `${parsed.path.slice(0, parsed.path.lastIndexOf("/"))}/${name}`,
+            );
       if (next === null) {
         refuseName();
         return;
@@ -313,7 +318,7 @@ export function useSidebarFolderActions(input: {
       unitKeysOf: (path) =>
         input.folders.find((folder) => folder.path === path)?.units.map((unit) => unit.key) ?? [],
     });
-    const name = to.replace("/", " / ");
+    const name = to.replaceAll("/", " / ");
     if (plan !== null) {
       return {
         ok: true,
@@ -326,11 +331,12 @@ export function useSidebarFolderActions(input: {
       };
     }
     const fromName = from.split("/").at(-1) ?? from;
+    // A drag nests a top folder one level; deeper folders are made with New subfolder.
     if (
       zone === "into" &&
       (to.includes("/") || knownPaths.some((path) => path.startsWith(`${from}/`)))
     ) {
-      return { ok: false, label: gt`Folders go two levels deep` };
+      return { ok: false, label: gt`A drag nests one level; use New subfolder for deeper` };
     }
     if (zone === "into" && knownPaths.includes(`${to}/${fromName}`)) {
       return {
@@ -388,9 +394,11 @@ export function useSidebarFolderActions(input: {
           ...(input.onNewThreadInFolder
             ? [{ id: "new-thread" as const, label: gt`New thread here` }]
             : []),
+          ...(path.split("/").length < THREAD_FOLDER_MAX_DEPTH
+            ? [{ id: "new-subfolder" as const, label: gt`New subfolder…`, disabled: !writable }]
+            : []),
           ...(isTop
             ? [
-                { id: "new-subfolder" as const, label: gt`New subfolder…`, disabled: !writable },
                 {
                   id: `sort:${sort}` as const,
                   label: gt`Sort threads by`,

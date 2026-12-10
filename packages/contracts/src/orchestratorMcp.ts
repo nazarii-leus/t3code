@@ -280,7 +280,7 @@ export type OrchestratorMcpTaskCancelResult = typeof OrchestratorMcpTaskCancelRe
 
 export const OrchestratorMcpThreadFolder = Schema.NullOr(Schema.String).annotate({
   description:
-    "Sidebar folder, `Top` or `Top/Sub`, reusing an existing spelling. Omit for yours; null for none.",
+    "Sidebar folder, `Top` or `Top/Sub`, up to four levels, reusing an existing spelling. Omit for yours; null for none.",
 });
 
 export const OrchestratorMcpThreadParent = Schema.Literal("self").annotate({

@@ -859,7 +859,7 @@ describe("sidebar folders", () => {
     ).toBe("project");
   });
 
-  it("says at the pointer what a folder drop will do, and refuses a third level", async () => {
+  it("says at the pointer what a folder drop will do, and nests only one level by drag", async () => {
     const { stack, save } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
     await using _screen = await renderSidebar();
@@ -882,7 +882,9 @@ describe("sidebar folders", () => {
     document.dispatchEvent(at("pointermove", from.x + 20, from.y + 20));
     document.dispatchEvent(at("pointermove", team.x + 30, team.y + team.height * 0.6));
     await expect.element(page.getByText("Place after Team")).toBeInTheDocument();
-    await expect.element(page.getByText("Folders go two levels deep")).toBeInTheDocument();
+    await expect
+      .element(page.getByText("A drag nests one level; use New subfolder for deeper"))
+      .toBeInTheDocument();
     document.dispatchEvent(at("pointerup", team.x + 30, team.y + team.height * 0.6));
     expect(save).toHaveBeenCalledExactlyOnceWith([{ path: "Team" }, { path: "Customers" }]);
     await expect.element(page.getByText("Place after Team")).not.toBeInTheDocument();
