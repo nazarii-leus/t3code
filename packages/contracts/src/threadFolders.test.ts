@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import {
+  childSessionDepth,
   drawnDescendantsInFolder,
   effectiveThreadFolder,
   subSessionParentOf,
@@ -422,4 +423,16 @@ it("keeps a folder's choice to leave settled threads to the Settled section", ()
   expect(setSidebarFolderHideSettled(hidden, "Tasks", false)).toEqual([
     { path: "Tasks", icon: "star" },
   ]);
+});
+
+it("counts the levels of parents above a thread, through forks and tasks, safe from loops", () => {
+  const threads = [
+    { id: "a", tags: [], lineage: { relationshipToParent: null, parentThreadId: null } },
+    { id: "b", tags: ["parent:a"], lineage: { relationshipToParent: null, parentThreadId: null } },
+    { id: "c", tags: [], lineage: { relationshipToParent: "fork", parentThreadId: "b" } },
+    { id: "x", tags: ["parent:y"], lineage: { relationshipToParent: null, parentThreadId: null } },
+    { id: "y", tags: ["parent:x"], lineage: { relationshipToParent: null, parentThreadId: null } },
+  ];
+  const find = (id: string) => threads.find((thread) => thread.id === id);
+  expect(threads.map((thread) => childSessionDepth(thread, find))).toEqual([0, 1, 2, 1, 1]);
 });

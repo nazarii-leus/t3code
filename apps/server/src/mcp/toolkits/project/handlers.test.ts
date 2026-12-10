@@ -62,6 +62,7 @@ const clientLaunchHarness = (input: {
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
   readonly sidebarFolders?: ReadonlyArray<{ readonly path: string; readonly project?: string }>;
+  readonly childSessionMaxDepth?: number;
   /** Projects besides the target that the project service knows. */
   readonly otherProjectIds?: ReadonlyArray<ProjectId>;
   readonly archivedProjectIds?: ReadonlyArray<ProjectId>;
@@ -85,6 +86,9 @@ const clientLaunchHarness = (input: {
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
       ...(input.sidebarFolders === undefined ? {} : { sidebarFolders: [...input.sidebarFolders] }),
+      ...(input.childSessionMaxDepth === undefined
+        ? {}
+        : { childSessionMaxDepth: input.childSessionMaxDepth }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
@@ -1205,5 +1209,51 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
       code: "invalid_request",
       message: expect.stringMatching(/scratch|no project/i),
     });
+  }),
+);
+
+it.effect("refuses a child session deeper than the user allows, and only a child session", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      childSessionMaxDepth: 1,
+      callerThread: {
+        id: ThreadId.make("thread:child"),
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:child",
+        tags: ["parent:thread:lead"],
+        lineage: { relationshipToParent: null, parentThreadId: null },
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const launch = (options: { readonly parent?: "self" }) =>
+      toolkit.handle("t3_thread_launch", { title: "Work", ...options }).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((result) => result.at(-1)?.result),
+        Effect.provide(dependencies),
+      );
+    expect(yield* launch({ parent: "self" })).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("2 levels deep; the user allows 1"),
+    });
+    expect(launched).toEqual([]);
+    yield* launch({});
+    expect(launched).toHaveLength(1);
   }),
 );

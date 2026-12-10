@@ -5,6 +5,8 @@ import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
   THREAD_FOLDER_MAX_DEPTH,
+  childSessionDepth,
+  DEFAULT_CHILD_SESSION_MAX_DEPTH,
   threadDrawnParentOf,
   type EnvironmentId,
   type ScopedProjectRef,
@@ -181,7 +183,7 @@ import {
   startNewThreadInFolder,
 } from "../lib/chatThreadActions";
 import { listedThreadFolder } from "../lib/threadFolderState";
-import { useClientSettings } from "../hooks/useSettings";
+import { usePrimarySettings, useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -1867,9 +1869,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pickProject: pickProjectFor,
     });
   });
+  const childSessionMaxDepth =
+    usePrimarySettings((settings) => settings.childSessionMaxDepth) ??
+    DEFAULT_CHILD_SESSION_MAX_DEPTH;
   // Under its parent in the parent's folder: in that folder's project, as an agent's sub-session
   // is, else the parent's; on the parent's branch and checkout where the project is the same.
   const startSubSessionUnder = (thread: EnvironmentThreadShell) => {
+    const asFiled = (shell: EnvironmentThreadShell) => ({
+      id: shell.id,
+      tags: shell.source.tags,
+      lineage: shell.lineage,
+    });
+    const depth =
+      childSessionDepth(asFiled(thread), (id) => {
+        const parent = threadByKey.get(`${thread.environmentId}:${id}`);
+        return parent === undefined ? null : asFiled(parent);
+      }) + 1;
+    if (depth > childSessionMaxDepth) {
+      toastManager.add({
+        type: "warning",
+        title: gt`Child sessions go ${{ max: childSessionMaxDepth }} levels deep`,
+        description: gt`Change it in Settings, Labs, Child session depth.`,
+      });
+      return;
+    }
     const folder = listedThreadFolder(thread);
     const tags = [
       threadParentTag(thread.id),

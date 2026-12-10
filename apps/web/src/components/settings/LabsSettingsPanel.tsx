@@ -4,6 +4,7 @@ import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
+  DEFAULT_CHILD_SESSION_MAX_DEPTH,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
@@ -78,6 +79,7 @@ function BoringSidebarRow() {
       {settings.boringSidebarEnabled ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
+          <ChildSessionDepthRow />
         </div>
       ) : null}
     </SettingsRow>
@@ -126,6 +128,56 @@ function BoringSidebarMultilineRow() {
           }
           aria-label={gt`Two-line folder rows`}
         />
+      }
+    />
+  );
+}
+
+const CHILD_SESSION_DEPTHS = Array.from({ length: 10 }, (_, index) => index + 1);
+
+function ChildSessionDepthRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["childSessionMaxDepth"]);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("child-session-depth")}
+      settingKeys={["childSessionMaxDepth"]}
+      className="px-0 py-2 sm:px-0"
+      description={gt`How many levels of child sessions a session can have below it, started by you or by agents.`}
+      resetAction={
+        settings.childSessionMaxDepth !== DEFAULT_CHILD_SESSION_MAX_DEPTH ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset child session depth to default`}
+            onClick={() =>
+              updateSettings({ childSessionMaxDepth: DEFAULT_CHILD_SESSION_MAX_DEPTH })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={mixed ? null : String(settings.childSessionMaxDepth)}
+          onValueChange={(value) => {
+            if (value !== null) updateSettings({ childSessionMaxDepth: Number(value) });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-24" aria-label={gt`Child session depth`}>
+            <SelectValue>
+              {(value: string | null) => (value === null ? gt`Mixed` : value)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {CHILD_SESSION_DEPTHS.map((depth) => (
+              <SelectItem key={depth} hideIndicator value={String(depth)}>
+                {String(depth)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
       }
     />
   );

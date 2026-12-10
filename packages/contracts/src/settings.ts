@@ -107,6 +107,9 @@ export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
+export const ChildSessionMaxDepth = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }));
+export const DEFAULT_CHILD_SESSION_MAX_DEPTH = 5;
+
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
   Schema.isBetween({
     minimum: MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -1575,6 +1578,10 @@ export const ServerSettings = Schema.Struct({
   hideTaggedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Sidebar folders in the user's order, with icon and sort; the folders themselves are thread tags. */
   sidebarFolders: SidebarFolderLayout,
+  /** How many levels of child sessions a session can have below it. */
+  childSessionMaxDepth: ChildSessionMaxDepth.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHILD_SESSION_MAX_DEPTH)),
+  ),
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
   guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
@@ -2294,6 +2301,7 @@ export const ServerSettingsPatch = Schema.Struct({
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   sidebarFolders: Schema.optionalKey(Schema.Array(SidebarFolderEntry)),
+  childSessionMaxDepth: Schema.optionalKey(ChildSessionMaxDepth),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),

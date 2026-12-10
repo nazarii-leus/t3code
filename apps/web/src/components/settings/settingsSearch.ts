@@ -566,6 +566,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta group related threads sidebar machines")],
   },
   {
+    id: "child-session-depth",
+    title: msg("Child session depth"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("sub-session child sessions levels nested agents limit")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",

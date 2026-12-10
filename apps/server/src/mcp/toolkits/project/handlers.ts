@@ -66,7 +66,12 @@ import {
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 import { recordReplyRequest } from "../../../orchestration-v2/ReplyRequests.ts";
-import { readThreadFolders, resolveThreadFolder, threadCreationTags } from "../../threadFolders.ts";
+import {
+  assertChildSessionDepth,
+  readThreadFolders,
+  resolveThreadFolder,
+  threadCreationTags,
+} from "../../threadFolders.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
@@ -306,6 +311,9 @@ const launchesThread = McpToolAccess.startsThreads(
       // The folder project the rule may take: a closed one is passed over.
       const callerFolder =
         caller === undefined || folders === null ? null : folders.folderOf(caller);
+      if (input.parent === "self" && caller !== undefined && folders !== null) {
+        yield* assertChildSessionDepth(caller, folders.shells);
+      }
       const candidateFolder = namedFolder === undefined ? callerFolder : namedFolder;
       const candidateProject =
         candidateFolder === null

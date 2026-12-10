@@ -134,7 +134,12 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { recordReplyRequest } from "../orchestration-v2/ReplyRequests.ts";
-import { readThreadFolders, resolveThreadFolder, threadCreationTags } from "./threadFolders.ts";
+import {
+  assertChildSessionDepth,
+  readThreadFolders,
+  resolveThreadFolder,
+  threadCreationTags,
+} from "./threadFolders.ts";
 import {
   clientModeCeiling,
   type McpInvocationScope,
@@ -3724,6 +3729,16 @@ const make = Effect.gen(function* () {
                   : request.folder === null
                     ? null
                     : callerFolder;
+              if (request.parent === "self") {
+                const shells =
+                  folders?.shells ??
+                  (yield* threadManagement
+                    .getShellSnapshot()
+                    .pipe(Effect.mapError(threadManagementFailure))).threads;
+                yield* assertChildSessionDepth(parent.thread, shells).pipe(
+                  Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+                );
+              }
               const tags = yield* threadCreationTags({
                 folder: placedFolder,
                 parent: request.parent,

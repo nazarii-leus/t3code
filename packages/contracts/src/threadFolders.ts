@@ -149,6 +149,27 @@ export function drawnDescendantsInFolder<Thread extends FiledThread>(
   return found;
 }
 
+/**
+ * How many levels of parents a thread has: 0 for a top thread, 1 for its child, and so on, by
+ * the threads it is drawn under. `find` gives the listed threads.
+ */
+export function childSessionDepth(
+  thread: Parameters<typeof threadDrawnParentOf>[0] & { readonly id: string },
+  find: (
+    id: string,
+  ) => (Parameters<typeof threadDrawnParentOf>[0] & { readonly id: string }) | null | undefined,
+): number {
+  const seen = new Set<string>([thread.id]);
+  let depth = 0;
+  for (let parentId = threadDrawnParentOf(thread); parentId !== null && !seen.has(parentId);) {
+    seen.add(parentId);
+    depth += 1;
+    const parent = find(parentId);
+    parentId = parent == null ? null : threadDrawnParentOf(parent);
+  }
+  return depth;
+}
+
 /** What makes a listed child an ordinary thread: no `parent:` tag, and a fork marked independent. */
 export function planThreadDetachTagChanges(thread: {
   readonly tags?: ReadonlyArray<string> | undefined;

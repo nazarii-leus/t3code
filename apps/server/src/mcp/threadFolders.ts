@@ -1,4 +1,5 @@
 import {
+  childSessionDepth,
   effectiveThreadFolder,
   removeSidebarFolder,
   renameSidebarFolder,
@@ -59,6 +60,25 @@ export const resolveThreadFolder = (
       )
     : Effect.succeed(matchKnownThreadFolder(parsed.path, known));
 };
+
+/** Refuses a child session below `caller` that would be deeper than the user allows. */
+export const assertChildSessionDepth = Effect.fn("ThreadFolders.assertChildSessionDepth")(
+  function* (
+    caller: Parameters<typeof childSessionDepth>[0],
+    shells: ReadonlyArray<Parameters<typeof childSessionDepth>[0]>,
+  ) {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const max = (yield* settings.getSettings.pipe(Effect.mapError(unavailable)))
+      .childSessionMaxDepth;
+    const depth = childSessionDepth(caller, (id) => shells.find((shell) => shell.id === id)) + 1;
+    if (depth > max) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `A child session here would be ${depth} levels deep; the user allows ${max} (Settings, Labs). Ask the user, or start an ordinary thread.`,
+      });
+    }
+  },
+);
 
 /** The tags a launched thread is born with: its folder, and its parent when it asked for one. */
 export const threadCreationTags = Effect.fn("ThreadFolders.creationTags")(function* (input: {
