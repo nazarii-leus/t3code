@@ -1,7 +1,6 @@
 import {
   knownThreadFolders,
   sidebarFolderProjectSource,
-  threadFolderOf,
   threadParentTagOf,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
@@ -13,6 +12,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { usePrimarySettings } from "~/hooks/useSettings";
 import { resolveFolderProjectRef } from "~/lib/chatThreadActions";
 import { setDraftFolder } from "~/lib/moveDraftToProject";
+import { useDraftFolder } from "~/lib/threadFolderState";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { InlineButton } from "../ui/button";
@@ -20,7 +20,8 @@ import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/men
 
 /**
  * Where the draft will be filed and where its project comes from, before the first message.
- * Changing the folder takes that folder's project when it names an open one.
+ * Changing the folder takes that folder's project when it names an open one, unless the user
+ * chose another project than their last folder's.
  */
 export function DraftFolderLine(props: {
   readonly draftId: DraftId;
@@ -37,7 +38,7 @@ export function DraftFolderLine(props: {
     shells.flatMap((shell) => (shell.environmentId === primaryEnvironmentId ? [shell.source] : [])),
     layout,
   ).sort((left, right) => left.localeCompare(right, undefined, { sensitivity: "base" }));
-  const folder = threadFolderOf(tags)?.path ?? null;
+  const folder = useDraftFolder(tags);
   if (folder === null && known.length === 0) return null;
 
   const source = folder === null ? null : sidebarFolderProjectSource(layout, folder);
@@ -46,30 +47,27 @@ export function DraftFolderLine(props: {
       ? null
       : resolveFolderProjectRef({ layout, primaryEnvironmentId, projects }, folder);
   const label = (path: string) => path.replaceAll("/", " / ");
+  const isActiveProject = (ref: ScopedProjectRef) =>
+    ref.projectId === props.activeProjectRef?.projectId &&
+    ref.environmentId === props.activeProjectRef.environmentId;
+  const chosen = folderProjectRef !== null && !isActiveProject(folderProjectRef);
   const projectNote =
     source === null
       ? null
       : folderProjectRef === null
         ? gt`the folder's project is archived`
-        : folderProjectRef.projectId === props.activeProjectRef?.projectId &&
-            folderProjectRef.environmentId === props.activeProjectRef.environmentId
-          ? gt`project from ${{ folder: label(source.from) }}`
-          : gt`project chosen here`;
+        : chosen
+          ? gt`project chosen here`
+          : gt`project from ${{ folder: label(source.from) }}`;
+  // A sub-session without a folder is where its parent is, so it only goes from folder to folder.
+  const canLeaveFolders = folder === null || threadParentTagOf(tags) === null;
   const choose = (path: string | null) => {
     setDraftFolder(props.draftId, path);
     const target =
       path === null
         ? null
         : resolveFolderProjectRef({ layout, primaryEnvironmentId, projects }, path);
-    // A sub-session shares its parent's project and checkout, so only its folder changes.
-    if (
-      target !== null &&
-      threadParentTagOf(tags) === null &&
-      (target.projectId !== props.activeProjectRef?.projectId ||
-        target.environmentId !== props.activeProjectRef.environmentId)
-    ) {
-      props.onFolderProject(target);
-    }
+    if (target !== null && !chosen && !isActiveProject(target)) props.onFolderProject(target);
   };
 
   return (
@@ -88,9 +86,11 @@ export function DraftFolderLine(props: {
           {gt`Change`}
         </MenuTrigger>
         <MenuPopup align="center">
-          <MenuItem onClick={() => choose(null)}>
-            <MenuItemLabel>{gt`No folder`}</MenuItemLabel>
-          </MenuItem>
+          {canLeaveFolders ? (
+            <MenuItem onClick={() => choose(null)}>
+              <MenuItemLabel>{gt`No folder`}</MenuItemLabel>
+            </MenuItem>
+          ) : null}
           {known.map((path) => (
             <MenuItem key={path} onClick={() => choose(path)}>
               <MenuItemLabel>{label(path)}</MenuItemLabel>

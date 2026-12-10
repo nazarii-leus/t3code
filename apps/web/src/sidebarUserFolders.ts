@@ -1,10 +1,11 @@
 import {
+  effectiveThreadFolder,
   moveSidebarTopFolder,
   parseThreadFolderPath,
   placeSidebarFolderUnit,
-  renameSidebarFolder,
   type SidebarFolderEntry,
   type SidebarFolderSort,
+  subSessionParentOf,
   threadFolderOf,
   threadDrawnParentOf,
 } from "@t3tools/contracts";
@@ -74,6 +75,50 @@ const compareNames = (left: string, right: string) =>
 function effectiveParentKey(thread: SidebarFolderThread): string | null {
   const parentId = threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage });
   return parentId === null ? null : `${thread.environmentId}:${parentId}`;
+}
+
+const filedThread = (thread: SidebarFolderThread) => ({
+  id: thread.id,
+  tags: thread.source.tags,
+  lineage: thread.lineage,
+});
+
+type ChildRequest = "approval" | "user_input";
+
+/**
+ * What sub-sessions ask the user, by the key of each thread above them, so the question shows on
+ * the parent's row too. Only the row: the sub-session itself is counted and announced.
+ */
+export function sidebarSubSessionRequests<
+  T extends SidebarFolderThread & {
+    readonly archivedAt: string | null;
+    readonly hasPendingApprovals: boolean;
+    readonly hasPendingUserInput: boolean;
+    readonly pendingSubagentRequest?: ChildRequest | null | undefined;
+  },
+>(threads: ReadonlyArray<T>): ReadonlyMap<string, ChildRequest> {
+  const requests = new Map<string, ChildRequest>();
+  let byKey: ReadonlyMap<string, T> | undefined;
+  for (const thread of threads) {
+    const asks: ChildRequest | null =
+      thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval"
+        ? "approval"
+        : thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input"
+          ? "user_input"
+          : null;
+    if (asks === null || thread.archivedAt !== null) continue;
+    byKey ??= new Map(threads.map((entry) => [threadKeyOf(entry), entry] as const));
+    const seen = new Set<string>();
+    for (let current: T | undefined = thread; current !== undefined;) {
+      const parentId = subSessionParentOf(filedThread(current));
+      const key = `${current.environmentId}:${parentId}`;
+      if (parentId === null || seen.has(key)) break;
+      seen.add(key);
+      if (requests.get(key) !== "approval") requests.set(key, asks);
+      current = byKey.get(key);
+    }
+  }
+  return requests;
 }
 
 function addCounts<T>(
@@ -187,14 +232,16 @@ function orderSubfolderNames(
 
 /**
  * The user's folders above the project folders. Children (forks and sub-sessions)
- * sit under their top parent wherever they are filed; roots go to their folder or,
- * when unfiled, back to their project. A settled root stays in its folder's settled
+ * sit under their top parent in its folder; one filed elsewhere heads its own row
+ * there. Roots go to their folder or, when unfiled, back to their project. A settled root stays in its folder's settled
  * list, or with its family when one of them is active; unfiled, it is left out.
  */
 export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   readonly threads: ReadonlyArray<T>;
   /** Settled threads, drawn in their folder or under an active parent. */
   readonly settled?: ReadonlyArray<T>;
+  /** Threads listed outside the folders (pinned, snoozed): a child can still be where they are. */
+  readonly elsewhere?: ReadonlyArray<T>;
   readonly layout: ReadonlyArray<SidebarFolderEntry>;
   readonly classOf: (thread: T) => SidebarAttentionClass;
   readonly activityOf: (thread: T) => string | null;
@@ -210,6 +257,15 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   const settledKeys = new Set((input.settled ?? []).map(threadKeyOf));
   const everyThread = [...input.threads, ...(input.settled ?? [])];
   const byKey = new Map(everyThread.map((thread) => [threadKeyOf(thread), thread] as const));
+  const listed = new Map([
+    ...(input.elsewhere ?? []).map((thread) => [threadKeyOf(thread), thread] as const),
+    ...byKey,
+  ]);
+  const folderOf = (thread: T) =>
+    effectiveThreadFolder(filedThread(thread), (id) => {
+      const parent = listed.get(`${thread.environmentId}:${id}`);
+      return parent === undefined ? null : filedThread(parent);
+    });
   const topParentKey = (thread: T): string | null => {
     let top: string | null = null;
     const seen = new Set([threadKeyOf(thread)]);
@@ -223,7 +279,7 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
       if (
         ownFolder !== undefined &&
         current.lineage.relationshipToParent !== "subagent" &&
-        ownFolder !== threadFolderOf(byKey.get(parentKey)!.source.tags)?.path
+        ownFolder !== folderOf(byKey.get(parentKey)!)
       ) {
         return top;
       }
@@ -286,7 +342,8 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   for (const thread of roots) {
     const family = [thread, ...(childrenByParentKey.get(threadKeyOf(thread)) ?? [])];
     const allSettled = family.every((member) => settledKeys.has(threadKeyOf(member)));
-    const folder = threadFolderOf(thread.source.tags);
+    const path = folderOf(thread);
+    const folder = path === null ? null : parseThreadFolderPath(path);
     if (folder === null) {
       if (allSettled) continue;
       unfiledRoots.push(thread);
@@ -437,35 +494,34 @@ type Layout = ReadonlyArray<SidebarFolderEntry>;
  * with an existing folder or change nothing.
  */
 export function planSidebarFolderDrop(input: {
-  readonly layout: Layout;
   readonly knownPaths: ReadonlyArray<string>;
   readonly displayedTops: ReadonlyArray<string>;
   readonly from: string;
   readonly to: string;
   readonly zone: "before" | "after" | "into";
   readonly unitKeysOf?: (folderPath: string) => ReadonlyArray<string>;
-}): { readonly rename: { from: string; to: string } | null; readonly layout: Layout } | null {
+}): {
+  readonly rename: { from: string; to: string } | null;
+  /** Puts the folder in its new place, in the layout after `rename`. */
+  readonly arrange: (layout: Layout) => Layout;
+} | null {
   const from = parseThreadFolderPath(input.from);
   const to = parseThreadFolderPath(input.to);
   if (from === null || to === null || from.path === to.path) return null;
-  // Drags nest one level: a folder below a subfolder is made and moved by name.
+  // Drags nest one level; a folder below a subfolder is made there with New subfolder.
   if (from.path.split("/").length > 2 || to.path.split("/").length > 2) return null;
   const known = new Set(input.knownPaths);
   const hasSubfolders = input.knownPaths.some((path) => path.startsWith(`${from.path}/`));
 
   if (to.sub !== null) {
     if (input.zone === "into" || from.sub === null || from.top !== to.top) return null;
-    if (input.unitKeysOf === undefined) return null;
+    const unitKeys = input.unitKeysOf?.(to.top);
+    if (unitKeys === undefined) return null;
+    const { zone } = input;
     return {
       rename: null,
-      layout: placeSidebarFolderUnit(
-        input.layout,
-        to.top,
-        input.unitKeysOf(to.top),
-        `/${from.sub}`,
-        `/${to.sub}`,
-        input.zone,
-      ),
+      arrange: (layout) =>
+        placeSidebarFolderUnit(layout, to.top, unitKeys, `/${from.sub}`, `/${to.sub}`, zone),
     };
   }
 
@@ -475,7 +531,7 @@ export function planSidebarFolderDrop(input: {
     if (known.has(target)) return null;
     return {
       rename: { from: from.path, to: target },
-      layout: renameSidebarFolder(input.layout, from.path, target),
+      arrange: (layout) => layout,
     };
   }
 
@@ -488,11 +544,9 @@ export function planSidebarFolderDrop(input: {
     input.zone === "before"
       ? to.top
       : (tops.slice(targetIndex + 1).find((top) => top !== movedPath) ?? null);
-  const renamedLayout =
-    lifted === null ? input.layout : renameSidebarFolder(input.layout, from.path, lifted);
   return {
     rename: lifted === null ? null : { from: from.path, to: lifted },
-    layout: moveSidebarTopFolder(renamedLayout, tops, movedPath, beforePath),
+    arrange: (layout) => moveSidebarTopFolder(layout, tops, movedPath, beforePath),
   };
 }
 
@@ -523,21 +577,32 @@ export function resolveSidebarSessionDrop(input: {
   readonly dragged: ReadonlyArray<{
     readonly id: string;
     readonly folder: string | null;
-    /** A child whose parent is not dragged along. */
+    /** A child whose parent is not dragged along: it can go to another folder, not out of all. */
     readonly strayChild: boolean;
+    /** A delegated task, which stays with the thread it works for. */
+    readonly task: boolean;
+    /** Its parent is in a folder and not dragged along: without a folder it would go there. */
+    readonly heldByParent: boolean;
   }>;
   readonly sortOf: (path: string) => SidebarFolderSort;
   readonly placesOf: (path: string) => ReadonlyArray<string>;
 }): SidebarSessionDrop | null {
   if (input.dragged.length === 0) return null;
-  if (input.dragged.some((session) => session.strayChild)) {
+  const folder = input.target.startsWith("folder:") ? input.target.slice("folder:".length) : null;
+  if (
+    input.dragged.some(
+      (session) =>
+        (folder === null && session.heldByParent) ||
+        (session.strayChild && (session.task || folder === null || folder === session.folder)),
+    )
+  ) {
     return { kind: "refuse", reason: "child", path: null };
   }
   if (input.target === "project") {
     return input.dragged.every((session) => session.folder === null) ? null : { kind: "unfile" };
   }
-  if (!input.target.startsWith("folder:")) return null;
-  const path = input.target.slice("folder:".length);
+  if (folder === null) return null;
+  const path = folder;
   const sameFolder = input.dragged.every((session) => session.folder === path);
   const only = input.dragged.length === 1 ? input.dragged[0]! : null;
   if (input.anchorId !== null && input.anchorId !== only?.id) {

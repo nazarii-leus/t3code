@@ -1,5 +1,5 @@
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import { type ContextMenuSource, threadFolderOf } from "@t3tools/contracts";
+import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -38,6 +38,7 @@ import {
 } from "./SidebarThreadRow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
+import { useDraftFolder } from "../../lib/threadFolderState";
 
 /**
  * As tall as a thread card with something for every item on the layout, but never shorter than the
@@ -128,6 +129,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   terminalLabel: string | null;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
+  tags: ReadonlyArray<string> | undefined;
   projectDisplayName: string | null;
   isActive: boolean;
   jumpLabel: string | null;
@@ -141,6 +143,8 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   ) => void;
 }) {
   const { draftId, onContextMenu, onDiscard, onNavigate } = props;
+  // A draft started in a folder says where it will land.
+  const placeName = useDraftFolder(props.tags)?.replaceAll("/", " / ") ?? props.projectDisplayName;
   const composer = props.composer ?? EMPTY_COMPOSER_PARTS;
   const gt = useGT();
   const resolve = useMessages();
@@ -182,7 +186,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
     statusLabel: gt`Unsent draft`,
-    projectDisplayName: props.projectDisplayName,
+    projectDisplayName: placeName,
     isActive: props.isActive,
   });
   const handleActivate = () => onNavigate(draftId);
@@ -240,7 +244,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               />
             ) : null}
             <span className="min-w-0 flex-1 truncate text-xs font-medium text-secondary-label">
-              {props.projectDisplayName}
+              {placeName}
             </span>
             <span
               className={cn(
@@ -385,12 +389,8 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             projectIconFallbacks={
               props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
             }
-            projectDisplayName={
-              // A draft started in a folder says where it will land.
-              threadFolderOf(session.tags)?.path.replaceAll("/", " / ") ??
-              props.projectDisplayNameByKey.get(projectKey) ??
-              null
-            }
+            tags={session.tags}
+            projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
             cardHeight={cardHeight}

@@ -25,6 +25,10 @@ import { Textarea } from "../ui/textarea";
 export function FolderContextDialog(props: {
   readonly path: string;
   readonly layout: ReadonlyArray<SidebarFolderEntry>;
+  /** The folder was renamed or removed while the dialog was open. */
+  readonly gone: boolean;
+  /** The title of the thread whose agent wrote the context, when the app has it. */
+  readonly authorTitle: string | null;
   readonly onSave: (text: string) => void;
   readonly onClose: () => void;
 }) {
@@ -56,7 +60,7 @@ export function FolderContextDialog(props: {
           ))}
           {own?.contextBy === undefined ? null : (
             <p className="mb-2 text-muted-foreground text-xs">
-              {gt`Written by the agent in thread ${{ thread: own.contextBy }}. Saving makes it yours.`}
+              {gt`Written by the agent in thread ${{ thread: props.authorTitle ?? own.contextBy }}. Saving makes it yours.`}
             </p>
           )}
           <Textarea
@@ -69,6 +73,14 @@ export function FolderContextDialog(props: {
           <p className="mt-1 text-right text-muted-foreground text-xs">
             {`${text.length} / ${SIDEBAR_FOLDER_CONTEXT_MAX_CHARS}`}
           </p>
+          {props.gone ? (
+            <p role="alert" className="mt-2 text-destructive-foreground text-sm">
+              <T>
+                This folder was renamed or removed meanwhile. Copy your text, then open the folder's
+                new place.
+              </T>
+            </p>
+          ) : null}
         </DialogPanel>
         <DialogFooter variant="bare">
           <Button variant="outline" size="sm" onClick={props.onClose}>
@@ -76,6 +88,7 @@ export function FolderContextDialog(props: {
           </Button>
           <Button
             size="sm"
+            disabled={props.gone}
             onClick={() => {
               props.onSave(text);
               props.onClose();

@@ -1,5 +1,11 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, type SidebarFolderEntry, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  renameSidebarFolder,
+  type SidebarFolderEntry,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveFolderProjectRef, startNewThreadFromContext } from "./lib/chatThreadActions";
@@ -8,6 +14,7 @@ import {
   filterSidebarUserFolders,
   flattenSidebarUserFolders,
   planSidebarFolderDrop,
+  sidebarSubSessionRequests,
   resolveAdjacentAttentionKey,
   resolveSidebarSessionDrop,
   type SidebarAttentionClass,
@@ -553,11 +560,91 @@ describe("resolveAdjacentAttentionKey", () => {
   });
 });
 
+describe("sub-sessions in folders", () => {
+  it("draws what is below a child with no folder of its own in the family, once", () => {
+    const result = build([
+      thread("lead", 1, { tags: ["in:Acme"] }),
+      thread("child", 2, { tags: ["parent:lead"] }),
+      thread("below", 3, { tags: ["parent:child", "in:Acme"] }),
+      thread("away", 4, { tags: ["parent:child", "in:Team"] }),
+    ]);
+    expect(summarize(result)).toEqual({
+      folders: ["Acme: lead(child,below)", "Team: away"],
+      unfiled: [],
+    });
+  });
+
+  it("keeps a child in the folder of a parent that is listed elsewhere, such as a pinned one", () => {
+    const result = buildSidebarUserFolders({
+      threads: [thread("child", 2, { tags: ["parent:lead"] })],
+      elsewhere: [thread("lead", 1, { tags: ["in:Acme"] })],
+      layout: [],
+      classOf: (entry) => entry.cls,
+      activityOf: (entry) => entry.activeAt,
+    });
+    expect(summarize(result)).toEqual({ folders: ["Acme: child"], unfiled: [] });
+  });
+
+  it("shows what a sub-session asks on every thread above it, and only there", () => {
+    const shell = (
+      id: string,
+      tags: ReadonlyArray<string>,
+      asks: { approval?: boolean; input?: boolean; archived?: boolean; forkOf?: string } = {},
+    ) => ({
+      ...thread(id, 1, { tags, ...(asks.forkOf ? { forkOf: asks.forkOf } : {}) }),
+      archivedAt: asks.archived === true ? "2026-11-20T10:00:00.000Z" : null,
+      hasPendingApprovals: asks.approval === true,
+      hasPendingUserInput: asks.input === true,
+    });
+    const requests = (threads: ReadonlyArray<ReturnType<typeof shell>>) =>
+      Object.fromEntries(sidebarSubSessionRequests(threads));
+    const lead = shell("lead", []);
+    const child = shell("child", ["parent:lead"]);
+    expect(requests([lead, child, shell("below", ["parent:child"], { input: true })])).toEqual({
+      "local:child": "user_input",
+      "local:lead": "user_input",
+    });
+    // An approval outranks a question, whatever the order.
+    const both = [
+      lead,
+      shell("a", ["parent:lead"], { approval: true }),
+      shell("b", ["parent:lead"], { input: true }),
+    ];
+    expect(requests(both)).toEqual({ "local:lead": "approval" });
+    expect(requests(both.toReversed())).toEqual({ "local:lead": "approval" });
+    // Answered, archived, made independent, or a fork: nothing to show.
+    expect(
+      requests([
+        lead,
+        child,
+        shell("old", ["parent:lead"], { input: true, archived: true }),
+        shell("free", ["parent:none"], { input: true }),
+        shell("fork", ["parent:lead"], { input: true, forkOf: "child" }),
+      ]),
+    ).toEqual({});
+  });
+});
+
 describe("planSidebarFolderDrop", () => {
   const knownPaths = ["Team", "Customers", "Customers/PuL", "Tasks"];
   const displayedTops = ["Team", "Customers", "Tasks"];
+  // What the drop saves: the rename the server does first, then the folder in its place.
+  const saved = (
+    layout: ReadonlyArray<SidebarFolderEntry>,
+    input: Parameters<typeof planSidebarFolderDrop>[0],
+  ) => {
+    const plan = planSidebarFolderDrop(input);
+    if (plan === null) return null;
+    const { rename, arrange } = plan;
+    return {
+      rename,
+      layout: arrange(
+        rename === null ? layout : renameSidebarFolder(layout, rename.from, rename.to),
+      ),
+    };
+  };
   const drop = (from: string, to: string, zone: "before" | "after" | "into") =>
-    planSidebarFolderDrop({ layout: [], knownPaths, displayedTops, from, to, zone });
+    saved([], { knownPaths, displayedTops, from, to, zone });
 
   it("reorders top folders", () => {
     expect(drop("Tasks", "Team", "before")).toEqual({
@@ -584,8 +671,7 @@ describe("planSidebarFolderDrop", () => {
 
   it("reorders sibling subfolders in any folder and leaves its session order alone", () => {
     const sibling = (sort: "manual" | "created") =>
-      planSidebarFolderDrop({
-        layout: [{ path: "Customers", sort }],
+      saved([{ path: "Customers", sort }], {
         knownPaths: [...knownPaths, "Customers/Brummer"],
         displayedTops,
         from: "Customers/Brummer",
@@ -610,7 +696,6 @@ describe("planSidebarFolderDrop", () => {
     expect(drop("Customers/PuL", "Customers", "into")).toBeNull();
     expect(
       planSidebarFolderDrop({
-        layout: [],
         knownPaths: [...knownPaths, "Tasks/Team"],
         displayedTops,
         from: "Team",
@@ -625,13 +710,24 @@ describe("resolveSidebarSessionDrop", () => {
   const drop = (
     target: string,
     anchorId: string | null,
-    dragged: ReadonlyArray<{ id: string; folder: string | null; strayChild?: boolean }>,
+    dragged: ReadonlyArray<{
+      id: string;
+      folder: string | null;
+      strayChild?: boolean;
+      task?: boolean;
+      heldByParent?: boolean;
+    }>,
   ) =>
     resolveSidebarSessionDrop({
       target,
       anchorId,
       side: "after",
-      dragged: dragged.map((session) => ({ strayChild: false, ...session })),
+      dragged: dragged.map((session) => ({
+        strayChild: false,
+        task: false,
+        heldByParent: false,
+        ...session,
+      })),
       sortOf: (path) => (path.startsWith("Mine") ? "manual" : "state"),
       placesOf: (path) => (path === "Mine" ? ["a", "b"] : ["c"]),
     });
@@ -685,10 +781,45 @@ describe("resolveSidebarSessionDrop", () => {
       "refuse sorted Tasks",
     ],
     [
-      "refuses a sub-session without its parent",
+      "files a sub-session without its parent in another folder",
       "folder:Mine",
       null,
       [{ id: "x", folder: "Tasks", strayChild: true }],
+      "file Mine",
+    ],
+    [
+      "refuses a sub-session on its parent's folder",
+      "folder:Tasks",
+      null,
+      [{ id: "x", folder: "Tasks", strayChild: true }],
+      "refuse child null",
+    ],
+    [
+      "refuses taking a sub-session out of folders without its parent",
+      "project",
+      null,
+      [{ id: "x", folder: "Tasks", strayChild: true }],
+      "refuse child null",
+    ],
+    [
+      "refuses taking a child filed elsewhere out of folders: it would go to its parent's",
+      "project",
+      null,
+      [{ id: "x", folder: "Tasks", heldByParent: true }],
+      "refuse child null",
+    ],
+    [
+      "still arranges a child filed elsewhere in its own folder",
+      "folder:Mine",
+      "b",
+      [{ id: "a", folder: "Mine", heldByParent: true }],
+      "place Mine b after",
+    ],
+    [
+      "refuses a delegated task without the thread it works for",
+      "folder:Mine",
+      null,
+      [{ id: "x", folder: "Tasks", strayChild: true, task: true }],
       "refuse child null",
     ],
   ] as const)("%s", (_name, target, anchorId, dragged, expected) => {
@@ -721,6 +852,9 @@ describe("new threads and folders", () => {
         activeThread: tags === null ? undefined : { environmentId, projectId, source: { tags } },
         defaultProjectRef: scopeProjectRef(environmentId, ProjectId.make("other")),
         handleNewThread,
+        // A sub-session with no folder of its own is where its parent is.
+        threadFolder: (chat) =>
+          chat.source?.tags?.[0]?.replace("in:", "").replace("parent:lead", "Customers") ?? null,
         folderProjectRef: (path) => (path.startsWith("Customers") ? customers : null),
         pickProject,
       });
@@ -728,10 +862,12 @@ describe("new threads and folders", () => {
     await start(["in:Tasks"]);
     await start(null);
     await start(null, ["in:Customers"]);
+    await start(["parent:lead"]);
     expect(handleNewThread.mock.calls).toEqual([
       [customers, { tags: ["in:Customers/PuL"] }],
       [scopeProjectRef(environmentId, projectId), { tags: ["in:Tasks"] }],
       [scopeProjectRef(environmentId, ProjectId.make("other"))],
+      [customers, { tags: ["in:Customers"] }],
       [customers, { tags: ["in:Customers"] }],
     ]);
     expect(pickProject.mock.calls).toEqual([]);

@@ -182,6 +182,7 @@ import {
   startNewThreadInFolder,
   threadHasStarted,
 } from "../lib/chatThreadActions";
+import { listedThreadFolder } from "../lib/threadFolderState";
 import {
   appendBrowsePathSegment,
   findProjectByPath,
@@ -1568,7 +1569,11 @@ function OpenCommandPaletteDialog(props: {
   if (projects.length > 0) {
     // A chat in a folder starts its next one in that folder, and in the folder's project.
     const activeProjectTitle =
-      contextThreadFolder({ activeThread: activeThread ?? undefined, activeDraftThread })?.path ??
+      contextThreadFolder({
+        activeThread: activeThread ?? undefined,
+        activeDraftThread,
+        threadFolder: listedThreadFolder,
+      }) ??
       projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
       currentProject?.title ??
       null;
@@ -1591,6 +1596,7 @@ function OpenCommandPaletteDialog(props: {
         shortcutCommand: "chat.newLocal",
         run: async () => {
           await startNewThreadFromContext({
+            threadFolder: listedThreadFolder,
             activeDraftThread,
             activeThread: activeThread ?? undefined,
             defaultProjectRef,

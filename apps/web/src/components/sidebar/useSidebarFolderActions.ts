@@ -8,14 +8,15 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import {
   THREAD_FOLDER_MAX_DEPTH,
   clearSidebarSubfolderOrder,
+  drawnDescendantsInFolder,
+  effectiveThreadFolder,
+  threadDrawnParentOf,
   type ContextMenuItem,
   type EnvironmentId,
   type ContextMenuSource,
   matchKnownThreadFolder,
   otherThreadFolders,
   parseThreadFolderPath,
-  removeSidebarFolder,
-  renameSidebarFolder,
   renameThreadFolderPath,
   setSidebarFolderAgentContextEdits,
   setSidebarFolderContext,
@@ -34,7 +35,14 @@ import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { readLocalApi } from "../../localApi";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { planSidebarFolderDrop, type SidebarUserFolder } from "../../sidebarUserFolders";
+import { retagDraftFolders } from "../../lib/moveDraftToProject";
+import {
+  planSidebarFolderDrop,
+  sidebarFolderSettledKey,
+  sidebarUserFolderExpansionKey,
+  type SidebarUserFolder,
+} from "../../sidebarUserFolders";
+import { useUiStateStore } from "../../uiStateStore";
 import { buildMoveToFolderMenuItem, type MoveToFolderMenuId } from "../threadActionMenu.logic";
 import { SIDEBAR_FOLDER_ICONS, type SidebarFolderNameEdit } from "./SidebarUserFolderHeader";
 
@@ -64,14 +72,36 @@ type FolderMenuId =
   | "context"
   | "agent-context-off";
 
+export type SidebarFolderEdit =
+  | { readonly action: "rename"; readonly from: string; readonly to: string }
+  | { readonly action: "remove"; readonly path: string };
+
+/** Folds follow a folder to its new name; a removed folder's are forgotten. */
+const moveFolderFolds = (map: (path: string) => string | null | undefined) => {
+  const { projectExpandedById, setProjectExpanded } = useUiStateStore.getState();
+  for (const keyOf of [sidebarUserFolderExpansionKey, sidebarFolderSettledKey]) {
+    const prefix = keyOf("");
+    for (const [key, expanded] of Object.entries(projectExpandedById)) {
+      const next = key.startsWith(prefix) ? map(key.slice(prefix.length)) : undefined;
+      if (next === undefined) continue;
+      // What a folder is without a fold: open, with its settled list shut.
+      setProjectExpanded([key], keyOf === sidebarUserFolderExpansionKey);
+      if (next !== null) setProjectExpanded([keyOf(next)], expanded);
+    }
+  }
+};
+
 export function useSidebarFolderActions(input: {
   readonly folders: ReadonlyArray<SidebarUserFolder<EnvironmentThreadShell>>;
-  readonly childrenByParentKey: ReadonlyMap<string, ReadonlyArray<EnvironmentThreadShell>>;
   /** Every listed thread, settled ones too, so a rename reaches all the app has loaded. */
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly layout: ReadonlyArray<SidebarFolderEntry>;
   readonly layoutWritable: boolean;
   readonly saveLayout: (next: ReadonlyArray<SidebarFolderEntry>) => void;
+  /** Applies an edit to the layout as it is when it runs. */
+  readonly editLayout: (
+    change: (layout: ReadonlyArray<SidebarFolderEntry>) => ReadonlyArray<SidebarFolderEntry>,
+  ) => void;
   readonly moveThreadToFolder: (
     target: ScopedThreadRef,
     folder: string | null,
@@ -79,14 +109,15 @@ export function useSidebarFolderActions(input: {
   ) => Promise<AtomCommandResult<unknown, unknown> | null>;
   readonly onNewThreadInFolder: ((path: string) => void) | null;
   /**
-   * Renames or removes a folder on the primary machine, for all its threads, settled ones too;
-   * false when it could not, and the app then edits what it holds itself.
+   * Renames or removes a folder on the primary machine, for all its threads, settled and archived
+   * ones too, and saves the layout; says why when the machine refused or could not, or null when
+   * the app itself gave the request up.
    */
   readonly editFolderOnPrimary: (
-    edit:
-      | { readonly action: "rename"; readonly from: string; readonly to: string }
-      | { readonly action: "remove"; readonly path: string },
-  ) => Promise<boolean>;
+    edit: SidebarFolderEdit,
+  ) => Promise<
+    { readonly layout: ReadonlyArray<SidebarFolderEntry> } | { readonly refused: string | null }
+  >;
   readonly primaryEnvironmentId: EnvironmentId | null;
   /** The projects a folder can name for its new threads. */
   readonly projects: ReadonlyArray<{ readonly id: string; readonly title: string }>;
@@ -146,23 +177,58 @@ export function useSidebarFolderActions(input: {
 
   const moveThreads = (refs: ReadonlyArray<ScopedThreadRef>, path: string | null) => {
     const moves = new Map<string, { ref: ScopedThreadRef; folder: string | null }>();
+    const moving = new Set(refs.map(scopedThreadKey));
+    let staying: "task" | "sub-session" | null = null;
     for (const ref of refs) {
+      const shells = input.threads.flatMap((thread) =>
+        thread.environmentId === ref.environmentId && thread.archivedAt === null
+          ? [{ id: thread.id, tags: thread.source.tags, lineage: thread.lineage }]
+          : [],
+      );
+      const find = (id: string) => shells.find((shell) => shell.id === id);
+      const shell = find(ref.threadId);
+      const parentId = shell === undefined ? null : threadDrawnParentOf(shell);
+      const parent = parentId === null ? undefined : find(parentId);
+      // Without a folder of its own a child is in its parent's, so it cannot leave it alone.
+      if (
+        shell !== undefined &&
+        parent !== undefined &&
+        !moving.has(`${ref.environmentId}:${parent.id}`) &&
+        (shell.lineage.relationshipToParent === "subagent" ||
+          (path === null && effectiveThreadFolder(parent, find) !== null))
+      ) {
+        staying = shell.lineage.relationshipToParent === "subagent" ? "task" : "sub-session";
+        continue;
+      }
+      moves.set(scopedThreadKey(ref), { ref, folder: path });
       // A parent takes the children drawn under it along.
-      const children = input.childrenByParentKey.get(scopedThreadKey(ref)) ?? [];
-      for (const target of [
-        ref,
-        ...children.map((child) => scopeThreadRef(child.environmentId, child.id)),
-      ]) {
+      const folder = shell === undefined ? null : effectiveThreadFolder(shell, find);
+      for (const child of drawnDescendantsInFolder(shells, ref.threadId, folder)) {
+        const target = scopeThreadRef(ref.environmentId, child.id);
         moves.set(scopedThreadKey(target), { ref: target, folder: path });
       }
+    }
+    if (staying === "task") {
+      toastManager.add({
+        type: "warning",
+        title: gt`A delegated task stays with the thread it works for`,
+        description: gt`Move that thread; its tasks go along.`,
+      });
+    } else if (staying !== null) {
+      toastManager.add({
+        type: "warning",
+        title: gt`A sub-session stays with its parent`,
+        description: gt`Move it to another folder, or choose Make independent first.`,
+      });
     }
     return runMoves([...moves.values()], true);
   };
 
-  const retag = (map: (path: string) => string | null | undefined, skipPrimary = false) =>
+  // The primary moved its own threads already: this moves those the app holds of other machines.
+  const retagOthers = (map: (path: string) => string | null | undefined) =>
     runMoves(
       input.threads.flatMap((thread) => {
-        if (skipPrimary && thread.environmentId === input.primaryEnvironmentId) return [];
+        if (thread.environmentId === input.primaryEnvironmentId) return [];
         const current = threadFolderOf(thread.source.tags)?.path;
         const next = current === undefined ? undefined : map(current);
         return next === undefined
@@ -172,11 +238,61 @@ export function useSidebarFolderActions(input: {
       false,
     );
 
-  // The layout follows once the threads have moved; a rename into an existing folder merges them.
+  /**
+   * Renames or removes a folder everywhere: on the primary machine with the layout, then in this
+   * device's drafts and folds, then on other machines. Null when the primary did not do it; then
+   * nothing else changes either, and a toast says why.
+   */
+  const editFolder = async (edit: SidebarFolderEdit) => {
+    const result = await input.editFolderOnPrimary(edit);
+    if ("refused" in result) {
+      if (result.refused !== null) {
+        toastManager.add({
+          type: "error",
+          title: gt`Folder not changed`,
+          description: result.refused,
+        });
+      }
+      return null;
+    }
+    const from = edit.action === "rename" ? edit.from : edit.path;
+    const isIn = (path: string) => renameThreadFolderPath(path, from, from) !== null;
+    const up = from.includes("/") ? from.slice(0, from.lastIndexOf("/")) : null;
+    // A removed folder's threads go up to the folder that holds it; its folds go with it.
+    const moved = (path: string, removed: string | null) =>
+      !isIn(path)
+        ? undefined
+        : edit.action === "rename"
+          ? renameThreadFolderPath(path, edit.from, edit.to)
+          : removed;
+    retagDraftFolders((path) => moved(path, up));
+    moveFolderFolds((path) => moved(path, null));
+    await retagOthers((path) => moved(path, up));
+    return result.layout;
+  };
+
+  // A rename onto an existing folder merges them, where only one project and context can stay.
   const renameFolder = async (from: string, to: string) => {
-    const onPrimary = await input.editFolderOnPrimary({ action: "rename", from, to });
-    await retag((path) => renameThreadFolderPath(path, from, to) ?? undefined, onPrimary);
-    if (!onPrimary) input.saveLayout(renameSidebarFolder(input.layout, from, to));
+    const merges = knownPaths.includes(to);
+    const loses = input.layout.some((entry) => {
+      const target = renameThreadFolderPath(entry.path, from, to);
+      return (
+        target !== null &&
+        (entry.context !== undefined || entry.project !== undefined) &&
+        input.layout.some((other) => other.path === target)
+      );
+    });
+    if (
+      merges &&
+      !(await readLocalApi()?.dialogs.confirm(
+        loses
+          ? gt`Merge folder "${{ folder: from }}" into "${{ target: to }}"? "${{ target: to }}" keeps its project and context; those of "${{ folder: from }}" go.`
+          : gt`Merge folder "${{ folder: from }}" into "${{ target: to }}"?`,
+      ))
+    ) {
+      return;
+    }
+    await editFolder({ action: "rename", from, to });
   };
 
   const refuseName = () =>
@@ -225,7 +341,7 @@ export function useSidebarFolderActions(input: {
     }
     const path = matchKnownThreadFolder(parsed.path, knownPaths);
     if (input.layoutWritable && !input.layout.some((entry) => entry.path === path)) {
-      input.saveLayout(upsertSidebarFolder(input.layout, path));
+      input.editLayout((layout) => upsertSidebarFolder(layout, path));
     }
     if (target.threads.length > 0) void moveThreads(target.threads, path);
   };
@@ -282,7 +398,6 @@ export function useSidebarFolderActions(input: {
 
   const applyDrop = (from: string, to: string, zone: "before" | "after" | "into") => {
     const plan = planSidebarFolderDrop({
-      layout: input.layout,
       knownPaths,
       displayedTops: topPaths,
       from,
@@ -294,10 +409,15 @@ export function useSidebarFolderActions(input: {
     if (plan === null) return false;
     const rename = plan.rename;
     void (async () => {
-      if (rename !== null) {
-        await retag((path) => renameThreadFolderPath(path, rename.from, rename.to) ?? undefined);
+      if (rename === null) {
+        input.editLayout(plan.arrange);
+        return;
       }
-      input.saveLayout(plan.layout);
+      // The saved layout comes back with the rename; the app's copy may still be the old one.
+      const renamed = await editFolder({ action: "rename", ...rename });
+      if (renamed === null) return;
+      const arranged = plan.arrange(renamed);
+      if (arranged !== renamed && input.layoutWritable) input.saveLayout(arranged);
     })();
     return true;
   };
@@ -309,7 +429,6 @@ export function useSidebarFolderActions(input: {
     zone: "before" | "after" | "into",
   ): { readonly ok: boolean; readonly label: string } => {
     const plan = planSidebarFolderDrop({
-      layout: input.layout,
       knownPaths,
       displayedTops: topPaths,
       from,
@@ -351,10 +470,14 @@ export function useSidebarFolderActions(input: {
   const siblingsOf = (path: string) => {
     const parsed = parseThreadFolderPath(path);
     if (parsed === null || parsed.sub === null) return topPaths;
+    // A folder below a subfolder keeps its place by name, as it cannot be dragged either.
+    if (parsed.sub.includes("/")) return [];
     return (
       input.folders
         .find((folder) => folder.path === parsed.top)
-        ?.units.flatMap((unit) => (unit.kind === "subfolder" ? [unit.path] : [])) ?? []
+        ?.units.flatMap((unit) =>
+          unit.kind === "subfolder" && unit.path.split("/").length === 2 ? [unit.path] : [],
+        ) ?? []
     );
   };
 
@@ -425,7 +548,9 @@ export function useSidebarFolderActions(input: {
             children: [
               {
                 id: "project:" as const,
-                label: isTop ? gt`Ask each time` : gt`Same as ${{ folder: parsed.top }}`,
+                label: isTop
+                  ? gt`Ask each time`
+                  : gt`Same as ${{ folder: path.slice(0, path.lastIndexOf("/")).replaceAll("/", " / ") }}`,
                 checked: entry?.project === undefined,
               },
               ...input.projects.map((project) => ({
@@ -513,19 +638,20 @@ export function useSidebarFolderActions(input: {
         if (clicked._tag === "Failure" || clicked.value === null) return;
         const picked = clicked.value;
         if (picked.startsWith("sort:")) {
-          input.saveLayout(
-            setSidebarFolderSort(input.layout, path, picked.slice(5) as SidebarFolderSort),
-          );
+          const next = picked.slice(5) as SidebarFolderSort;
+          input.editLayout((layout) => setSidebarFolderSort(layout, path, next));
           return;
         }
         if (picked.startsWith("icon:")) {
           const icon = picked.slice(5);
-          input.saveLayout(setSidebarFolderIcon(input.layout, path, icon === "" ? null : icon));
+          input.editLayout((layout) =>
+            setSidebarFolderIcon(layout, path, icon === "" ? null : icon),
+          );
           return;
         }
         if (picked.startsWith("project:")) {
           const project = picked.slice("project:".length);
-          input.saveLayout(setSidebarFolderProject(input.layout, path, project || null));
+          input.editLayout((layout) => setSidebarFolderProject(layout, path, project || null));
           return;
         }
         if (picked === "context") {
@@ -533,7 +659,7 @@ export function useSidebarFolderActions(input: {
           return;
         }
         if (picked === "agent-context-off") {
-          input.saveLayout(setSidebarFolderAgentContextEdits(input.layout, path, false));
+          input.editLayout((layout) => setSidebarFolderAgentContextEdits(layout, path, false));
           return;
         }
         if (picked.startsWith("move-into:")) {
@@ -548,7 +674,7 @@ export function useSidebarFolderActions(input: {
             startEdit({ kind: "new", parent: path, threads: [] }, "");
             return;
           case "sort-subfolders":
-            input.saveLayout(clearSidebarSubfolderOrder(input.layout, path));
+            input.editLayout((layout) => clearSidebarSubfolderOrder(layout, path));
             return;
           case "rename":
           case "move-up":
@@ -583,14 +709,7 @@ export function useSidebarFolderActions(input: {
             ) {
               return;
             }
-            const onPrimary = await input.editFolderOnPrimary({ action: "remove", path });
-            await retag(
-              (current) => (renameThreadFolderPath(current, path, path) === null ? undefined : up),
-              onPrimary,
-            );
-            if (!onPrimary && input.layoutWritable) {
-              input.saveLayout(removeSidebarFolder(input.layout, path));
-            }
+            await editFolder({ action: "remove", path });
             return;
           }
         }
@@ -608,9 +727,8 @@ export function useSidebarFolderActions(input: {
           api.contextMenu.show(sortChoices(sort), position, source),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
-        input.saveLayout(
-          setSidebarFolderSort(input.layout, path, clicked.value.slice(5) as SidebarFolderSort),
-        );
+        const next = clicked.value.slice(5) as SidebarFolderSort;
+        input.editLayout((layout) => setSidebarFolderSort(layout, path, next));
       })();
     },
   );
@@ -623,9 +741,11 @@ export function useSidebarFolderActions(input: {
         ? null
         : {
             path: contextPath,
+            /** Gone once the folder was renamed or removed under the dialog: saving would bring it back. */
+            gone: !knownPaths.includes(contextPath),
             save: (text: string) =>
-              input.saveLayout(
-                setSidebarFolderContext(input.layout, contextPath, text.trim() || null, null),
+              input.editLayout((layout) =>
+                setSidebarFolderContext(layout, contextPath, text.trim() || null, null),
               ),
             close: () => setContextPath(null),
           },

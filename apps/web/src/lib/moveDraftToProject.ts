@@ -4,7 +4,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { withThreadFolderTag } from "@t3tools/contracts";
+import { threadFolderOf, withThreadFolderTag } from "@t3tools/contracts";
 
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import {
@@ -85,4 +85,31 @@ export function setDraftFolder(draftId: DraftId, path: string | null): void {
     draftId,
     { tags: withThreadFolderTag(session.tags ?? [], path) },
   );
+}
+
+/** Moves the unsent drafts along when a folder is renamed or removed; undefined leaves one alone. */
+export function retagDraftFolders(map: (path: string) => string | null | undefined): void {
+  const drafts = useComposerDraftStore.getState().draftThreadsByThreadKey;
+  for (const [draftId, session] of Object.entries(drafts)) {
+    const folder = threadFolderOf(session.tags)?.path;
+    const next = folder === undefined ? undefined : map(folder);
+    if (next !== undefined && next !== folder) setDraftFolder(draftId as DraftId, next);
+  }
+}
+
+/**
+ * The folder a draft will be filed in: its own while the sidebar has it, else the nearest folder
+ * above it that is left, as an agent or another device can rename or remove it under a draft.
+ */
+export function draftFolderNow(
+  tags: ReadonlyArray<string> | undefined,
+  known: ReadonlyArray<string>,
+): string | null {
+  let path = threadFolderOf(tags)?.path ?? null;
+  const exists = (folder: string) =>
+    known.some((candidate) => candidate === folder || candidate.startsWith(`${folder}/`));
+  while (path !== null && !exists(path)) {
+    path = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : null;
+  }
+  return path;
 }

@@ -22,8 +22,15 @@ interface ThreadContextLike {
   projectId: ProjectId;
 }
 
-interface ActiveThreadLike extends ThreadContextLike {
-  source?: { readonly tags?: ReadonlyArray<string> | undefined };
+export interface ActiveThreadLike extends ThreadContextLike {
+  source?: {
+    readonly id?: string;
+    readonly tags?: ReadonlyArray<string> | undefined;
+    readonly lineage?: {
+      readonly relationshipToParent: string | null;
+      readonly parentThreadId: string | null;
+    };
+  };
 }
 
 interface DraftThreadLike extends ThreadContextLike {
@@ -48,6 +55,8 @@ export interface ChatThreadActionContext {
   readonly activeThread: ActiveThreadLike | undefined;
   readonly defaultProjectRef: ScopedProjectRef | null;
   readonly handleNewThread: NewThreadHandler;
+  /** The folder a chat is in: its own, else that of the chat it is drawn under. */
+  readonly threadFolder: (thread: ActiveThreadLike) => string | null;
   /** The project a sidebar folder names for new chats, or null. */
   readonly folderProjectRef: (path: string) => ScopedProjectRef | null;
   /** Opens the project picker for a chat born with these tags. */
@@ -104,7 +113,7 @@ export function draftModelSelectionApplies(
 }
 
 export function resolveThreadActionProjectRef(
-  context: Omit<ChatThreadActionContext, "folderProjectRef" | "pickProject">,
+  context: Omit<ChatThreadActionContext, "folderProjectRef" | "pickProject" | "threadFolder">,
 ): ScopedProjectRef | null {
   if (context.activeThread) {
     return scopeProjectRef(context.activeThread.environmentId, context.activeThread.projectId);
@@ -118,7 +127,7 @@ export function resolveThreadActionProjectRef(
   return context.defaultProjectRef;
 }
 
-/** The project a new chat in sidebar folder `path` starts in: the folder's, else its top folder's. */
+/** The project a new chat in sidebar folder `path` starts in: the folder's, else the nearest above. */
 export function resolveFolderProjectRef(
   input: {
     readonly layout: ReadonlyArray<SidebarFolderEntry>;
@@ -156,11 +165,11 @@ export function startNewThreadInFolder(
 
 /** The folder of the chat on screen, where a chat started from it goes. */
 export const contextThreadFolder = (
-  context: Pick<ChatThreadActionContext, "activeThread" | "activeDraftThread">,
-) =>
-  threadFolderOf(
-    context.activeThread ? context.activeThread.source?.tags : context.activeDraftThread?.tags,
-  );
+  context: Pick<ChatThreadActionContext, "activeThread" | "activeDraftThread" | "threadFolder">,
+): string | null =>
+  context.activeThread
+    ? context.threadFolder(context.activeThread)
+    : (threadFolderOf(context.activeDraftThread?.tags)?.path ?? null);
 
 /**
  * Starts a chat "from here": in the open chat's folder, in that folder's project, else the open
@@ -171,14 +180,14 @@ export async function startNewThreadFromContext(
 ): Promise<boolean> {
   const folder = contextThreadFolder(context);
   const projectRef =
-    (folder === null ? null : context.folderProjectRef(folder.path)) ??
+    (folder === null ? null : context.folderProjectRef(folder)) ??
     resolveThreadActionProjectRef(context);
   if (folder === null) {
     if (projectRef === null) return false;
     await context.handleNewThread(projectRef);
     return true;
   }
-  const tags = [threadFolderTag(folder.path)];
+  const tags = [threadFolderTag(folder)];
   if (projectRef === null) context.pickProject(tags);
   else await context.handleNewThread(projectRef, { tags });
   return true;

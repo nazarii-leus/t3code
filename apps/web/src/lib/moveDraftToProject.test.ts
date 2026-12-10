@@ -12,7 +12,12 @@ import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
-import { moveDraftToProject } from "./moveDraftToProject";
+import {
+  draftFolderNow,
+  moveDraftToProject,
+  retagDraftFolders,
+  setDraftFolder,
+} from "./moveDraftToProject";
 
 const destinationWorkspace = vi.hoisted(() => ({
   read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
@@ -103,5 +108,29 @@ describe("moveDraftToProject", () => {
     read.resolve({ envMode: "worktree" });
     await sendWaits;
     expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
+  });
+});
+
+describe("a draft's folder", () => {
+  it("follows a rename or removal of the folder, and leaves other drafts alone", () => {
+    const tagsOf = () => useComposerDraftStore.getState().getDraftSession(draftId)?.tags;
+    setDraftFolder(draftId, "Customers/Brummer/Logs");
+    retagDraftFolders((path) => (path.startsWith("Team") ? "Other" : undefined));
+    expect(tagsOf()).toEqual(["in:Customers/Brummer/Logs"]);
+    retagDraftFolders((path) => path.replace("Brummer", "Brummer GmbH"));
+    expect(tagsOf()).toEqual(["in:Customers/Brummer GmbH/Logs"]);
+    retagDraftFolders(() => null);
+    expect(tagsOf() ?? []).toEqual([]);
+  });
+
+  it("falls back to the nearest folder left when the folder went away elsewhere", () => {
+    const now = (path: string) => draftFolderNow([`in:${path}`], ["Customers", "Tasks/One"]);
+    expect(now("Customers")).toBe("Customers");
+    expect(now("Customers/Gone/Logs")).toBe("Customers");
+    // A folder only its threads name, and the folder above it.
+    expect(now("Tasks/One")).toBe("Tasks/One");
+    expect(now("Tasks")).toBe("Tasks");
+    expect(now("Gone")).toBeNull();
+    expect(draftFolderNow([], [])).toBeNull();
   });
 });

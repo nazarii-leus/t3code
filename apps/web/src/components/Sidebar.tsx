@@ -10,7 +10,6 @@ import {
   type ScopedProjectRef,
   placeSidebarFolderUnit,
   type SidebarFolderEntry,
-  threadFolderOf,
   threadFolderTag,
   threadParentTag,
 } from "@t3tools/contracts";
@@ -95,7 +94,7 @@ import {
   type KeybindingCommand,
   type ScopedThreadRef,
   type ThreadGroup,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
@@ -175,11 +174,13 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import {
+  contextThreadFolder,
   resolveFolderProjectRef,
   resolveThreadActionProjectRef,
   startNewThreadFromContext,
   startNewThreadInFolder,
 } from "../lib/chatThreadActions";
+import { listedThreadFolder } from "../lib/threadFolderState";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -372,6 +373,7 @@ import {
   type SidebarSessionDrop,
   sidebarSessionRows,
   sidebarChildrenFoldKey,
+  sidebarSubSessionRequests,
   sidebarFolderSettledKey,
   mostUrgentSidebarClass,
   sidebarUserFolderExpansionKey,
@@ -512,7 +514,21 @@ function parentKeysByChild(
 const SIDEBAR_UNFILED_PATH = "/unfiled";
 /** Where a filed thread sits, as a row caption says it: "Customers / PuL". */
 const threadPlaceOf = (thread: EnvironmentThreadShell) =>
-  threadFolderOf(thread.source.tags)?.path.replaceAll("/", " / ") ?? null;
+  listedThreadFolder(thread)?.replaceAll("/", " / ") ?? null;
+// A row redraws when its thread object changes, so the same question keeps the same object.
+const askingRows = new WeakMap<EnvironmentThreadShell, EnvironmentThreadShell>();
+/** The thread as its row draws it: also asking what a sub-session below it asks the user. */
+function withSubSessionRequest(
+  thread: EnvironmentThreadShell,
+  request: "approval" | "user_input" | undefined,
+): EnvironmentThreadShell {
+  if (request === undefined || thread.pendingSubagentRequest === "approval") return thread;
+  const drawn = askingRows.get(thread);
+  if (drawn?.pendingSubagentRequest === request) return drawn;
+  const asking = { ...thread, pendingSubagentRequest: request };
+  askingRows.set(thread, asking);
+  return asking;
+}
 const NO_FOLDER_COUNTS = { needsYou: 0, failed: 0, done: 0, working: 0, total: 0 };
 // Handled after the jump keys, in the bubble phase.
 const SIDEBAR_FOLDER_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
@@ -688,13 +704,33 @@ function useSidebarThreads(input: {
             thread.source.creationSource === "mcp",
         );
   const liveDelegated = delegatedChildren.filter((thread) => isLiveSubagentShell(thread.source));
+  // One question counts once: at the task that asks where its row is drawn, else at its parent.
+  const taskByKey = new Map(liveDelegated.map((task) => [threadShellKey(task), task] as const));
+  const asksBelowKeys = new Set<string>();
+  for (const task of liveDelegated) {
+    if (!task.hasPendingApprovals && task.source.pendingRuntimeRequest?.userOnly !== true) continue;
+    // Every thread above it up to the one that is no task carries the same question.
+    for (let current: EnvironmentThreadShell | undefined = task; current !== undefined;) {
+      const parentKey: string = `${current.environmentId}:${current.lineage.parentThreadId}`;
+      if (asksBelowKeys.has(parentKey)) break;
+      asksBelowKeys.add(parentKey);
+      current = taskByKey.get(parentKey);
+    }
+  }
+  const activeKeySet = new Set(activeThreads.map(threadShellKey));
   const classByKey = new Map<string, SidebarAttentionClass>(
     [...pinnedThreads, ...activeThreads, ...liveDelegated].map((thread) => {
       const key = threadShellKey(thread);
+      const asksBelow = asksBelowKeys.has(key) && (activeKeySet.has(key) || taskByKey.has(key));
       return [
         key,
         resolveSidebarAttentionClass({
           ...thread,
+          ...(asksBelow ? { pendingSubagentRequest: null } : {}),
+          // A task's question goes to the thread it works for, unless only the user can answer.
+          ...(thread.lineage.relationshipToParent === "subagent"
+            ? { hasPendingUserInput: thread.source.pendingRuntimeRequest?.userOnly === true }
+            : {}),
           lastVisitedAt: resolveThreadLastVisitedAt(
             thread.lastVisitedAt,
             localLastVisitedAtById[key],
@@ -720,6 +756,7 @@ function useSidebarThreads(input: {
             ...settledThreads,
             ...delegatedChildren.filter((thread) => !liveDelegated.includes(thread)),
           ],
+          elsewhere: [...pinnedThreads, ...snoozedThreads, ...workingThreads],
           layout: folderLayout,
           classOf,
           activityOf: resolveThreadActivityTimestamp,
@@ -1534,6 +1571,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const subSessionRequests = sidebarSubSessionRequests(listedThreads);
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1829,16 +1867,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pickProject: pickProjectFor,
     });
   });
-  // Under its parent, on the parent's branch and checkout, in the parent's folder.
+  // Under its parent in the parent's folder: in that folder's project, as an agent's sub-session
+  // is, else the parent's; on the parent's branch and checkout where the project is the same.
   const startSubSessionUnder = (thread: EnvironmentThreadShell) => {
-    const folder = threadFolderOf(thread.source.tags)?.path ?? null;
-    void handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
-      branch: thread.branch,
-      worktreePath: thread.worktreePath,
-      envMode: thread.worktreePath ? "worktree" : "local",
-      startFromOrigin: false,
-      tags: [threadParentTag(thread.id), ...(folder === null ? [] : [threadFolderTag(folder)])],
-    });
+    const folder = listedThreadFolder(thread);
+    const tags = [
+      threadParentTag(thread.id),
+      ...(folder === null ? [] : [threadFolderTag(folder)]),
+    ];
+    const parentRef = scopeProjectRef(thread.environmentId, thread.projectId);
+    const projectRef =
+      // A folder names projects of the primary machine; a sub-session stays on its parent's.
+      (folder === null || thread.environmentId !== primaryEnvironmentId
+        ? null
+        : folderProjectRef(folder)) ?? parentRef;
+    void handleNewThread(
+      projectRef,
+      projectRef.projectId === parentRef.projectId
+        ? {
+            branch: thread.branch,
+            worktreePath: thread.worktreePath,
+            envMode: thread.worktreePath ? "worktree" : "local",
+            startFromOrigin: false,
+            tags,
+          }
+        : { tags },
+    );
+  };
+  const folderContextAuthorTitle = (path: string) => {
+    const by = sidebarFolderLayout.layout.find((entry) => entry.path === path)?.contextBy;
+    return (
+      listedThreads.find(
+        (thread) => thread.environmentId === primaryEnvironmentId && thread.id === by,
+      )?.title ?? null
+    );
   };
   const topFolderOf = (path: string) =>
     folderTree?.folders.find((folder) => folder.path === path.split("/")[0]);
@@ -1853,24 +1915,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Alt+Up and Alt+Down on a session of a folder kept in My order; any other order decides alone.
   const moveSessionInFolder = useStableCallback((threadKey: string, direction: "up" | "down") => {
     const thread = threadByKey.get(threadKey);
-    const place = thread ? threadFolderOf(thread.source.tags) : null;
+    const place = thread ? listedThreadFolder(thread) : null;
     if (
       !thread ||
       place === null ||
-      topFolderOf(place.path)?.sort !== "manual" ||
+      topFolderOf(place)?.sort !== "manual" ||
       !sidebarFolderLayout.available
     ) {
       return;
     }
-    const unitKeys = folderUnitKeys(place.path);
+    const unitKeys = folderUnitKeys(place);
     const sessionKeys = unitKeys.filter((key) => !key.startsWith("/"));
     const index = sessionKeys.indexOf(thread.id);
     const anchor = sessionKeys[direction === "up" ? index - 1 : index + 1];
     if (index < 0 || anchor === undefined) return;
-    sidebarFolderLayout.save(
+    sidebarFolderLayout.edit((layout) =>
       placeSidebarFolderUnit(
-        sidebarFolderLayout.layout,
-        place.path,
+        layout,
+        place,
         unitKeys,
         thread.id,
         anchor,
@@ -1878,21 +1940,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ),
     );
   });
-  const editSidebarFolder = useAtomCommand(serverEnvironment.editSidebarFolder);
+  const editSidebarFolder = useAtomCommand(serverEnvironment.editSidebarFolder, {
+    reportFailure: false,
+  });
   const folderActions = useSidebarFolderActions({
     folders: folderTree?.folders ?? EMPTY_USER_FOLDERS,
-    childrenByParentKey: folderTree?.childrenByParentKey ?? EMPTY_CHILDREN,
     threads: listedThreads,
     layout: sidebarFolderLayout.layout,
     layoutWritable: sidebarFolderLayout.available,
     saveLayout: sidebarFolderLayout.save,
+    editLayout: sidebarFolderLayout.edit,
     moveThreadToFolder,
     onNewThreadInFolder: startThreadInUserFolder,
     projects: folderProjectChoices,
-    editFolderOnPrimary: async (edit) =>
-      primaryEnvironmentId !== null &&
-      (await editSidebarFolder({ environmentId: primaryEnvironmentId, input: edit }))._tag ===
-        "Success",
+    editFolderOnPrimary: async (edit) => {
+      // Without a primary machine there is no saved layout: folders are what threads name.
+      if (primaryEnvironmentId === null) return { layout: [] };
+      const result = await editSidebarFolder({ environmentId: primaryEnvironmentId, input: edit });
+      if (result._tag === "Success") return { layout: result.value.layout };
+      return {
+        refused: isAtomCommandInterrupted(result)
+          ? null
+          : thrownErrorMessage(squashAtomCommandFailure(result)) ||
+            gt`Try again when the connection is back.`,
+      };
+    },
     primaryEnvironmentId,
   });
   // Only rows the menu can show: a delegated child under a pinned parent counts through its parent.
@@ -2636,7 +2708,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const thread = threadByKey.get(key);
           return {
             id: ref.threadId,
-            folder: thread ? (threadFolderOf(thread.source.tags)?.path ?? null) : null,
+            folder: thread ? listedThreadFolder(thread) : null,
+            task: thread?.lineage.relationshipToParent === "subagent",
+            heldByParent: (() => {
+              const parentId = thread
+                ? threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage })
+                : null;
+              const parent = parentId
+                ? readThreadShell(scopeThreadRef(ref.environmentId, ThreadId.make(parentId)))
+                : null;
+              return (
+                parent !== null &&
+                parent.archivedAt === null &&
+                !draggedKeys.has(threadShellKey(parent)) &&
+                listedThreadFolder(parent) !== null
+              );
+            })(),
             strayChild: parentKey !== undefined && !draggedKeys.has(parentKey),
           };
         }),
@@ -2686,12 +2773,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     const dragged = refs[0]!;
-    const layout = sidebarFolderLayout.layout;
     const unitKeys = folderUnitKeys(drop.path);
     void folderActions
       .moveThreads([dragged], drop.path)
       .then(() =>
-        sidebarFolderLayout.save(
+        sidebarFolderLayout.edit((layout) =>
           placeSidebarFolderUnit(
             layout,
             drop.path,
@@ -3907,17 +3993,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              ...(projectFolders === null
+              // A delegated task is always where the thread it works for is.
+              ...(projectFolders === null || thread.lineage.relationshipToParent === "subagent"
                 ? {}
                 : {
                     folders: {
                       paths: folderActions.knownPaths,
-                      current: threadFolderOf(thread.source.tags)?.path ?? null,
+                      current: listedThreadFolder(thread),
                     },
                     canDetach:
-                      thread.lineage.relationshipToParent !== "subagent" &&
                       threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage }) !==
-                        null,
+                      null,
                   }),
               shortcuts: {
                 newSubSession: shortcutLabelForCommand(keybindings, "thread.newSubSession"),
@@ -3987,9 +4073,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "new-sub-session:fork":
             forkThreadUnder(thread);
             return;
-          case "detach":
-            await detachThread(threadRef);
+          case "detach": {
+            const detached = await detachThread(threadRef);
+            if (detached._tag === "Failure" && !isAtomCommandInterrupted(detached)) {
+              toastManager.add({
+                type: "error",
+                title: gt`Could not make the thread independent`,
+                description: gt`Try again when the connection is back.`,
+              });
+            }
             return;
+          }
           case "new-sub-session":
           case "new-sub-session:fresh":
             startSubSessionUnder(thread);
@@ -4265,12 +4359,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const ref = parseScopedThreadKey(key);
           return ref ? [ref] : [];
         });
-        void folderActions.showMoveMenu(
-          refs,
-          threadFolderOf(target.source.tags)?.path ?? null,
-          position,
-          "keyboard",
-        );
+        void folderActions.showMoveMenu(refs, listedThreadFolder(target), position, "keyboard");
         return;
       }
       const navigateToRowKey = (targetRowKey: string | null) => {
@@ -4354,7 +4443,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       void handleNewThread(scopedProjectRef);
       return;
     }
+    const viewed = {
+      activeThread: newThreadContext.activeThread ?? undefined,
+      activeDraftThread: newThreadContext.activeDraftThread,
+      threadFolder: listedThreadFolder,
+    };
     if (
+      // In a folder the open chat says where the next one belongs; its draft can change both.
+      (projectFolders !== null && contextThreadFolder(viewed) !== null) ||
       shouldCreateNewThreadInCurrentProject(
         event?.shiftKey ?? false,
         scopeGroups.length,
@@ -4364,8 +4460,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (isMobile) setOpenMobile(false);
       // With no current or open project, such as when every project is archived, pick one.
       void startNewThreadFromContext({
-        activeDraftThread: newThreadContext.activeDraftThread,
-        activeThread: newThreadContext.activeThread ?? undefined,
+        ...viewed,
         defaultProjectRef: newThreadContext.defaultProjectRef,
         handleNewThread,
         folderProjectRef,
@@ -4447,6 +4542,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       {folderActions.contextEdit === null ? null : (
         <FolderContextDialog
           path={folderActions.contextEdit.path}
+          gone={folderActions.contextEdit.gone}
+          authorTitle={folderContextAuthorTitle(folderActions.contextEdit.path)}
           layout={sidebarFolderLayout.layout}
           onSave={folderActions.contextEdit.save}
           onClose={folderActions.contextEdit.close}
@@ -4960,7 +5057,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
                           }
-                          thread={thread}
+                          thread={withSubSessionRequest(thread, subSessionRequests.get(threadKey))}
                           variant={rowVariant}
                           showsModelName={outline?.differences.model}
                           lastInGroup={outline?.members.at(-1) === thread}

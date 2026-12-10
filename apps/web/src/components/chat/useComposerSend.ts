@@ -165,6 +165,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import { draftTagsToSend } from "../../lib/threadFolderState";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -1627,7 +1628,9 @@ export function useComposerSend(input: ComposerSendInput) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
-                      ...(draftThread?.tags?.length ? { tags: draftThread.tags } : {}),
+                      ...(draftThread?.tags?.length
+                        ? { tags: draftTagsToSend(draftThread.tags) }
+                        : {}),
                       ...(sendGroup ? { group: sendGroup } : {}),
                     },
                   }

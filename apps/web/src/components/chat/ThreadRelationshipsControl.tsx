@@ -49,6 +49,7 @@ import {
   ArrowRightIcon,
   BotIcon,
   ChevronDownIcon,
+  CornerDownRightIcon,
   CornerLeftUpIcon,
   GitForkIcon,
   MessagesSquareIcon,
@@ -250,6 +251,9 @@ function relationshipHint(
     return edge.sourceThreadId === currentThreadId
       ? resolve(msg("Open subagent"))
       : resolve(msg("Open parent agent in this chat"));
+  }
+  if (edge.kind === "parent" && edge.sourceThreadId === currentThreadId) {
+    return resolve(msg("Open sub-session in this chat"));
   }
   return edge.sourceThreadId === currentThreadId
     ? resolve(msg("Open fork in this chat"))
@@ -882,7 +886,9 @@ export function ThreadRelationshipsPanel(props: {
         ? BotIcon
         : node?.thread?.lineage.sideChat === true
           ? MessagesSquareIcon
-          : GitForkIcon;
+          : edge.kind === "parent"
+            ? CornerDownRightIcon
+            : GitForkIcon;
 
     const projectedAgent = isSubagent && !isParent ? subagentsByThreadId.get(threadId) : undefined;
     const workflowGroup =

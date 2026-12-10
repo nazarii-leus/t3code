@@ -275,4 +275,29 @@ describe("web thread lineage ordering", () => {
       },
     ]);
   });
+
+  it("relates a sub-session to its parent with its own state, until it is made independent", () => {
+    const thread = (id: string, tags: ReadonlyArray<string>, status: string) => ({
+      id,
+      tags,
+      activityRunStatus: status,
+      lineage: { parentThreadId: null, relationshipToParent: null },
+    });
+    const graph = deriveThreadRelationshipGraph({
+      threads: [
+        thread("lead", [], "completed"),
+        thread("sub", ["parent:lead"], "running"),
+        thread("free", ["parent:none"], "running"),
+      ] as never,
+      projection: null,
+    });
+    const rows = (id: string) =>
+      immediateThreadRelationships(graph, ThreadId.make(id)).map((row) => [
+        row.threadId,
+        row.edge.kind,
+        threadRelationshipRowStatus(graph, row),
+      ]);
+    expect(rows("lead")).toEqual([["sub", "parent", "running"]]);
+    expect(rows("sub")).toEqual([["lead", "parent", "completed"]]);
+  });
 });

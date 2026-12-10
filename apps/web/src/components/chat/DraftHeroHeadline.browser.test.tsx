@@ -21,6 +21,8 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
+import { setDraftFolder } from "../../lib/moveDraftToProject";
+import { draftTagsToSend } from "../../lib/threadFolderState";
 
 // The socket is the only fake layer.
 vi.mock(
@@ -155,4 +157,49 @@ it("shows a draft's folder and where its project comes from, and moves it to ano
       tags: ["in:Other"],
     });
   });
+});
+
+it("keeps a project the user chose when the folder changes, and drops a folder that is gone", async () => {
+  const otherProjectId = ProjectId.make("project-other");
+  const thirdProjectId = ProjectId.make("project-third");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [
+      { id: otherProjectId, title: "Other work" },
+      { id: thirdProjectId, title: "Third work" },
+    ],
+    settings: {
+      sidebarFolders: [
+        { path: "Customers" },
+        { path: "Customers/Acme", project: PROJECT_ID },
+        { path: "Other", project: thirdProjectId },
+      ],
+    },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draft = DraftId.make("draft-folder-chosen");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, otherProjectId), draft, {
+      tags: ["in:Customers/Acme"],
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draft}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect.element(page.getByText("In Customers / Acme · project chosen here")).toBeVisible();
+  await page.getByRole("button", { name: "Change folder" }).click();
+  await page.getByRole("menuitem", { name: "Other", exact: true }).click();
+  await expect.element(page.getByText("In Other · project chosen here")).toBeVisible();
+  expect(useComposerDraftStore.getState().getDraftSession(draft)).toMatchObject({
+    projectId: otherProjectId,
+    tags: ["in:Other"],
+  });
+
+  // An agent removed this folder: the draft shows where it will go now.
+  setDraftFolder(draft, "Customers/Removed");
+  await expect.element(page.getByText("In Customers", { exact: true })).toBeVisible();
+  expect(draftTagsToSend(["in:Customers/Removed"])).toEqual(["in:Customers"]);
 });

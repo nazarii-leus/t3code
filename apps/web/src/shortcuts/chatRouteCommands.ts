@@ -23,6 +23,7 @@ import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { readFolderProjectRef } from "../hooks/useSidebarFolderLayout";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
+import { listedThreadFolder } from "../lib/threadFolderState";
 import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
@@ -104,6 +105,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         selectProjectGroupingSettings(getClientSettings()),
       ),
       handleNewThread,
+      threadFolder: listedThreadFolder,
       folderProjectRef: readFolderProjectRef,
       pickProject: (tags: ReadonlyArray<string>) =>
         openCommandPalette({ open: "new-thread-in", tags }),

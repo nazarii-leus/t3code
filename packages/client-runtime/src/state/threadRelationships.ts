@@ -1,6 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2ThreadShell,
+  subSessionParentOf,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -118,15 +119,23 @@ export function deriveThreadRelationshipGraph(input: {
       ? [...threads, { ...selectedThread, activityRunStatus: null, status: null }]
       : threads;
   for (const thread of lineageThreads) {
-    const parentThreadId =
+    const lineageParentId =
       thread.forkedFrom?.type === "run"
         ? thread.forkedFrom.threadId
         : thread.lineage.parentThreadId;
+    // A sub-session has no lineage; a tag names its parent.
+    const tagParentId = lineageParentId === null ? subSessionParentOf(thread) : null;
+    const parentThreadId = lineageParentId ?? (tagParentId as ThreadId | null);
     if (parentThreadId === null) continue;
     addEdge({
       sourceThreadId: parentThreadId,
       targetThreadId: thread.id,
-      kind: thread.lineage.relationshipToParent === "subagent" ? "subagent" : "fork",
+      kind:
+        tagParentId !== null
+          ? "parent"
+          : thread.lineage.relationshipToParent === "subagent"
+            ? "subagent"
+            : "fork",
       status: thread.activityRunStatus ?? thread.status,
     });
   }

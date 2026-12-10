@@ -7,6 +7,8 @@ import {
   type SidebarFolderEntry,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -17,6 +19,10 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useSidebarFolderLayout } from "../hooks/useSidebarFolderLayout";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
+import { toastManager } from "./ui/toast";
 import { readLocalApi } from "../localApi";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
@@ -35,6 +41,7 @@ vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("../hooks/useSidebarFolderLayout", { spy: true });
 vi.mock("../hooks/useThreadActions", { spy: true });
+vi.mock("../state/use-atom-command", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../localApi", { spy: true });
@@ -60,6 +67,10 @@ vi.mock("./sidebar/SidebarChrome", () => ({
 const { useThreadActions: realUseThreadActions } = await vi.importActual<
   typeof import("../hooks/useThreadActions")
 >("../hooks/useThreadActions");
+
+const { useAtomCommand: realUseAtomCommand } = await vi.importActual<
+  typeof import("../state/use-atom-command")
+>("../state/use-atom-command");
 
 const ENV = EnvironmentId.make("local");
 const PROJECT: Project = {
@@ -165,6 +176,10 @@ function setup(input: {
   vi.mocked(useQuietThreadShells).mockReturnValue([...input.threads]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
   const save = vi.fn();
+  // Edits apply to the layout the test gives, as the app applies them to the saved one.
+  const edit = (
+    change: (layout: ReadonlyArray<SidebarFolderEntry>) => ReadonlyArray<SidebarFolderEntry>,
+  ) => save(change(input.layout));
   const handleNewThread = vi.fn().mockResolvedValue(null);
   const moveThreadToFolder = vi.fn().mockResolvedValue(null);
   vi.mocked(useThreadActions).mockImplementation(() => ({
@@ -176,6 +191,7 @@ function setup(input: {
     layout: input.layout,
     available: true,
     save,
+    edit,
   });
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null,
@@ -186,7 +202,7 @@ function setup(input: {
     routeDraftId: null,
     routeThreadRef: threadRef,
   });
-  return { stack, show, save, handleNewThread, moveThreadToFolder };
+  return { stack, show, save, edit, handleNewThread, moveThreadToFolder };
 }
 
 const renderSidebar = () =>
@@ -290,7 +306,7 @@ describe("sidebar folders", () => {
 
   it("re-sorts at once when the order changes while the pointer is over the list", async () => {
     const layout = [{ path: "Team" }, { path: "Customers" }];
-    const { stack, show, save } = setup({ threads: THREADS, layout, routeThread: 1 });
+    const { stack, show, save, edit } = setup({ threads: THREADS, layout, routeThread: 1 });
     using _stack = stack;
     await using screen = await renderSidebar();
     const brummerRows = () =>
@@ -307,6 +323,7 @@ describe("sidebar folders", () => {
       layout: save.mock.calls[0]![0],
       available: true,
       save,
+      edit,
     });
     await screen.rerender(
       <SidebarProvider>
@@ -457,7 +474,8 @@ describe("sidebar folders", () => {
     const counter = screen.getByRole("button", { name: /^Needs you/ });
     counter.element().focus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("Needs you · 3 threads")).toBeInTheDocument();
+    // The worker's question counts once, at the worker, not again at its lead.
+    await expect.element(screen.getByText("Needs you · 2 threads")).toBeInTheDocument();
     await userEvent.click(screen.getByText("Brummer update"), { modifiers: ["Control"] });
     await userEvent.click(screen.getByText("Worker"), { modifiers: ["Shift"] });
     await vi.waitFor(() =>
@@ -672,6 +690,290 @@ describe("sidebar folders", () => {
         expect.arrayContaining([{ path: "Customers/PuL/Migration" }]),
       ),
     );
+  });
+
+  /** Stands in for the server's folder edit: renames on the given layout, or refuses. */
+  const answerFolderEdits = (
+    stack: DisposableStack,
+    answer: (input: unknown) => ReadonlyArray<SidebarFolderEntry> | Error,
+  ) => {
+    const edits = vi.fn(async (request: { readonly input: unknown }) => {
+      const result = answer(request.input);
+      return result instanceof Error
+        ? AsyncResult.failure(Cause.fail(result))
+        : AsyncResult.success({ layout: result, removed: [] });
+    });
+    vi.mocked(useAtomCommand).mockImplementation(((
+      command: unknown,
+      ...rest: ReadonlyArray<never>
+    ) =>
+      command === serverEnvironment.editSidebarFolder
+        ? edits
+        : (realUseAtomCommand as (...args: ReadonlyArray<unknown>) => unknown)(
+            command,
+            ...rest,
+          )) as typeof useAtomCommand);
+    stack.defer(() => vi.mocked(useAtomCommand).mockImplementation(realUseAtomCommand));
+    return edits;
+  };
+  const renameFolder = async (button: string, name: string) => {
+    await userEvent.click(page.getByRole("button", { name: button }));
+    const box = page.getByRole("textbox", { name: "Folder name" });
+    await expect.element(box).toBeVisible();
+    await userEvent.fill(box, name);
+    await userEvent.keyboard("{Enter}");
+  };
+
+  it("renames a folder through the server, with its fold and the drafts in it", async () => {
+    const { stack, show, save, moveThreadToFolder } = setup({
+      threads: THREADS,
+      layout: [{ path: "Customers" }, { path: "Customers/Brummer" }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    const edits = answerFolderEdits(stack, () => [
+      { path: "Customers" },
+      { path: "Customers/Brummer GmbH" },
+    ]);
+    const draftId = DraftId.make("draft-in-brummer");
+    const projectRef = { environmentId: ENV, projectId: PROJECT.id };
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(projectRef, draftId, { tags: ["in:Customers/Brummer"] });
+    stack.defer(() => useComposerDraftStore.getState().clearProjectDraftThreadId(projectRef));
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:Customers/Brummer": false } });
+    await using _screen = await renderSidebar();
+
+    show.mockResolvedValueOnce("rename");
+    await renameFolder("Actions for Brummer", "Brummer GmbH");
+    await vi.waitFor(() =>
+      expect(useUiStateStore.getState().projectExpandedById).toEqual({
+        "ufolder:Customers/Brummer": true,
+        "ufolder:Customers/Brummer GmbH": false,
+      }),
+    );
+    expect(edits.mock.calls.map(([request]) => request.input)).toEqual([
+      { action: "rename", from: "Customers/Brummer", to: "Customers/Brummer GmbH" },
+    ]);
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.tags).toEqual([
+      "in:Customers/Brummer GmbH",
+    ]);
+    // The server moved the threads and saved the layout; the app repeats neither.
+    expect(moveThreadToFolder).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("changes nothing and says why when the server refuses a rename", async () => {
+    const { stack, show, save, moveThreadToFolder } = setup({
+      threads: THREADS,
+      layout: [{ path: "Team" }],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    answerFolderEdits(stack, () => new Error("That would put a folder over the length limit."));
+    await using _screen = await renderSidebar();
+    using toast = vi.spyOn(toastManager, "add");
+
+    show.mockResolvedValueOnce("rename");
+    await renameFolder("Actions for Team", "Crew");
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Folder not changed",
+          description: "That would put a folder over the length limit.",
+        }),
+      ),
+    );
+    expect(moveThreadToFolder).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("asks before a rename merges two folders", async () => {
+    const { stack, show } = setup({
+      threads: THREADS,
+      layout: [
+        { path: "Team", context: "Us." },
+        { path: "Customers", context: "Them." },
+      ],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    const edits = answerFolderEdits(stack, () => [{ path: "Customers" }]);
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show },
+      dialogs: { confirm },
+    } as unknown as LocalApi);
+    await using _screen = await renderSidebar();
+
+    show.mockResolvedValue("rename");
+    await renameFolder("Actions for Team", "customers");
+    await vi.waitFor(() =>
+      expect(confirm).toHaveBeenCalledWith(
+        expect.stringContaining('Merge folder "Team" into "Customers"?'),
+      ),
+    );
+    expect(edits).not.toHaveBeenCalled();
+    await renameFolder("Actions for Team", "customers");
+    await vi.waitFor(() => expect(edits).toHaveBeenCalledOnce());
+  });
+
+  it("moves a folder by its menu through the server, then puts it in its place", async () => {
+    const { stack, show, save, moveThreadToFolder } = setup({
+      threads: THREADS,
+      layout: [{ path: "Team" }, { path: "Customers" }, { path: "Customers/PuL", icon: "flag" }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    // The answer holds what changed meanwhile, which the app's own copy does not have yet.
+    const edits = answerFolderEdits(stack, () => [
+      { path: "Team", sort: "title" },
+      { path: "Customers" },
+      { path: "PuL", icon: "flag" },
+    ]);
+    await using _screen = await renderSidebar();
+    show.mockResolvedValueOnce("move-to-top");
+    await userEvent.click(page.getByRole("button", { name: "Actions for PuL" }));
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenCalledExactlyOnceWith([
+        { path: "Team", sort: "title" },
+        { path: "Customers" },
+        { path: "PuL", icon: "flag" },
+      ]),
+    );
+    expect(edits.mock.calls[0]![0].input).toEqual({
+      action: "rename",
+      from: "Customers/PuL",
+      to: "PuL",
+    });
+    expect(moveThreadToFolder).not.toHaveBeenCalled();
+  });
+
+  it("offers a folder below a subfolder only what works there", async () => {
+    const { stack, show } = setup({
+      threads: THREADS,
+      layout: [
+        { path: "Customers" },
+        { path: "Customers/PuL" },
+        { path: "Customers/PuL/Logs" },
+        { path: "Customers/PuL/Plans" },
+      ],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using _screen = await renderSidebar();
+    await userEvent.click(page.getByRole("button", { name: /^Actions for PuL \/ Logs/ }));
+    const items = show.mock.calls.at(-1)![0] as ReadonlyArray<{
+      id: string;
+      disabled?: boolean;
+      children?: ReadonlyArray<{ label: string }>;
+    }>;
+    const item = (id: string) => items.find((entry) => entry.id === id);
+    expect(item("move-up")?.disabled).toBe(true);
+    expect(item("move-down")?.disabled).toBe(true);
+    expect(item("move-to")).toBeUndefined();
+    expect(item("project:")?.children?.[0]?.label).toBe("Same as Customers / PuL");
+  });
+
+  it("does not save a context into a folder that went away under the dialog", async () => {
+    const layout = [{ path: "Team" }, { path: "Notes" }];
+    const { stack, show, save, edit } = setup({ threads: THREADS, layout, routeThread: 1 });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    show.mockResolvedValueOnce("context");
+    await userEvent.click(page.getByRole("button", { name: "Actions for Notes" }));
+    const button = page.getByRole("button", { name: "Save" });
+    await expect.element(button).toBeEnabled();
+    vi.mocked(useSidebarFolderLayout).mockReturnValue({
+      layout: [{ path: "Team" }],
+      available: true,
+      save,
+      edit,
+    });
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(button).toBeDisabled();
+    await expect.element(page.getByText(/renamed or removed meanwhile/)).toBeInTheDocument();
+  });
+
+  it("counts a sub-session's question once and shows it on its parent's row too", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Sub", { tags: ["in:Team", "parent:thread-1"], hasPendingApprovals: true }),
+        thread(3, "Task lead", { tags: ["in:Team"], childAsks: true }),
+        thread(4, "Task", {
+          tags: ["in:Team"],
+          childOf: { parent: 3, by: "mcp" },
+          live: true,
+          hasPendingApprovals: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByRole("button", { name: "Needs you2" })).toBeInTheDocument();
+    for (const name of [/^Lead, Approval/, /^Sub, Approval/, /^Task lead, Approval/]) {
+      await expect.element(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
+  });
+
+  it("counts the question of a task's task once, at the one that asks", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"], childAsks: true }),
+        thread(2, "Task", { childOf: { parent: 1, by: "mcp" }, live: true, childAsks: true }),
+        thread(3, "Task below", {
+          childOf: { parent: 2, by: "mcp" },
+          live: true,
+          hasPendingApprovals: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Task below")).toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Needs you1" })).toBeInTheDocument();
+  });
+
+  it("moves a child with what is below it, and keeps it with its parent otherwise", async () => {
+    const { stack, show, moveThreadToFolder } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Sub", { tags: ["in:Team", "parent:thread-1"] }),
+        thread(3, "Below", { tags: ["in:Team", "parent:thread-2"] }),
+        thread(4, "Plan", { tags: ["in:Tasks"] }),
+      ],
+      layout: [],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Below", { exact: true })).toBeInTheDocument();
+    using toast = vi.spyOn(toastManager, "add");
+    show.mockResolvedValueOnce("move-to-folder:path:Tasks");
+    await userEvent.keyboard("{Alt>}m{/Alt}");
+    await vi.waitFor(() => expect(moveThreadToFolder).toHaveBeenCalledTimes(2));
+    expect(moveThreadToFolder.mock.calls.map(([ref, folder]) => [ref.threadId, folder])).toEqual([
+      ["thread-2", "Tasks"],
+      ["thread-3", "Tasks"],
+    ]);
+    moveThreadToFolder.mockClear();
+    show.mockResolvedValueOnce("move-to-folder:none");
+    await userEvent.keyboard("{Alt>}m{/Alt}");
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "A sub-session stays with its parent" }),
+      ),
+    );
+    expect(moveThreadToFolder).not.toHaveBeenCalled();
   });
 
   it("edits a folder's context from its menu and revokes agents' standing permission", async () => {

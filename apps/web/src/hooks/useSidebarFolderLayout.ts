@@ -12,6 +12,12 @@ import {
   useUpdatePrimarySettings,
 } from "./useSettings";
 
+type Layout = ReadonlyArray<SidebarFolderEntry>;
+
+// The last edit sent, and the saved layout it was made on: until the server's answer replaces
+// that one, a second edit builds on the first instead of undoing it.
+let sent: { readonly on: Layout; readonly layout: Layout } | null = null;
+
 /** Folder order, icons and sort live in the primary environment's server settings. */
 export function useSidebarFolderLayout() {
   const layout = usePrimarySettings((settings) => settings.sidebarFolders);
@@ -20,7 +26,21 @@ export function useSidebarFolderLayout() {
   return {
     layout,
     available,
-    save: (next: ReadonlyArray<SidebarFolderEntry>) => updateSettings({ sidebarFolders: next }),
+    save: (next: Layout) => updateSettings({ sidebarFolders: next }),
+    /** Edits the layout as it is now: a menu or a move can have taken a while since it was drawn. */
+    edit: (change: (layout: Layout) => Layout) => {
+      const saved = appAtomRegistry.get(primaryServerSettingsAtom).sidebarFolders;
+      const next = change(sent?.on === saved ? sent.layout : saved);
+      sent = { on: saved, layout: next };
+      updateSettings(
+        { sidebarFolders: next },
+        {
+          onFailed: () => {
+            sent = null;
+          },
+        },
+      );
+    },
   };
 }
 

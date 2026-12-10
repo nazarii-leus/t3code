@@ -53,4 +53,19 @@ describe("selectThreadRelationshipShells", () => {
       "transfer-source",
     ]);
   });
+
+  it("keeps sub-sessions, which name their parent in a tag, from either side", () => {
+    const threads = [
+      shell("current"),
+      { ...shell("sub"), tags: ["parent:current"] },
+      { ...shell("free"), tags: ["parent:none"] },
+      shell("unrelated"),
+    ];
+    const ids = (id: string) =>
+      selectThreadRelationshipShells(id as typeof threadId, null, threads).map(
+        (thread) => thread.id,
+      );
+    expect(ids("current")).toEqual(["current", "sub"]);
+    expect(ids("sub")).toEqual(["current", "sub"]);
+  });
 });

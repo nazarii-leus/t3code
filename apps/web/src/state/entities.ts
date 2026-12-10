@@ -20,7 +20,11 @@ import {
   parseThreadKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  subSessionParentOf,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -436,11 +440,11 @@ export function readDelegatedUnderParent(): ReadonlySet<string> {
 }
 
 function shellParentThreadId(
-  thread: Pick<OrchestrationV2ThreadShell, "forkedFrom" | "lineage">,
+  thread: Pick<OrchestrationV2ThreadShell, "forkedFrom" | "lineage" | "tags">,
 ): ThreadId | null {
   return thread.forkedFrom?.type === "run"
     ? thread.forkedFrom.threadId
-    : thread.lineage.parentThreadId;
+    : (thread.lineage.parentThreadId ?? (subSessionParentOf(thread) as ThreadId | null));
 }
 
 /** Retains unchanged reachable shells so unrelated streams do not re-render the panel. */
