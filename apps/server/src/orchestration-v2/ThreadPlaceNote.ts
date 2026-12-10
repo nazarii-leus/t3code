@@ -1,10 +1,11 @@
 import {
-  knownThreadFolders,
+  effectiveThreadFolder,
   sidebarFolderContexts,
   sidebarFolderProjectSource,
+  type OrchestrationV2ThreadShell,
   type SidebarFolderEntry,
-  threadFolderOf,
-  threadParentTagOf,
+  subSessionParentOf,
+  threadDrawnParentOf,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -27,19 +28,22 @@ interface PlaceProject {
 
 /**
  * What a thread is told about its place in the sidebar: its folder, its project and where that
- * comes from, who started it, and the folder contexts from the top folder down. Null on a machine
- * with no folders, so such a thread behaves as upstream; "Folder: none" once it has left them.
+ * comes from, the thread it is a sub-session of, and the folder contexts from the top folder
+ * down. Null for a thread that has no place to tell and was told none, so it behaves as upstream.
  */
 export function threadPlaceNote(input: {
-  readonly tags: ReadonlyArray<string> | undefined;
+  readonly folder: string | null;
   readonly projectId: string;
   readonly layout: ReadonlyArray<SidebarFolderEntry>;
-  readonly machineHasFolders: boolean;
+  /** Says "Folder: none" too: the machine has folders, or this thread was told of one. */
+  readonly tellNone: boolean;
   readonly projectOf: (projectId: string) => PlaceProject | undefined;
   readonly parent: { readonly id: string; readonly title: string } | null;
+  /** The titles of the threads whose agents wrote a context, where they still exist. */
+  readonly authors?: ReadonlyMap<string, string> | undefined;
 }): string | null {
-  const folder = threadFolderOf(input.tags)?.path ?? null;
-  if (folder === null && !input.machineHasFolders) return null;
+  const { folder } = input;
+  if (folder === null && input.parent === null && !input.tellNone) return null;
   const label = (path: string) => path.replaceAll("/", " / ");
   const describe = (projectId: string) => {
     const project = input.projectOf(projectId);
@@ -57,7 +61,7 @@ export function threadPlaceNote(input: {
   ];
   if (input.parent !== null) {
     lines.push(
-      `Started by: thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). Your final answer to its messages goes back to it.`,
+      `Sub-session of: thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). Your final answer to its messages goes back to it.`,
     );
   }
   const contexts = folder === null ? [] : sidebarFolderContexts(input.layout, folder);
@@ -69,9 +73,15 @@ export function threadPlaceNote(input: {
         ];
   // Each context is one line under its label, so no text can pass for a label or for the app.
   const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().replace(/^\[/, "(");
+  const author = (by: string | null) => {
+    if (by === null) return "by the user";
+    const title = input.authors?.get(by);
+    return title === undefined
+      ? `by an agent (${by})`
+      : `by the agent in thread ${JSON.stringify(title)} (${by})`;
+  };
   const parts = contexts.map(
-    (context) =>
-      `[${label(context.path)}, ${context.by === null ? "by the user" : `by an agent (${context.by})`}] ${oneLine(context.text)}`,
+    (context) => `[${label(context.path)}, ${author(context.by)}] ${oneLine(context.text)}`,
   );
   // The broadest contexts go first when the note is too long; the folder's own one stays.
   const fixed = [...lines, ...tail].join("\n").length + 100;
@@ -113,6 +123,8 @@ export const layerOverAppNotes = Layer.effect(
     const base = yield* McpAppModelContext.McpAppModelContext;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    // Threads told a place since T3 started: one that loses it is told so, not left with the old.
+    const told = new Set<ThreadId>();
     const placeEntry = Effect.fn("ThreadPlaceNote.entry")(function* (threadId: ThreadId) {
       const thread = yield* projections.getThreadShell(threadId);
       if (thread === null) return [];
@@ -121,19 +133,36 @@ export const layerOverAppNotes = Layer.effect(
       const projects = yield* Effect.serviceOption(Project.ProjectService);
       const snapshot = projects._tag === "Some" ? (yield* projects.value.snapshot).projects : [];
       const byId = new Map(snapshot.map((project) => [String(project.id), project]));
-      const parentId = threadParentTagOf(thread.tags);
-      const parent =
-        parentId === null ? null : yield* projections.getThreadShell(ThreadId.make(parentId));
-      const machineHasFolders =
-        layout.length > 0 || knownThreadFolders([thread], layout).length > 0;
+      // The threads it is drawn under, as far up as its folder comes from.
+      const above = new Map<string, OrchestrationV2ThreadShell>();
+      for (
+        let parentId = threadDrawnParentOf(thread);
+        parentId !== null && parentId !== thread.id && !above.has(parentId);
+      ) {
+        const shell = yield* projections.getThreadShell(ThreadId.make(parentId));
+        if (shell === null || shell.archivedAt !== null) break;
+        above.set(parentId, shell);
+        parentId = threadDrawnParentOf(shell);
+      }
+      const parentId = subSessionParentOf(thread);
+      const parent = parentId === null ? undefined : above.get(parentId);
+      const folder = effectiveThreadFolder(thread, (id) => above.get(id));
+      const authors = new Map<string, string>();
+      for (const { by } of folder === null ? [] : sidebarFolderContexts(layout, folder)) {
+        if (by === null || authors.has(by)) continue;
+        const shell = yield* projections.getThreadShell(ThreadId.make(by));
+        if (shell !== null) authors.set(by, shell.title);
+      }
       const text = threadPlaceNote({
-        tags: thread.tags,
+        folder,
+        authors,
         projectId: thread.projectId,
         layout,
-        machineHasFolders,
+        tellNone: layout.length > 0 || told.has(threadId),
         projectOf: (projectId) => byId.get(projectId),
-        parent: parent === null ? null : { id: parent.id, title: parent.title },
+        parent: parent === undefined ? null : { id: parent.id, title: parent.title },
       });
+      if (text !== null) told.add(threadId);
       return text === null
         ? []
         : [
@@ -152,7 +181,7 @@ export const layerOverAppNotes = Layer.effect(
         const apps = yield* base.forThread(threadId);
         const place = yield* placeEntry(threadId).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to build the thread's place note.", { cause }).pipe(
+            Effect.logWarning("Failed to build the thread's place note.", { threadId, cause }).pipe(
               Effect.as([]),
             ),
           ),
