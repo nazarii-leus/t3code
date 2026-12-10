@@ -285,6 +285,26 @@ export class OrchestratorMcpService extends Context.Service<
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
+/** The messages a thread's agent sent into this thread since the user last wrote here. */
+export function agentMessagesSinceUser(
+  messages: ReadonlyArray<{
+    readonly role: string;
+    readonly createdBy: string;
+    readonly senderThreadId?: ThreadId | undefined;
+  }>,
+  from: ThreadId,
+): number {
+  let count = 0;
+  for (const message of messages.toReversed()) {
+    if (message.role === "user" && message.createdBy === "user") break;
+    if (message.createdBy === "agent" && message.senderThreadId === from) count += 1;
+  }
+  return count;
+}
+
+/** Agent messages two threads may send each other before the user next writes in either. */
+const AGENT_EXCHANGE_LIMIT = 20;
+
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
 }
@@ -4074,6 +4094,21 @@ const make = Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+      // Two threads that keep messaging each other without the user stop and ask the user.
+      if (parent !== undefined && parent.thread.id !== target.thread.id) {
+        const into = yield* loadThreadRecords(target.thread.id, ["messages"]);
+        const back = yield* loadThreadRecords(parent.thread.id, ["messages"]);
+        if (
+          agentMessagesSinceUser(into.messages, parent.thread.id) +
+            agentMessagesSinceUser(back.messages, target.thread.id) >=
+          AGENT_EXCHANGE_LIMIT
+        ) {
+          return yield* failure(
+            "invalid_request",
+            `These two threads have sent each other ${AGENT_EXCHANGE_LIMIT} messages without the user. Ask the user before sending more.`,
+          );
+        }
+      }
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);

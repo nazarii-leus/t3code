@@ -4631,3 +4631,28 @@ describe("OrchestratorMcpService thread stop", () => {
     }),
   );
 });
+
+describe("agentMessagesSinceUser", () => {
+  it("counts one thread's agent messages since the user last wrote, not app cards", () => {
+    const lead = ThreadId.make("lead");
+    const message = (createdBy: string, senderThreadId?: ThreadId) => ({
+      role: "user",
+      createdBy,
+      ...(senderThreadId === undefined ? {} : { senderThreadId }),
+    });
+    assert.equal(
+      OrchestratorMcpService.agentMessagesSinceUser(
+        [
+          message("agent", lead),
+          message("user"),
+          message("agent", lead),
+          message("agent"),
+          message("agent", ThreadId.make("other")),
+          message("agent", lead),
+        ],
+        lead,
+      ),
+      2,
+    );
+  });
+});
