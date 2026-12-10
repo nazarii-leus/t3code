@@ -386,6 +386,11 @@ export class ServerSettingsService extends Context.Service<
       server: McpServerProjectOverride | null,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Applies a folder edit to the layout as it is when the write runs, so none is lost. */
+    readonly updateSidebarFolders: (
+      edit: (layout: ServerSettings["sidebarFolders"]) => ServerSettings["sidebarFolders"],
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
@@ -454,6 +459,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
+      ),
+    updateSidebarFolders: (edit) =>
+      updateTestSettings((current) =>
+        Effect.succeed({ ...current, sidebarFolders: edit(current.sidebarFolders) }),
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -1801,6 +1810,10 @@ const make = Effect.gen(function* () {
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
+      ),
+    updateSidebarFolders: (edit) =>
+      updateAndPersistSettings({}, (current) =>
+        Effect.succeed({ ...current, sidebarFolders: edit(current.sidebarFolders) }),
       ),
     withSettingsSnapshot,
     get streamChanges() {

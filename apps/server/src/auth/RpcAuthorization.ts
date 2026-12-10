@@ -363,6 +363,10 @@ const requiredScopesForRpcCall = (
     ];
   }
   if (method === WS_METHODS.serverUpdateSettings) return requiredScopesForSettingsUpdate(payload);
+  // It saves the folder layout and files threads.
+  if (method === WS_METHODS.serverEditSidebarFolder) {
+    return [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
+  }
   // These send the credential they are given to a URL the caller names, as a saved setting would.
   if (
     (method === WS_METHODS.deviceSimlockIdentity ||

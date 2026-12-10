@@ -1,0 +1,320 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  ProviderInstanceId,
+  type SidebarFolderEntry,
+  threadFolderOf,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { McpSchema, McpServer } from "effect/ai";
+import { expect } from "vite-plus/test";
+
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+
+type Tagged = { id: string; tags: string[]; archived?: boolean; asks?: boolean };
+
+/** Agents' folder tools over threads and settings that keep what the tools change. */
+const machine = (input: {
+  readonly threads: Array<Tagged>;
+  readonly folders: ReadonlyArray<SidebarFolderEntry>;
+  /** What the person does with an approval card, and what happens while it is open. */
+  readonly answer?: (message: string) => Effect.Effect<"accept" | "decline">;
+}) => {
+  const asked: string[] = [];
+  let onDispatch: Effect.Effect<unknown> = Effect.void;
+  const shellOf = (thread: Tagged) =>
+    ({
+      ...McpToolAccessTestkit.liveThreadShell(ThreadId.make(thread.id)),
+      title: `Title of ${thread.id}`,
+      tags: [...thread.tags],
+      pendingRuntimeRequest: thread.asks === true ? { kind: "user_input" } : null,
+    }) as unknown as OrchestrationV2ThreadShell;
+  const find = (id: string) =>
+    shellOf(input.threads.find((thread) => thread.id === id) ?? { id, tags: [] });
+  const call = (name: string, args: Record<string, unknown>, as = "lead") =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const elicitation = { elicitation: { form: {} } };
+      const result = yield* server.callTool({ name, arguments: args }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("env"),
+          requestNamespace: "session",
+          thread: {
+            threadId: ThreadId.make(as),
+            providerSessionId: "session",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          issuedAt: 0,
+          capabilities: new Set(["orchestration"]),
+        } as McpInvocationContext.McpInvocationScope),
+        Effect.provideService(McpSchema.McpRequestContext, {
+          clientCapabilities: elicitation,
+        } as never),
+        Effect.provideService(
+          McpSchema.McpServerClient,
+          McpSchema.McpServerClient.of({
+            clientId: 1,
+            protocolVersion: "2025-06-18",
+            clientCapabilities: elicitation,
+            clientInfo: { name: "t", version: "1" },
+            initializePayload: {
+              protocolVersion: "2025-06-18",
+              capabilities: elicitation,
+              clientInfo: { name: "t", version: "1" },
+            },
+            getClient: Effect.succeed({
+              elicit: (request: { readonly message: string }) => {
+                asked.push(request.message);
+                return (input.answer?.(request.message) ?? Effect.succeed("decline")).pipe(
+                  Effect.map((action) => ({ action })),
+                );
+              },
+            }),
+          } as never),
+        ),
+      );
+      const text = result.content[0];
+      return result.isError === true
+        ? { refused: text?.type === "text" ? (JSON.parse(text.text).message as string) : "" }
+        : (result.structuredContent as Record<string, unknown>);
+    });
+  const layer = McpHttpServer.layerThreadToolkit.pipe(
+    Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+    Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+    Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+    Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+    Layer.provide(
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    ),
+    Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) => Effect.sync(() => find(id)),
+        getProjectThreadRecords: ({ threadId }) =>
+          Effect.sync(() => McpToolAccessTestkit.idleThreadProjection(find(threadId))),
+        getShellSnapshot: () =>
+          Effect.sync(
+            () =>
+              ({
+                threads: input.threads.filter((thread) => thread.archived !== true).map(shellOf),
+                archivedThreads: input.threads
+                  .filter((thread) => thread.archived === true)
+                  .map(shellOf),
+              }) as never,
+          ),
+        dispatch: (command) =>
+          Effect.suspend(() => {
+            if (command.type === "thread.tag.set") {
+              const thread = input.threads.find((entry) => entry.id === command.threadId)!;
+              thread.tags = thread.tags.filter((tag) => tag !== command.tag);
+              if (command.tagged) thread.tags.push(command.tag);
+            }
+            const during = onDispatch;
+            onDispatch = Effect.void;
+            return during.pipe(Effect.as({ sequence: 1 } as never));
+          }) as never,
+      }),
+    ),
+    Layer.provideMerge(ServerSettings.layerTest({ sidebarFolders: [...input.folders] })),
+  );
+  return {
+    asked,
+    call,
+    layer,
+    folders: () =>
+      Object.fromEntries(
+        input.threads.map((thread) => [thread.id, threadFolderOf(thread.tags)?.path ?? null]),
+      ),
+    duringNextDispatch: (effect: Effect.Effect<unknown>) => {
+      onDispatch = effect;
+    },
+  };
+};
+const layoutNow = Effect.gen(function* () {
+  return (yield* (yield* ServerSettings.ServerSettingsService).getSettings).sidebarFolders;
+});
+
+it.effect("renames and removes a folder for archived threads too", () => {
+  const { call, folders, layer } = machine({
+    threads: [
+      { id: "lead", tags: [] },
+      { id: "open", tags: ["in:A/B"] },
+      { id: "old", tags: ["in:A/B"], archived: true },
+      { id: "deep", tags: ["in:A/B/C"], archived: true },
+    ],
+    folders: [{ path: "A/B" }],
+  });
+  return Effect.gen(function* () {
+    yield* call("t3_folder", { action: "rename", path: "A/B", to: "A/E" });
+    expect(folders()).toEqual({ lead: null, open: "A/E", old: "A/E", deep: "A/E/C" });
+    yield* call("t3_folder", { action: "remove", path: "A/E" });
+    expect(folders()).toEqual({ lead: null, open: "A", old: "A", deep: "A" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("takes along a thread filed in the folder while the rename runs", () => {
+  const threads: Tagged[] = [
+    { id: "lead", tags: [] },
+    { id: "one", tags: ["in:A"] },
+  ];
+  const { call, duringNextDispatch, folders, layer } = machine({
+    threads,
+    folders: [{ path: "A" }],
+  });
+  return Effect.gen(function* () {
+    duringNextDispatch(Effect.sync(() => threads.push({ id: "late", tags: ["in:A"] })));
+    yield* call("t3_folder", { action: "rename", path: "A", to: "B" });
+    expect(folders()).toEqual({ lead: null, one: "B", late: "B" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("keeps an edit the user makes while a rename moves threads", () => {
+  const { call, duringNextDispatch, layer } = machine({
+    threads: [
+      { id: "lead", tags: [] },
+      { id: "one", tags: ["in:A"] },
+    ],
+    folders: [{ path: "A" }, { path: "Team", agentContextEdits: "allowed" }],
+  });
+  return Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    duringNextDispatch(
+      Effect.orDie(settings.updateSettings({ sidebarFolders: [{ path: "A" }, { path: "Team" }] })),
+    );
+    yield* call("t3_folder", { action: "rename", path: "A", to: "B" });
+    expect(yield* layoutNow).toEqual([{ path: "B" }, { path: "Team" }]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("applies an approved context to the folders as they are once the user answers", () => {
+  let meanwhile: ReadonlyArray<SidebarFolderEntry> = [{ path: "Team", icon: "users" }];
+  const { asked, call, layer } = machine({
+    threads: [{ id: "lead", tags: [] }],
+    folders: [{ path: "Team" }],
+    answer: () =>
+      Effect.gen(function* () {
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          sidebarFolders: meanwhile,
+        });
+        return "accept" as const;
+      }).pipe(Effect.orDie, Effect.provide(settingsOf())) as Effect.Effect<"accept">,
+  });
+  let settings: ServerSettings.ServerSettingsService["Service"];
+  const settingsOf = () => Layer.succeed(ServerSettings.ServerSettingsService, settings);
+  return Effect.gen(function* () {
+    settings = yield* ServerSettings.ServerSettingsService;
+    const set = { action: "set_context", path: "Team", context: "Ours." };
+    yield* call("t3_folder", set);
+    expect(asked[0]).toContain('The agent in thread "Title of lead" wants to set the context');
+    expect(yield* layoutNow).toEqual([
+      { path: "Team", icon: "users", context: "Ours.", contextBy: "lead" },
+    ]);
+    // The folder went away while the card was open: nothing brings it back.
+    meanwhile = [];
+    expect(yield* call("t3_folder", { ...set, context: "New." })).toEqual({
+      refused: expect.stringContaining('"Team" is gone'),
+    });
+    expect(yield* layoutNow).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("asks the user before an agent removes a context or merges it away", () => {
+  const { asked, call, folders, layer } = machine({
+    threads: [
+      { id: "lead", tags: [] },
+      { id: "one", tags: ["in:Acme"] },
+      { id: "two", tags: ["in:Notes"] },
+    ],
+    folders: [
+      { path: "Acme", context: "Site Acme." },
+      { path: "Open", context: "Any agent's.", agentContextEdits: "allowed" },
+    ],
+  });
+  return Effect.gen(function* () {
+    const refused = { refused: expect.stringContaining("did not allow") };
+    expect(yield* call("t3_folder", { action: "remove", path: "Acme" })).toEqual(refused);
+    expect(asked.at(-1)).toContain("Acme: Site Acme.");
+    // Into a folder only threads name, and the other way round.
+    expect(yield* call("t3_folder", { action: "rename", path: "Acme", to: "Notes" })).toEqual(
+      refused,
+    );
+    expect(yield* call("t3_folder", { action: "rename", path: "Notes", to: "Acme" })).toEqual(
+      refused,
+    );
+    // Where agents may write without asking, merging would give `Notes` that text unasked.
+    expect(yield* call("t3_folder", { action: "rename", path: "Open", to: "Notes" })).toEqual(
+      refused,
+    );
+    expect(folders()).toEqual({ lead: null, one: "Acme", two: "Notes" });
+    expect(yield* layoutNow).toHaveLength(2);
+    const before = asked.length;
+    yield* call("t3_folder", { action: "rename", path: "Acme", to: "Acme Corp" });
+    yield* call("t3_folder", { action: "remove", path: "Open" });
+    expect(asked).toHaveLength(before);
+    expect(yield* layoutNow).toEqual([{ path: "Acme Corp", context: "Site Acme." }]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("treats a child with no folder of its own as in its parent's", () => {
+  const { call, folders, layer } = machine({
+    threads: [
+      { id: "lead", tags: ["in:Acme"] },
+      { id: "child", tags: ["parent:lead"] },
+      { id: "below", tags: ["parent:child", "in:Acme"] },
+    ],
+    folders: [{ path: "Acme" }, { path: "Team" }],
+  });
+  return Effect.gen(function* () {
+    expect(yield* call("t3_folder", { action: "list" })).toMatchObject({
+      folders: [
+        { path: "Acme", threadCount: 3 },
+        { path: "Team", threadCount: 0 },
+      ],
+    });
+    expect(yield* call("t3_folder", { action: "get" }, "child")).toMatchObject({
+      place: { folder: "Acme", parent: "lead" },
+    });
+    // Unfiled it would still be listed in Acme, under its parent.
+    expect(yield* call("t3_thread_organize", { action: "unfile", threadId: "child" })).toEqual({
+      refused: expect.stringContaining('under "Title of lead" in folder "Acme"'),
+    });
+    yield* call("t3_thread_organize", { action: "move", threadId: "child", folder: "Team" });
+    expect(folders()).toEqual({ lead: "Acme", child: "Team", below: "Team" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("detaches a sub-session for its parent, but not while it waits on the user", () => {
+  const threads: Tagged[] = [
+    { id: "lead", tags: [] },
+    { id: "child", tags: ["parent:lead"], asks: true },
+  ];
+  const { call, layer } = machine({ threads, folders: [] });
+  return Effect.gen(function* () {
+    const detach = { action: "detach", threadId: "child" };
+    expect(yield* call("t3_thread_organize", detach)).toEqual({
+      refused: expect.stringContaining("waits on the user"),
+    });
+    threads[1]!.asks = false;
+    yield* call("t3_thread_organize", detach);
+    expect(threads[1]!.tags).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});

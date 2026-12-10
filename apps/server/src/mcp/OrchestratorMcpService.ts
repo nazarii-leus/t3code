@@ -67,8 +67,10 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
+  effectiveThreadFolder,
+  subSessionParentOf,
+  threadDrawnParentOf,
   threadFolderOf,
-  threadParentTagOf,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
@@ -131,7 +133,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { resolveThreadFolder, threadCreationTags } from "./threadFolders.ts";
+import { readThreadFolders, resolveThreadFolder, threadCreationTags } from "./threadFolders.ts";
 import {
   clientModeCeiling,
   type McpInvocationScope,
@@ -302,13 +304,12 @@ export function agentExchangeSinceUser(
   a: ThreadId,
   b: ThreadId,
 ): number {
-  const lastUser = Math.max(
-    Number.NEGATIVE_INFINITY,
-    ...[...intoA, ...intoB].flatMap((message) =>
+  const lastUser = [...intoA, ...intoB].reduce(
+    (latest, message) =>
       message.role === "user" && message.createdBy === "user"
-        ? [DateTime.toEpochMillis(message.createdAt)]
-        : [],
-    ),
+        ? Math.max(latest, DateTime.toEpochMillis(message.createdAt))
+        : latest,
+    Number.NEGATIVE_INFINITY,
   );
   const after = (message: ExchangeMessage, from: ThreadId) =>
     message.createdBy === "agent" &&
@@ -1123,11 +1124,10 @@ const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["st
   "waiting",
 ]);
 
-function folderFields(shell: OrchestrationV2ThreadShell) {
-  const folder = threadFolderOf(shell.tags)?.path;
-  const parent = threadParentTagOf(shell.tags);
+function folderFields(shell: OrchestrationV2ThreadShell, folder: string | null) {
+  const parent = subSessionParentOf(shell);
   return {
-    ...(folder === undefined ? {} : { folder }),
+    ...(folder === null ? {} : { folder }),
     ...(parent === null ? {} : { subSessionOf: ThreadId.make(parent) }),
   };
 }
@@ -1147,6 +1147,7 @@ function threadNeedsYou(shell: OrchestrationV2ThreadShell): boolean {
 function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
+  folder: string | null,
   nowMs: number,
 ): OrchestratorMcpThreadListItem {
   return {
@@ -1171,7 +1172,7 @@ function listItemFromShell(
     ...threadBackgroundWork(shell),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
-    ...folderFields(shell),
+    ...folderFields(shell, folder),
     needsYou: threadNeedsYou(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
     itemCount: shell.visibleItemCount,
@@ -1562,10 +1563,11 @@ const make = Effect.gen(function* () {
         `There is no folder "${path}". Folders: ${known.toSorted().join(", ") || "none"}.`,
       );
     }
+    const byId = new Map<string, (typeof index)[number]>(index.map((entry) => [entry.id, entry]));
     return new Set(
       index.flatMap((entry) => {
-        const filed = threadFolderOf(entry.tags)?.path;
-        return filed !== undefined && renameThreadFolderPath(filed, path, path) !== null
+        const filed = effectiveThreadFolder(entry, (id) => byId.get(id));
+        return filed !== null && renameThreadFolderPath(filed, path, path) !== null
           ? [entry.id]
           : [];
       }),
@@ -3645,18 +3647,15 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
-        const knownFolders = input.threads.some((request) => typeof request.folder === "string")
-          ? knownThreadFolders(
-              (yield* threadManagement
-                .getShellSnapshot()
-                .pipe(Effect.mapError(threadManagementFailure))).threads,
-              (yield* serverSettings.getSettings.pipe(
-                Effect.mapError(() =>
-                  failure("orchestration_error", "Unable to read server settings."),
-                ),
-              )).sidebarFolders,
-            )
-          : [];
+        const ownFolder = threadFolderOf(parent.thread.tags)?.path ?? null;
+        const folders =
+          input.threads.some((request) => typeof request.folder === "string") ||
+          (ownFolder === null && threadDrawnParentOf(parent.thread) !== null)
+            ? yield* readThreadFolders(threadManagement).pipe(
+                Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+              )
+            : null;
+        const callerFolder = folders === null ? ownFolder : folders.folderOf(parent.thread);
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3712,10 +3711,10 @@ const make = Effect.gen(function* () {
               const tags = yield* threadCreationTags({
                 folder:
                   typeof request.folder === "string"
-                    ? yield* resolveThreadFolder(request.folder, knownFolders)
+                    ? yield* resolveThreadFolder(request.folder, folders?.known ?? [])
                     : request.folder === null
                       ? null
-                      : (threadFolderOf(parent.thread.tags)?.path ?? null),
+                      : callerFolder,
                 parent: request.parent,
                 caller: parent.thread,
               });
@@ -3968,10 +3967,18 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
+      // A child with no folder of its own is in its parent's, which may be on no page here.
+      const index = page.some(
+        (shell) => threadFolderOf(shell.tags) === null && threadDrawnParentOf(shell) !== null,
+      )
+        ? yield* threadManagement.listActiveShellIndex().pipe(Effect.mapError(listFailure))
+        : [];
+      const folderOf = (shell: OrchestrationV2ThreadShell) =>
+        effectiveThreadFolder(shell, (id) => index.find((entry) => entry.id === id));
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) => listItemFromShell(scope, shell, folderOf(shell), nowMs)),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -4112,11 +4119,21 @@ const make = Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+
+      const mode = input.mode ?? "auto";
+      const key = yield* requestKey(input.clientRequestId);
+      const messageId = stableOperationMessageId({
+        scope,
+        requestKey: key,
+        operation: "thread-send",
+      });
       // Two threads that keep messaging each other without the user stop and ask the user.
       if (parent !== undefined && parent.thread.id !== target.thread.id) {
         const into = yield* loadThreadRecords(target.thread.id, ["messages"]);
         const back = yield* loadThreadRecords(parent.thread.id, ["messages"]);
+        // A retry of a message that went through gets its receipt, whatever was sent since.
         if (
+          !into.messages.some((message) => message.id === messageId) &&
           agentExchangeSinceUser(
             back.messages,
             into.messages,
@@ -4130,14 +4147,6 @@ const make = Effect.gen(function* () {
           );
         }
       }
-
-      const mode = input.mode ?? "auto";
-      const key = yield* requestKey(input.clientRequestId);
-      const messageId = stableOperationMessageId({
-        scope,
-        requestKey: key,
-        operation: "thread-send",
-      });
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,

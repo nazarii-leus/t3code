@@ -39,7 +39,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, mark unread, or file a thread in a sidebar folder. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `move` needs `folder` (`Top` or `Top/Sub`) and takes the threads listed under it; `unfile` puts it back under its project; `detach` makes a sub-session or fork an ordinary thread. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+    "Pin, snooze, settle, archive, mark unread, or file a thread in a sidebar folder. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `move` needs `folder` (`Top/Sub`, up to four levels) and takes the threads listed under it; `unfile` puts it back under its project; `detach` makes a sub-session or fork an ordinary thread. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -275,7 +275,7 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 
 const FolderTool = Tool.make("t3_folder", {
   description:
-    "List, create, rename, reorder or remove sidebar folders, set a top folder's icon, or set the project new threads in a folder start in. A folder holds threads of any project; `path` is `Top` or `Top/Sub`. `rename` needs `to` and moves every thread in it. `remove` moves a subfolder's threads up to its top folder and a top folder's out of folders, and returns the removed entries. `reorder` puts a top folder before `before`, or last. `set_project` takes `project` (an open project's id or title, or `none`: a subfolder then uses its top folder's). `set_context` sets the text threads in the folder and below are told (empty clears; the user approves it unless they allowed this folder). `get` returns a folder's place, or yours without `path`. Returns the folders after the change.",
+    "List, create, rename, reorder or remove sidebar folders, set a top folder's icon or sort, or set the project new threads in a folder start in. A folder holds threads of any project; `path` is `Top/Sub`, up to four levels. `rename` needs `to` (a path) and moves every thread in it. `remove` moves the threads up one folder, a top folder's out of folders, and returns the removed entries. `reorder` puts a top folder before `before`, or last. `set_project` takes `project` (an open project's id or title, or `none` for the nearest folder's above). `set_context` sets the text threads in the folder and below are told (empty clears). The user approves a change that touches a context unless they allowed that folder. `get` returns a folder's place, or yours without `path`. Returns the folders after the change.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals([
@@ -286,6 +286,7 @@ const FolderTool = Tool.make("t3_folder", {
       "remove",
       "reorder",
       "set_icon",
+      "set_sort",
       "set_project",
       "set_context",
     ]),
@@ -293,6 +294,7 @@ const FolderTool = Tool.make("t3_folder", {
     to: Schema.optional(Schema.String),
     before: Schema.optional(Schema.String),
     icon: Schema.optional(Schema.String),
+    sort: Schema.optional(SidebarFolderSort),
     project: Schema.optional(Schema.String),
     context: Schema.optional(Schema.String),
   }),
@@ -307,7 +309,7 @@ const FolderTool = Tool.make("t3_folder", {
         threadCount: NonNegativeInt,
       }),
     ),
-    /** The layout entries a `remove` dropped, to put back with `create` and `set_*`. */
+    /** The layout entries a `remove` dropped; `create` and `set_*` put back all but a manual order. */
     removed: Schema.optional(Schema.Array(SidebarFolderEntry)),
     /** For `get`: the folder, the project its threads start in and where from, the contexts down to it. */
     place: Schema.optional(
@@ -321,6 +323,9 @@ const FolderTool = Tool.make("t3_folder", {
             by: Schema.NullOr(Schema.String),
           }),
         ),
+        /** Without `path`: the calling thread's own project, and the thread it is listed under. */
+        threadProject: Schema.optional(Schema.String),
+        parent: Schema.optional(Schema.String),
       }),
     ),
   }),

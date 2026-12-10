@@ -301,20 +301,21 @@ const launchesThread = McpToolAccess.startsThreads(
           : input.folder;
       // The folder project the rule may take: a closed one is passed over.
       const callerFolder =
-        caller === undefined ? null : (threadFolderOf(caller.tags)?.path ?? null);
+        caller === undefined || folders === null ? null : folders.folderOf(caller);
       const candidateFolder = namedFolder === undefined ? callerFolder : namedFolder;
       const candidateProject =
         candidateFolder === null
           ? null
           : sidebarFolderProject(folders?.layout ?? [], candidateFolder);
-      const candidateOpen =
+      const candidate =
         candidateProject === null
-          ? false
+          ? undefined
           : yield* Project.ProjectService.pipe(
               Effect.flatMap((projects) => projects.getById(ProjectId.make(candidateProject))),
-              Effect.map((found) => Option.isSome(found) && found.value.archivedAt == null),
+              Effect.map(Option.getOrUndefined),
               Effect.mapError(unavailable),
             );
+      const candidateOpen = candidate !== undefined && candidate.archivedAt == null;
       const placement = resolveThreadPlacement({
         folder: namedFolder,
         ...(input.projectId === undefined ? {} : { project: input.projectId }),
@@ -330,7 +331,7 @@ const launchesThread = McpToolAccess.startsThreads(
       )
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: `Folder "${namedFolder}" names project ${placement.closedFolderProject}, which is archived or gone. Pass projectId, or set the folder's project with t3_folder.`,
+          message: `Folder "${namedFolder}" names project ${candidate === undefined ? `${placement.closedFolderProject}, which is gone` : `"${candidate.title}", which is archived`}. Pass projectId, or set the folder's project with t3_folder.`,
         });
       // A retry of an accepted launch replays it: it keeps the model it started
       // with and skips the checks only a new launch needs, which the project
@@ -624,7 +625,10 @@ const launchesThread = McpToolAccess.startsThreads(
         runId: run?.id ?? null,
         status: run?.status ?? null,
         placement: {
-          folder: threadFolderOf(thread.tags)?.path ?? placement.folder,
+          // A child with no folder of its own is in its parent's.
+          folder:
+            threadFolderOf(thread.tags)?.path ??
+            (input.parent === "self" ? callerFolder : placement.folder),
           projectId: thread.projectId,
           from:
             input.scratch === true ||

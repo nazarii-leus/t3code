@@ -1283,6 +1283,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     ({
       thread: {
         id: parentThreadId,
+        lineage: { relationshipToParent: null, parentThreadId: null },
         projectId,
         title: "MCP parent",
         createdBy: "user",

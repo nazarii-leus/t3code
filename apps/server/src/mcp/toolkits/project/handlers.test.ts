@@ -437,6 +437,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
         toolOverrides,
         providerInstanceId: ProviderInstanceId.make("claudeAgent"),
         activeRunId: "run:bot",
+        lineage: { relationshipToParent: null, parentThreadId: null },
         archivedAt: null,
         deletedAt: null,
       } as unknown as OrchestrationV2ThreadShell,
@@ -684,6 +685,7 @@ it.effect("a launch is placed by the one rule: named or caller's folder, then it
         providerInstanceId: ProviderInstanceId.make("claudeAgent"),
         activeRunId: "run:lead",
         tags: ["in:Customers/PuL"],
+        lineage: { relationshipToParent: null, parentThreadId: null },
         archivedAt: null,
         deletedAt: null,
       } as unknown as OrchestrationV2ThreadShell,
@@ -717,7 +719,7 @@ it.effect("a launch is placed by the one rule: named or caller's folder, then it
     // A named folder whose project is archived is refused, naming that project.
     expect(yield* launch({ folder: "Archive" })).toMatchObject({
       code: "invalid_request",
-      message: expect.stringContaining("project:old"),
+      message: expect.stringMatching(/names project ".+", which is archived/),
     });
     // A retry that names no project replays the first launch in the project it started in.
     yield* launch({ folder: "Customers/PuL", projectId: home, clientRequestId: "retry" });

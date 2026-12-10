@@ -422,7 +422,7 @@ it.effect("files a thread with move, adding the new folder before dropping the o
             getThreadShell: (id) => Effect.succeed(filed(id)),
             getProjectThreadRecords: ({ threadId: id }) =>
               Effect.succeed(McpToolAccessTestkit.idleThreadProjection(filed(id))),
-            getShellSnapshot: () => Effect.succeed({ threads: [] } as never),
+            getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] } as never),
             dispatch: (command) => {
               dispatched.push(command as never);
               return Effect.succeed({ sequence: 1 } as never);
@@ -481,12 +481,6 @@ it.effect("moves a thread with the threads listed under it, and makes a child in
       ["task", "in:Team"],
     ]);
     dispatched.length = 0;
-    // The parent may not lift its own sub-session out: that sub-session's questions are the user's.
-    expect(declaredFailure(yield* organize({ action: "detach", threadId: "child" }))).toMatchObject(
-      {
-        code: "invalid_request",
-      },
-    );
     yield* organize({ action: "detach", threadId: "grandchild" });
     yield* organize({ action: "detach", threadId: "fork" });
     expect(dispatched.map(({ threadId: id, tag, tagged }) => [id, tag, tagged])).toEqual([
@@ -511,7 +505,8 @@ it.effect("moves a thread with the threads listed under it, and makes a child in
                   (shells.find((entry) => entry.id === id) ?? shell(id, [])) as never,
                 ),
               ),
-            getShellSnapshot: () => Effect.succeed({ threads: shells } as never),
+            getShellSnapshot: () =>
+              Effect.succeed({ threads: shells, archivedThreads: [] } as never),
             dispatch: (command) => {
               dispatched.push(command as never);
               return Effect.succeed({ sequence: 1 } as never);
@@ -571,6 +566,7 @@ it.effect("renames a folder for agents by retagging its threads and saving the l
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getShellSnapshot: () =>
               Effect.succeed({
+                archivedThreads: [],
                 threads: [
                   shell("pul", ["in:Customers/PuL"]),
                   shell("general", ["in:Customers"]),
@@ -662,6 +658,7 @@ it.effect("sets the project new threads in a folder start in, by project id or t
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getShellSnapshot: () =>
               Effect.succeed({
+                archivedThreads: [],
                 threads: [
                   {
                     ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("pul")),
@@ -731,6 +728,7 @@ it.effect("removes a subfolder by moving its threads up, and returns what it rem
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getShellSnapshot: () =>
               Effect.succeed({
+                archivedThreads: [],
                 threads: [
                   shell("pul", ["in:Customers/PuL"]),
                   shell("team", ["in:Team"]),
@@ -804,6 +802,7 @@ it.effect("sets a folder's context where the user allowed agents, and asks elsew
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getShellSnapshot: () =>
               Effect.succeed({
+                archivedThreads: [],
                 threads: [shell("pul", ["in:Customers/PuL"]), shell("team", ["in:Team"])],
               } as never),
           }),
@@ -859,6 +858,7 @@ it.effect("lets an agent respell a folder or merge it into its twin", () => {
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getShellSnapshot: () =>
               Effect.succeed({
+                archivedThreads: [],
                 threads: [
                   shell("brueggen", "in:Customers/Brüggen"),
                   shell("bruggen", "in:Customers/Bruggen"),

@@ -1,5 +1,5 @@
 import {
-  threadDrawnParentOf,
+  effectiveThreadFolder,
   removeSidebarFolder,
   renameSidebarFolder,
   renameThreadFolderPath,
@@ -11,6 +11,7 @@ import {
   OrchestratorMcpFailure,
   parseThreadFolderPath,
   planThreadFolderTagChanges,
+  type SidebarFolderEntry,
   type ThreadId,
   threadFolderTag,
   threadParentTag,
@@ -29,8 +30,17 @@ type Threads = Pick<
 export const readThreadFolders = Effect.fn("ThreadFolders.read")(function* (threads: Threads) {
   const settings = yield* ServerSettings.ServerSettingsService;
   const layout = (yield* settings.getSettings.pipe(Effect.mapError(unavailable))).sidebarFolders;
-  const shells = (yield* threads.getShellSnapshot().pipe(Effect.mapError(unavailable))).threads;
-  return { layout, shells, known: knownThreadFolders(shells, layout) };
+  const snapshot = yield* threads.getShellSnapshot().pipe(Effect.mapError(unavailable));
+  const shells = snapshot.threads;
+  return {
+    layout,
+    shells,
+    archived: snapshot.archivedThreads,
+    known: knownThreadFolders(shells, layout),
+    /** The folder a thread is in: its own, else its parent's. */
+    folderOf: (thread: Parameters<typeof effectiveThreadFolder>[0]) =>
+      effectiveThreadFolder(thread, (id) => shells.find((shell) => shell.id === id)),
+  };
 });
 
 /** An agent's folder name, in an existing folder's spelling when one matches ignoring case. */
@@ -91,7 +101,7 @@ export const setThreadFolder = Effect.fn("ThreadFolders.setFolder")(function* (
 
 /**
  * Renames `from` to `to` (merging into an existing folder) or removes a folder, for every thread
- * of this machine under it, settled ones too, then saves the layout. Removing a folder moves its
+ * of this machine under it, settled and archived ones too, then saves the layout. Removing a folder moves its
  * threads up to the folder that holds it, or out of folders for a top folder. Returns the layout
  * saved and, for a removal, the entries it dropped, so a caller can put them back.
  */
@@ -101,7 +111,7 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
     | { readonly action: "rename"; readonly from: string; readonly to: string }
     | { readonly action: "remove"; readonly path: string },
 ) {
-  const { layout, shells, known } = yield* readThreadFolders(threads);
+  const { shells, archived, known } = yield* readThreadFolders(threads);
   const target = edit.action === "rename" ? edit.from : edit.path;
   if (edit.action === "rename") {
     const refuse = (message: string) =>
@@ -109,9 +119,12 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
     if (edit.to === edit.from || edit.to.startsWith(`${edit.from}/`)) {
       return yield* refuse("A folder moves to a different folder outside itself.");
     }
-    // Checked before any thread moves, so a rename is all or nothing.
+    // Checked before any thread moves, so a refused rename changes nothing.
     if (
-      known.some((path) => {
+      knownThreadFolders(
+        archived,
+        known.map((path) => ({ path })),
+      ).some((path) => {
         const moved = renameThreadFolderPath(path, edit.from, edit.to);
         return moved !== null && parseThreadFolderPath(moved) === null;
       })
@@ -125,45 +138,37 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
   const up = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : null;
   const destination = (folder: string): string | null =>
     edit.action === "rename" ? renameThreadFolderPath(folder, edit.from, edit.to) : up;
-  yield* Effect.forEach(
-    shells.filter((shell) => {
-      const folder = threadFolderOf(shell.tags)?.path;
-      return folder !== undefined && renameThreadFolderPath(folder, target, target) !== null;
-    }),
-    (shell) => setThreadFolder(threads, shell, destination(threadFolderOf(shell.tags)!.path)),
-    { discard: true },
-  );
-  const next =
-    edit.action === "rename"
-      ? renameSidebarFolder(upsertSidebarFolder(layout, edit.from), edit.from, edit.to)
-      : removeSidebarFolder(layout, edit.path);
+  const moveThreads = (candidates: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+    Effect.forEach(
+      candidates.filter((shell) => {
+        const folder = threadFolderOf(shell.tags)?.path;
+        return folder !== undefined && renameThreadFolderPath(folder, target, target) !== null;
+      }),
+      (shell) => setThreadFolder(threads, shell, destination(threadFolderOf(shell.tags)!.path)),
+      { discard: true },
+    );
+  yield* moveThreads([...shells, ...archived]);
   const settings = yield* ServerSettings.ServerSettingsService;
+  let removed: ReadonlyArray<SidebarFolderEntry> = [];
+  // Moving the threads takes a while: the edit applies to the layout as it is by then.
   const saved = (yield* settings
-    .updateSettings({ sidebarFolders: next })
+    .updateSidebarFolders((layout) => {
+      if (edit.action === "rename") {
+        return renameSidebarFolder(upsertSidebarFolder(layout, edit.from), edit.from, edit.to);
+      }
+      removed = layout.filter(
+        (entry) => renameThreadFolderPath(entry.path, target, target) !== null,
+      );
+      return removeSidebarFolder(layout, edit.path);
+    })
     .pipe(Effect.mapError(unavailable))).sidebarFolders;
-  const removed =
-    edit.action === "remove"
-      ? layout.filter((entry) => renameThreadFolderPath(entry.path, target, target) !== null)
-      : [];
+  // A thread filed here meanwhile would bring the old folder back, without its settings.
+  const before = new Map([...shells, ...archived].map((shell) => [shell.id, shell.tags]));
+  const late = yield* threads.getShellSnapshot().pipe(Effect.mapError(unavailable));
+  yield* moveThreads(
+    [...late.threads, ...late.archivedThreads].filter(
+      (shell) => threadFolderOf(shell.tags)?.path !== threadFolderOf(before.get(shell.id))?.path,
+    ),
+  );
   return { layout: saved, removed };
 });
-
-/** The threads drawn under `rootId` in its folder, at any depth: they move when it moves. */
-export function drawnDescendantsInFolder<
-  Shell extends Pick<OrchestrationV2ThreadShell, "id" | "tags" | "lineage">,
->(shells: ReadonlyArray<Shell>, rootId: string, folder: string | null): Shell[] {
-  const ids = new Set<string>([rootId]);
-  const found: Shell[] = [];
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const shell of shells) {
-      const parent = threadDrawnParentOf(shell);
-      if (ids.has(shell.id) || parent === null || !ids.has(parent)) continue;
-      if ((threadFolderOf(shell.tags)?.path ?? null) !== folder) continue;
-      ids.add(shell.id);
-      found.push(shell);
-      grew = true;
-    }
-  }
-  return found;
-}

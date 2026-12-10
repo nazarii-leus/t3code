@@ -1,5 +1,7 @@
 import {
-  threadParentTagOf,
+  drawnDescendantsInFolder,
+  effectiveThreadFolder,
+  subSessionParentOf,
   planThreadDetachTagChanges,
   threadDrawnParentOf,
   SIDEBAR_FOLDER_CONTEXT_MAX_CHARS,
@@ -22,10 +24,10 @@ import {
   renameThreadFolderPath,
   setSidebarFolderIcon,
   setSidebarFolderProject,
+  setSidebarFolderSort,
   sidebarFolderProject,
   SIDEBAR_FOLDER_ICON_NAMES,
   type SidebarFolderEntry,
-  threadFolderOf,
   upsertSidebarFolder,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -57,7 +59,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as McpClientInput from "../../McpClientInput.ts";
 import {
-  drawnDescendantsInFolder,
   editThreadFolder,
   readThreadFolders,
   resolveThreadFolder,
@@ -144,9 +145,13 @@ const required = <A>(value: A | undefined, name: string) =>
 /** Top folders in saved order, then the rest by name; each followed by its subfolders. */
 function listThreadFolders(
   layout: ReadonlyArray<SidebarFolderEntry>,
-  shells: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "tags">>,
+  shells: ReadonlyArray<OrchestrationV2ThreadShell>,
 ) {
   const known = knownThreadFolders(shells, layout);
+  const byId = new Map<string, OrchestrationV2ThreadShell>(
+    shells.map((shell) => [shell.id, shell]),
+  );
+  const filed = shells.map((shell) => effectiveThreadFolder(shell, (id) => byId.get(id)));
   const byName = (left: string, right: string) =>
     left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
   const ordered = (paths: ReadonlyArray<string>) => {
@@ -154,8 +159,6 @@ function listThreadFolders(
     return [...new Set(saved), ...paths.filter((path) => !saved.includes(path)).toSorted(byName)];
   };
   const tops = ordered([...new Set(known.map((path) => path.split("/")[0]!))]);
-  const folderOf = (shell: Pick<OrchestrationV2ThreadShell, "tags">) =>
-    threadFolderOf(shell.tags)?.path;
   return tops
     .flatMap((top) => [top, ...ordered(known.filter((path) => path.startsWith(`${top}/`)))])
     .map((path) => {
@@ -166,10 +169,9 @@ function listThreadFolders(
         ...(entry?.icon === undefined ? {} : { icon: entry.icon }),
         ...(entry?.sort === undefined ? {} : { sort: entry.sort }),
         ...(project === null ? {} : { project }),
-        threadCount: shells.filter((shell) => {
-          const folder = folderOf(shell);
-          return folder !== undefined && renameThreadFolderPath(folder, path, path) !== null;
-        }).length,
+        threadCount: filed.filter(
+          (folder) => folder !== null && renameThreadFolderPath(folder, path, path) !== null,
+        ).length,
       };
     });
 }
@@ -369,16 +371,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
-        // A sub-session is the user's own session: its questions are theirs, not its parent's.
+        // A sub-session is the user's own session: its questions are theirs, not another agent's.
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        if (
-          scope.thread !== undefined &&
-          threadParentTagOf(projection.thread.tags) === scope.thread.threadId
-        ) {
+        if (scope.thread !== undefined && subSessionParentOf(projection.thread) !== null) {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message:
-              "This sub-session's question is for the user, who sees it on your row too. Leave it to them.",
+              "This sub-session's question is for the user, who sees it on its parent's row too. Leave it to them.",
           });
         }
         const result = yield* threads
@@ -512,17 +511,29 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       if (input.action === "move" || input.action === "unfile") {
-        const { known, shells } = yield* readThreadFolders(threads);
+        const { known, shells, folderOf } = yield* readThreadFolders(threads);
+        const current = folderOf(projection.thread);
         const folder =
           input.action === "unfile"
             ? null
             : yield* resolveThreadFolder(yield* required(input.folder, "folder"), known);
+        // With no folder of its own, a child is in its parent's: only `detach` takes it out.
+        const parentId = threadDrawnParentOf(projection.thread);
+        const parent = shells.find((shell) => shell.id === parentId);
+        if (projection.thread.lineage.relationshipToParent === "subagent" && parent !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `A delegated task stays with "${parent.title}", the thread it works for.`,
+          });
+        }
+        if (folder === null && parent !== undefined && folderOf(parent) !== null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `This thread is listed under "${parent.title}" in folder "${folderOf(parent)}". Move it to another folder, or \`detach\` it first.`,
+          });
+        }
         // The threads drawn under it in its folder go with it, as a drag in the sidebar takes them.
-        const children = drawnDescendantsInFolder(
-          shells,
-          projection.thread.id,
-          threadFolderOf(projection.thread.tags)?.path ?? null,
-        );
+        const children = drawnDescendantsInFolder(shells, projection.thread.id, current);
         const moved = yield* setThreadFolder(threads, projection.thread, folder);
         yield* Effect.forEach(children, (child) => setThreadFolder(threads, child, folder), {
           discard: true,
@@ -538,17 +549,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               "A delegated task is part of its parent's work. Fork it with t3_thread_transfer to go on as its own thread.",
           });
         }
-        // A sub-session's questions are the user's, so its parent may not lift it out to answer them.
-        if (caller !== undefined && threadParentTagOf(thread.tags) === caller.id) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "Only the user makes their sub-session independent of you.",
-          });
-        }
         if (threadDrawnParentOf(thread) === null) {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "This thread is not listed under another one.",
+          });
+        }
+        // Its open question is the user's; an ordinary thread's could be answered by an agent.
+        const shell = yield* threads.getThreadShell(thread.id).pipe(Effect.mapError(unavailable));
+        if (shell?.pendingRuntimeRequest != null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "This thread waits on the user. Detach it once they have answered.",
           });
         }
         let sequence = 0;
@@ -607,7 +619,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const settings = yield* ServerSettings.ServerSettingsService;
-      const { layout, shells, known } = yield* readThreadFolders(threads);
+      const { layout, shells, known, folderOf } = yield* readThreadFolders(threads);
       const refuse = (message: string) =>
         Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message }));
       const path = Effect.fn("mcp.t3Folder.path")(function* () {
@@ -621,7 +633,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const existingTop = Effect.fn("mcp.t3Folder.existingTop")(function* () {
         const value = yield* existing();
         if (value.includes("/")) {
-          return yield* refuse("Only a top folder can be reordered or given an icon.");
+          return yield* refuse("Only a top folder can be reordered, sorted or given an icon.");
         }
         return value;
       });
@@ -630,20 +642,58 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           Effect.mapError(unavailable),
           Effect.map((snapshot) => listThreadFolders(edited.layout, snapshot.threads)),
         );
-      let next: ReadonlyArray<SidebarFolderEntry> | null = null;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const callerShell = shells.find((shell) => shell.id === scope.thread?.threadId);
+      // Every thread in a folder reads its context, so a change to one asks the user.
+      const approve = Effect.fn("mcp.t3Folder.approve")(function* (
+        subject: string,
+        wants: string,
+        rememberLabel?: string,
+      ) {
+        const digest = yield* (yield* Digest.Digest)
+          .digest(Digest.sha256, new TextEncoder().encode(`${subject}\n${wants}`))
+          .pipe(Effect.mapError(unavailable));
+        const state = `folder-context ${Hex.encode(digest)}`;
+        const reply = yield* McpClientInput.answered("folder-context");
+        const who =
+          callerShell === undefined ? "An agent" : `The agent in thread "${callerShell.title}"`;
+        const answer =
+          reply !== undefined && reply.state === state
+            ? reply.answer
+            : yield* McpClientInput.askApproval({
+                key: "folder-context",
+                state,
+                message: `${who} wants to ${wants}`,
+                ...(rememberLabel === undefined ? {} : { rememberLabel }),
+              });
+        if (answer !== "accepted" && answer !== "acceptedAlways") {
+          return yield* refuse(
+            answer === "unavailable"
+              ? "This client cannot ask the user, who decides about a folder's context. Ask them to do it in the folder's menu."
+              : answer === "asked"
+                ? "Waiting for the user's approval."
+                : "The user did not allow this change to the folder's context.",
+          );
+        }
+        return answer;
+      });
+      const under = (entry: SidebarFolderEntry, path: string) =>
+        renameThreadFolderPath(entry.path, path, path) !== null;
+      let edit:
+        | ((current: ReadonlyArray<SidebarFolderEntry>) => ReadonlyArray<SidebarFolderEntry>)
+        | null = null;
       switch (input.action) {
         case "list":
           break;
         case "get": {
-          const scope = yield* McpInvocationContext.McpInvocationContext;
-          const own =
-            input.path === undefined && scope.thread !== undefined
-              ? shells.find((shell) => shell.id === scope.thread!.threadId)
-              : undefined;
+          const own = input.path === undefined ? callerShell : undefined;
           const folder =
             input.path === undefined
-              ? (threadFolderOf(own?.tags)?.path ?? null)
+              ? own === undefined
+                ? null
+                : folderOf(own)
               : yield* existing();
+          const parent = own === undefined ? null : threadDrawnParentOf(own);
           const source = folder === null ? null : sidebarFolderProjectSource(layout, folder);
           return {
             folders: listThreadFolders(layout, shells),
@@ -651,6 +701,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               folder,
               project: source === null ? null : { id: source.project, from: source.from },
               contexts: folder === null ? [] : sidebarFolderContexts(layout, folder),
+              ...(own === undefined ? {} : { threadProject: own.projectId }),
+              ...(parent === null ? {} : { parent }),
             },
           };
         }
@@ -662,51 +714,38 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               `A folder context has at most ${SIDEBAR_FOLDER_CONTEXT_MAX_CHARS} characters; this one has ${text.length}.`,
             );
           }
-          const scope = yield* McpInvocationContext.McpInvocationContext;
           const by = scope.thread?.threadId ?? "an MCP client";
-          let base = layout;
-          // Every thread in the folder reads this, so the user approves it unless they allowed it here.
-          if (!sidebarFolderAllowsAgentContext(layout, target)) {
-            const digest = yield* (yield* Digest.Digest)
-              .digest(Digest.sha256, new TextEncoder().encode(`${target}\n${text}`))
-              .pipe(Effect.mapError(unavailable));
-            const state = `folder-context ${Hex.encode(digest)}`;
-            const reply = yield* McpClientInput.answered("folder-context");
-            const caller = shells.find((shell) => shell.id === scope.thread?.threadId);
-            const who = caller === undefined ? "An agent" : `The agent in thread "${caller.title}"`;
-            const answer =
-              reply !== undefined && reply.state === state
-                ? reply.answer
-                : yield* McpClientInput.askApproval({
-                    key: "folder-context",
-                    state,
-                    message:
-                      text === ""
-                        ? `${who} wants to clear the context of folder "${target}", which every thread in it and its subfolders is told.`
-                        : `${who} wants to set the context of folder "${target}", which every thread in it and its subfolders is told, to:\n\n${text}`,
-                    rememberLabel: "Always allow for this folder",
-                  });
-            if (answer !== "accepted" && answer !== "acceptedAlways") {
-              return yield* refuse(
-                answer === "unavailable"
-                  ? "This client cannot ask the user. Ask them to set the folder's context in its menu."
-                  : answer === "asked"
-                    ? "Waiting for the user's approval."
-                    : "The user did not allow this change to the folder's context.",
+          const answer = sidebarFolderAllowsAgentContext(layout, target)
+            ? "accepted"
+            : yield* approve(
+                `${target}\n${text}`,
+                text === ""
+                  ? `clear the context of folder "${target}", which every thread in it and its subfolders is told.`
+                  : `set the context of folder "${target}", which every thread in it and its subfolders is told, to:\n\n${text}`,
+                "Always allow for this folder",
               );
-            }
-            // The person may have taken minutes: apply the edit to the layout as it is now.
-            base = (yield* settings.getSettings.pipe(Effect.mapError(unavailable))).sidebarFolders;
-            if (answer === "acceptedAlways") {
-              base = setSidebarFolderAgentContextEdits(base, target, true);
-            }
+          // The person may have taken minutes, and renamed or removed the folder meanwhile.
+          if (!(yield* readThreadFolders(threads)).known.includes(target)) {
+            return yield* refuse(
+              `Folder "${target}" is gone: it was renamed or removed meanwhile.`,
+            );
           }
-          next = setSidebarFolderContext(base, target, text === "" ? null : text, by);
+          edit = (current) =>
+            setSidebarFolderContext(
+              answer === "acceptedAlways"
+                ? setSidebarFolderAgentContextEdits(current, target, true)
+                : current,
+              target,
+              text === "" ? null : text,
+              by,
+            );
           break;
         }
-        case "create":
-          next = upsertSidebarFolder(layout, yield* path());
+        case "create": {
+          const created = yield* path();
+          edit = (current) => upsertSidebarFolder(current, created);
           break;
+        }
         case "rename": {
           // Renaming onto an existing folder merges them, so a rename cut short can be repeated.
           const from = yield* existing();
@@ -723,8 +762,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               "Agents may change the context there without asking; ask the user to move this folder.",
             );
           }
-          if (to === from || to.startsWith(`${from}/`)) {
-            return yield* refuse("`to` must name a different folder outside this one.");
+          // Where `to` has settings of its own, they stay and `from`'s go; else it takes `from`'s.
+          if (
+            known.includes(to) &&
+            to !== from &&
+            layout.some(
+              (entry) => entry.context !== undefined && (under(entry, from) || under(entry, to)),
+            ) &&
+            !(
+              sidebarFolderAllowsAgentContext(layout, from) &&
+              sidebarFolderAllowsAgentContext(layout, to)
+            )
+          ) {
+            yield* approve(
+              `merge ${from}\n${to}`,
+              layout.some((entry) => entry.path === to)
+                ? `merge folder "${from}" into "${to}". "${to}" keeps its project and context; those of "${from}" are dropped.`
+                : `merge folder "${from}" into "${to}", whose threads are then told the context of "${from}" too.`,
+            );
           }
           return {
             folders: yield* afterEdit(
@@ -734,6 +789,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         case "remove": {
           const target = yield* existing();
+          const contexts = layout.filter(
+            (entry) =>
+              entry.context !== undefined &&
+              under(entry, target) &&
+              !sidebarFolderAllowsAgentContext(layout, entry.path),
+          );
+          if (contexts.length > 0) {
+            yield* approve(
+              `remove ${target}`,
+              `remove folder "${target}" with its context:\n\n${contexts.map((entry) => `${entry.path}: ${entry.context}`).join("\n")}`,
+            );
+          }
           const edited = yield* editThreadFolder(threads, { action: "remove", path: target });
           return { folders: yield* afterEdit(edited), removed: edited.removed };
         }
@@ -747,7 +814,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           if (before !== null && !tops.includes(before)) {
             return yield* refuse(`\`before\` must be a top folder: ${tops.join(", ")}.`);
           }
-          next = moveSidebarTopFolder(layout, tops, target, before);
+          edit = (current) => moveSidebarTopFolder(current, tops, target, before);
           break;
         }
         case "set_project": {
@@ -770,7 +837,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             }
             project = (byId ?? byTitle[0]!).id;
           }
-          next = setSidebarFolderProject(layout, target, project);
+          edit = (current) => setSidebarFolderProject(current, target, project);
           break;
         }
         case "set_icon": {
@@ -781,16 +848,21 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           ) {
             return yield* refuse(`\`icon\` is one of ${SIDEBAR_FOLDER_ICON_NAMES.join(", ")}.`);
           }
-          next = setSidebarFolderIcon(layout, target, input.icon ?? null);
+          edit = (current) => setSidebarFolderIcon(current, target, input.icon ?? null);
+          break;
+        }
+        case "set_sort": {
+          const target = yield* existingTop();
+          const sort = yield* required(input.sort, "sort");
+          edit = (current) => setSidebarFolderSort(current, target, sort);
           break;
         }
       }
       const saved =
-        next === null
+        edit === null
           ? layout
-          : (yield* settings
-              .updateSettings({ sidebarFolders: next })
-              .pipe(Effect.mapError(unavailable))).sidebarFolders;
+          : (yield* settings.updateSidebarFolders(edit).pipe(Effect.mapError(unavailable)))
+              .sidebarFolders;
       return { folders: listThreadFolders(saved, shells) };
     }),
   ),
