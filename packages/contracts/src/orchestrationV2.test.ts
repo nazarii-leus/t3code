@@ -618,6 +618,11 @@ describe("withMessageSenderNote", () => {
     [thread, "/clear", "/clear"],
     [
       thread,
+      "/etc/hosts is wrong",
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n/etc/hosts is wrong',
+    ],
+    [
+      thread,
       "/data/work/tasks/x is broken",
       '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n/data/work/tasks/x is broken',
     ],
