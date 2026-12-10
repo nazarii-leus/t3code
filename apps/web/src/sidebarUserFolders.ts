@@ -63,7 +63,7 @@ export type SidebarFolderThread = Pick<
   "environmentId" | "id" | "title" | "createdAt" | "lineage"
 > & { readonly source: { readonly tags?: ReadonlyArray<string> | undefined } };
 
-const MAX_PARENT_HOPS = 8;
+const MAX_PARENT_HOPS = 10;
 const EMPTY_COUNTS: SidebarFolderCounts = { needsYou: 0, failed: 0, done: 0, working: 0, total: 0 };
 const plusCounts = (
   left: SidebarFolderCounts,
@@ -622,7 +622,7 @@ export type SidebarSessionDrop =
   | { readonly kind: "unfile" }
   | {
       readonly kind: "refuse";
-      readonly reason: "same-folder" | "sorted" | "child";
+      readonly reason: "same-folder" | "sorted" | "child" | "task";
       readonly path: string | null;
     };
 
@@ -650,14 +650,13 @@ export function resolveSidebarSessionDrop(input: {
 }): SidebarSessionDrop | null {
   if (input.dragged.length === 0) return null;
   const folder = input.target.startsWith("folder:") ? input.target.slice("folder:".length) : null;
-  if (
-    input.dragged.some(
-      (session) =>
-        (folder === null && session.heldByParent) ||
-        (session.strayChild && (session.task || folder === null || folder === session.folder)),
-    )
-  ) {
-    return { kind: "refuse", reason: "child", path: null };
+  const held = input.dragged.find(
+    (session) =>
+      (folder === null && session.heldByParent) ||
+      (session.strayChild && (session.task || folder === null || folder === session.folder)),
+  );
+  if (held !== undefined) {
+    return { kind: "refuse", reason: held.task ? "task" : "child", path: null };
   }
   if (input.target === "project") {
     return input.dragged.every((session) => session.folder === null) ? null : { kind: "unfile" };
@@ -700,7 +699,7 @@ export type SidebarFolderListRow<T> =
       /** One more than the folder heading it is under, two for a child. */
       readonly depth: number;
       readonly parentRowId: string;
-      readonly relation: "fork" | "sub" | null;
+      readonly relation: "fork" | "sub" | "task" | null;
       /** The folder the row is drawn in: its own for a root, its parent's for a child. */
       readonly folderPath: string | null;
       /** On a parent: whether its children are folded, and those hidden by it. */
@@ -726,7 +725,10 @@ export interface SidebarChildFold {
   readonly routeKey: string | null;
 }
 
-/** A session row and its children one level deeper. */
+/**
+ * A session row with its family below it, each child under its own parent, one level deeper.
+ * A folded parent keeps only the open thread under it, with the rows that lead to it.
+ */
 export function sidebarSessionRows<T extends SidebarFolderThread>(
   node: SidebarSessionNode<T>,
   depth: number,
@@ -734,37 +736,85 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
   folderPath: string | null,
   fold?: SidebarChildFold,
 ): ThreadRow<T>[] {
-  const rowId = threadKeyOf(node.thread);
-  const folded = fold !== undefined && node.children.length > 0 && fold.isChildrenFolded(rowId);
-  const shown = folded
-    ? node.children.filter((child) => threadKeyOf(child) === fold.routeKey)
-    : node.children;
-  return [
-    {
-      kind: "thread",
-      thread: node.thread,
-      depth,
-      parentRowId,
-      relation: null,
-      folderPath,
-      ...(fold !== undefined && node.children.length > 0
-        ? {
-            childFold: {
-              folded,
-              hidden: folded ? node.children.filter((child) => !shown.includes(child)) : [],
-            },
-          }
-        : {}),
-    },
-    ...shown.map((child): ThreadRow<T> => ({
-      kind: "thread",
-      thread: child,
-      depth: depth + 1,
-      parentRowId: rowId,
-      relation: child.lineage.relationshipToParent === "fork" ? "fork" : "sub",
-      folderPath,
-    })),
-  ];
+  const rootKey = threadKeyOf(node.thread);
+  const family = new Set([rootKey, ...node.children.map(threadKeyOf)]);
+  // A child whose own parent is not in the family hangs under the root.
+  const parentIn = (child: T) => {
+    const parent = effectiveParentKey(child);
+    return parent !== null && family.has(parent) && parent !== threadKeyOf(child)
+      ? parent
+      : rootKey;
+  };
+  const below = new Map<string, T[]>();
+  for (const child of node.children) {
+    const parent = parentIn(child);
+    below.set(parent, [...(below.get(parent) ?? []), child]);
+  }
+  const onRoute = new Set<string>();
+  const byKey = new Map(node.children.map((child) => [threadKeyOf(child), child] as const));
+  for (
+    let key = fold?.routeKey ?? null;
+    key !== null && byKey.has(key) && !onRoute.has(key);
+    key = parentIn(byKey.get(key)!)
+  ) {
+    onRoute.add(key);
+  }
+  const descendants = (key: string, seen = new Set([key])): T[] =>
+    (below.get(key) ?? []).flatMap((kid) => {
+      const kidKey = threadKeyOf(kid);
+      if (seen.has(kidKey)) return [];
+      seen.add(kidKey);
+      return [kid, ...descendants(kidKey, seen)];
+    });
+  const drawn = new Set<string>();
+  const rowsOf = (
+    thread: T,
+    rowDepth: number,
+    parentRow: string,
+    relation: ThreadRow<T>["relation"],
+  ): ThreadRow<T>[] => {
+    const key = threadKeyOf(thread);
+    drawn.add(key);
+    const kids = (below.get(key) ?? []).filter((kid) => !drawn.has(threadKeyOf(kid)));
+    const childRows = kids.flatMap((kid) =>
+      rowsOf(
+        kid,
+        rowDepth + 1,
+        key,
+        kid.lineage.relationshipToParent === "fork"
+          ? "fork"
+          : kid.lineage.relationshipToParent === "subagent"
+            ? "task"
+            : "sub",
+      ),
+    );
+    const folded = fold !== undefined && kids.length > 0 && fold.isChildrenFolded(key);
+    const shown = folded
+      ? childRows.filter((row) => onRoute.has(threadKeyOf(row.thread)))
+      : childRows;
+    return [
+      {
+        kind: "thread",
+        thread,
+        depth: rowDepth,
+        parentRowId: parentRow,
+        relation,
+        folderPath,
+        ...(fold !== undefined && kids.length > 0
+          ? {
+              childFold: {
+                folded,
+                hidden: folded
+                  ? descendants(key).filter((child) => !shown.some((row) => row.thread === child))
+                  : [],
+              },
+            }
+          : {}),
+      },
+      ...shown,
+    ];
+  };
+  return rowsOf(node.thread, depth, parentRowId, null);
 }
 
 /**

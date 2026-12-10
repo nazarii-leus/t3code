@@ -6,6 +6,7 @@ import { attachSidebarTree } from "../lib/sidebarTree";
 import {
   THREAD_FOLDER_MAX_DEPTH,
   childSessionDepth,
+  subSessionParentOf,
   DEFAULT_CHILD_SESSION_MAX_DEPTH,
   threadDrawnParentOf,
   type EnvironmentId,
@@ -1575,6 +1576,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : thread,
         );
   const subSessionRequests = sidebarSubSessionRequests(listedThreads);
+  // Every thread, drawn or folded away: what a chain of parents is read from.
+  const anyThreadByKey = new Map(
+    listedThreads.map((thread) => [threadShellKey(thread), thread] as const),
+  );
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1876,6 +1881,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Under its parent in the parent's folder: in that folder's project, as an agent's sub-session
   // is, else the parent's; on the parent's branch and checkout where the project is the same.
   const startSubSessionUnder = (thread: EnvironmentThreadShell) => {
+    // As the row menu: a delegated task is the helper of the thread it works for.
+    if (thread.lineage.relationshipToParent === "subagent") {
+      toastManager.add({
+        type: "warning",
+        title: gt`A delegated task cannot have child sessions`,
+        description: gt`Start one from the thread it works for.`,
+      });
+      return;
+    }
     const asFiled = (shell: EnvironmentThreadShell) => ({
       id: shell.id,
       tags: shell.source.tags,
@@ -1883,14 +1897,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
     const depth =
       childSessionDepth(asFiled(thread), (id) => {
-        const parent = threadByKey.get(`${thread.environmentId}:${id}`);
+        const parent = anyThreadByKey.get(`${thread.environmentId}:${id}`);
         return parent === undefined ? null : asFiled(parent);
       }) + 1;
     if (depth > childSessionMaxDepth) {
       toastManager.add({
         type: "warning",
         title: gt`Child sessions go ${{ max: childSessionMaxDepth }} levels deep`,
-        description: gt`Change it in Settings, Labs, Child session depth.`,
+        description: gt`Forks and delegated tasks count as levels too. Change it in Settings, Labs, Child session depth.`,
       });
       return;
     }
@@ -1918,10 +1932,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : { tags },
     );
   };
+  const childSessionsOf = (thread: EnvironmentThreadShell) =>
+    listedThreads.filter(
+      (candidate) =>
+        candidate.environmentId === thread.environmentId &&
+        subSessionParentOf({ tags: candidate.source.tags, lineage: candidate.lineage }) ===
+          thread.id,
+    );
   const parentTitleOf = (thread: EnvironmentThreadShell) => {
     const parentId = threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage });
     if (parentId === null) return null;
-    const parent = threadByKey.get(`${thread.environmentId}:${parentId}`);
+    const parent = anyThreadByKey.get(`${thread.environmentId}:${parentId}`);
     return parent === undefined || parent.archivedAt !== null ? null : parent.title;
   };
   const folderContextAuthorTitle = (path: string) => {
@@ -2768,8 +2789,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       case "unfile":
         return { text: gt`Remove from folder`, refused: false };
       case "refuse": {
+        if (drop.reason === "task") {
+          return { text: gt`A delegated task stays with the thread it works for`, refused: true };
+        }
         if (drop.reason === "child") {
-          return { text: gt`A sub-session stays with its parent`, refused: true };
+          return { text: gt`A child session stays with its parent`, refused: true };
         }
         const path = drop.path ?? "";
         if (drop.reason === "same-folder") {
@@ -4253,9 +4277,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
           case "archive": {
-            if (confirmThreadArchive) {
+            // An archived thread gets no more answers: the user hears so even without confirms.
+            const working = childSessionsOf(thread).filter(
+              (child) => classByKey.get(threadShellKey(child)) === "working",
+            ).length;
+            if (confirmThreadArchive || working > 0) {
               const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt`Archive thread "${{ title: thread.title }}"?`),
+                api.dialogs.confirm(
+                  [
+                    gt`Archive thread "${{ title: thread.title }}"?`,
+                    ...(working > 0
+                      ? [
+                          gt`${{ count: working }} of its child sessions are still working; their answers will not reach it.`,
+                        ]
+                      : []),
+                  ].join("\n"),
+                ),
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
@@ -4287,6 +4324,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   [
                     gt`Delete thread "${{ title: thread.title }}"?`,
                     gt`This permanently clears conversation history for this thread.`,
+                    ...(childSessionsOf(thread).length > 0
+                      ? [
+                          gt`Its ${{ count: childSessionsOf(thread).length }} child sessions stay, as threads of their own.`,
+                        ]
+                      : []),
                   ].join("\n"),
                   { variant: "destructive" },
                 ),
@@ -5045,7 +5087,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       folderRow?: string,
                       folderPlacement?: {
                         readonly depth: number;
-                        readonly relation: "fork" | "sub" | null;
+                        readonly relation: "fork" | "sub" | "task" | null;
                         readonly dropTarget: string;
                         readonly showProject?: boolean;
                         readonly fromParent?: string | null;
@@ -5129,6 +5171,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : "settle"
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
+                          settleInMenu={projectFolders !== null}
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
@@ -5359,15 +5402,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             >
                               <span className="min-w-0 flex-1 truncate">
                                 {stateFilterShown
-                                  ? gt`${{
-                                      filter: messages(
+                                  ? (() => {
+                                      const filter = messages(
                                         SIDEBAR_ATTENTION_FILTER_NAMES[attentionFilter.cls],
-                                      ),
-                                    }} · ${{
-                                      count: attentionFilter.keys.filter((key) =>
+                                      );
+                                      const count = attentionFilter.keys.filter((key) =>
                                         classByKey.has(key),
-                                      ).length,
-                                    }} threads`
+                                      ).length;
+                                      return gt`${plural(
+                                        { count },
+                                        {
+                                          one: part`${{ filter }} · ${{ count }} thread`,
+                                          other: part`${{ filter }} · ${{ count }} threads`,
+                                        },
+                                      )}`;
+                                    })()
                                   : null}
                                 {stateFilterShown && scopedProjectGroups.length > 0 ? " · " : null}
                                 {scopedProjectGroups.length > 0

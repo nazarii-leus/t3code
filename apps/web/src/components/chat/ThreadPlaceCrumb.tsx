@@ -30,7 +30,7 @@ export function ThreadPlaceDetails(props: {
   return (
     <div className="flex max-w-sm flex-col gap-2 text-sm">
       <p className="text-muted-foreground text-xs">
-        <T>What this session is told about its place, at every message.</T>
+        <T>What this session is told about its place, and told again when it changes.</T>
       </p>
       <p>
         <span className="font-medium">{gt`Folder`}: </span>

@@ -216,7 +216,7 @@ describe("CommandPalette open intents", () => {
 
     openCommandPalette({ query: "new thread" });
     await expect
-      .element(page.getByRole("option", { name: /New thread in Customers\/PuL/ }))
+      .element(page.getByRole("option", { name: /New thread in Customers \/ PuL/ }))
       .toBeInTheDocument();
   });
 

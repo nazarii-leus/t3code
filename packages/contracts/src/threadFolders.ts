@@ -368,15 +368,45 @@ export function removeSidebarFolder(layout: Layout, path: string): Layout {
 }
 
 /** Renames the folder and its subfolders; an entry that would clash with an existing one drops. */
+/** A merged folder keeps its own settings and takes the other's where it has none. */
+const mergeFolderSettings = (
+  target: SidebarFolderEntry,
+  source: SidebarFolderEntry,
+): SidebarFolderEntry => ({
+  ...target,
+  ...(target.project === undefined && source.project !== undefined
+    ? { project: source.project }
+    : {}),
+  ...(target.context === undefined && source.context !== undefined
+    ? {
+        context: source.context,
+        ...(source.contextBy === undefined ? {} : { contextBy: source.contextBy }),
+      }
+    : {}),
+  ...(target.icon === undefined && source.icon !== undefined ? { icon: source.icon } : {}),
+  ...(target.sort === undefined && source.sort !== undefined ? { sort: source.sort } : {}),
+  ...(target.hideSettled === undefined && source.hideSettled !== undefined
+    ? { hideSettled: source.hideSettled }
+    : {}),
+});
+
 export function renameSidebarFolder(layout: Layout, from: string, to: string): Layout {
   const source = parseThreadFolderPath(from);
   const target = parseThreadFolderPath(to);
   const existing = new Set(layout.map((entry) => entry.path));
-  const moved = layout.flatMap((entry) => {
-    const renamed = renameThreadFolderPath(entry.path, from, to);
-    if (renamed === null) return [entry];
-    return existing.has(renamed) ? [] : [{ ...entry, path: renamed }];
-  });
+  const merging = new Map<string, SidebarFolderEntry>();
+  const moved = layout
+    .flatMap((entry) => {
+      const renamed = renameThreadFolderPath(entry.path, from, to);
+      if (renamed === null) return [entry];
+      if (!existing.has(renamed)) return [{ ...entry, path: renamed }];
+      merging.set(renamed, entry);
+      return [];
+    })
+    .map((entry) => {
+      const merged = merging.get(entry.path);
+      return merged === undefined ? entry : mergeFolderSettings(entry, merged);
+    });
   if (source?.sub == null) return moved;
   const { top, sub } = source;
   const renamedSub = target !== null && target.top === top ? target.sub : null;

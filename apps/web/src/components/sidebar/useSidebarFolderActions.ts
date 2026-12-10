@@ -186,7 +186,7 @@ export function useSidebarFolderActions(input: {
   const moveThreads = (refs: ReadonlyArray<ScopedThreadRef>, path: string | null) => {
     const moves = new Map<string, { ref: ScopedThreadRef; folder: string | null }>();
     const moving = new Set(refs.map(scopedThreadKey));
-    let staying: "task" | "sub-session" | null = null;
+    let staying: "task" | "child" | null = null;
     for (const ref of refs) {
       const shells = input.threads.flatMap((thread) =>
         thread.environmentId === ref.environmentId && thread.archivedAt === null
@@ -205,7 +205,7 @@ export function useSidebarFolderActions(input: {
         (shell.lineage.relationshipToParent === "subagent" ||
           (path === null && effectiveThreadFolder(parent, find) !== null))
       ) {
-        staying = shell.lineage.relationshipToParent === "subagent" ? "task" : "sub-session";
+        staying = shell.lineage.relationshipToParent === "subagent" ? "task" : "child";
         continue;
       }
       moves.set(scopedThreadKey(ref), { ref, folder: path });
@@ -225,7 +225,7 @@ export function useSidebarFolderActions(input: {
     } else if (staying !== null) {
       toastManager.add({
         type: "warning",
-        title: gt`A sub-session stays with its parent`,
+        title: gt`A child session stays with its parent`,
         description: gt`Move it to another folder, or choose Make independent first.`,
       });
     }
@@ -313,19 +313,21 @@ export function useSidebarFolderActions(input: {
   // A rename onto an existing folder merges them, where only one project and context can stay.
   const renameFolder = async (from: string, to: string) => {
     const merges = knownPaths.includes(to);
+    // The folder merged into keeps its own settings and takes the others only where it has none.
     const loses = input.layout.some((entry) => {
       const target = renameThreadFolderPath(entry.path, from, to);
+      const kept = input.layout.find((other) => other.path === target);
       return (
-        target !== null &&
-        (entry.context !== undefined || entry.project !== undefined) &&
-        input.layout.some((other) => other.path === target)
+        kept !== undefined &&
+        ((entry.context !== undefined && kept.context !== undefined) ||
+          (entry.project !== undefined && kept.project !== undefined))
       );
     });
     if (
       merges &&
       !(await readLocalApi()?.dialogs.confirm(
         loses
-          ? gt`Merge folder "${{ folder: from }}" into "${{ target: to }}"? "${{ target: to }}" keeps its project and context; those of "${{ folder: from }}" go.`
+          ? gt`Merge folder "${{ folder: from }}" into "${{ target: to }}"? Where both have a project or context, "${{ target: to }}" keeps its own and that of "${{ folder: from }}" goes.`
           : gt`Merge folder "${{ folder: from }}" into "${{ target: to }}"?`,
       ))
     ) {
@@ -341,7 +343,7 @@ export function useSidebarFolderActions(input: {
     toastManager.add({
       type: "warning",
       title: gt`Folder name not used`,
-      description: gt`A name has 1 to 60 characters, and folders go four levels deep.`,
+      description: gt`A name has 1 to 60 characters and no "/", and folders go four levels deep.`,
     });
 
   const startEdit = (target: SidebarFolderEditTarget, value: string) => {
@@ -460,6 +462,18 @@ export function useSidebarFolderActions(input: {
       if (renamed === null) return;
       const arranged = plan.arrange(renamed.layout);
       if (arranged !== renamed.layout && input.layoutWritable) input.saveLayout(arranged);
+      // The move retagged every thread inside; Undo moves the folder back the same way.
+      const name = rename.from.slice(rename.from.lastIndexOf("/") + 1);
+      toastManager.add({
+        type: "success",
+        title: rename.to.includes("/")
+          ? gt`Moved "${{ folder: name }}" into "${{ parent: rename.to.slice(0, rename.to.lastIndexOf("/")).replaceAll("/", " / ") }}"`
+          : gt`Moved "${{ folder: name }}" to the top level`,
+        actionProps: {
+          children: gt`Undo`,
+          onClick: () => void editFolder({ action: "rename", from: rename.to, to: rename.from }),
+        },
+      });
     })();
     return true;
   };
@@ -493,9 +507,11 @@ export function useSidebarFolderActions(input: {
             ? gt`Move into ${{ folder: name }}`
             : joins !== null
               ? gt`Move into ${{ folder: joins }}`
-              : zone === "before"
-                ? gt`Place before ${{ folder: name }}`
-                : gt`Place after ${{ folder: name }}`,
+              : plan.rename !== null
+                ? gt`Move to the top level`
+                : zone === "before"
+                  ? gt`Place before ${{ folder: name }}`
+                  : gt`Place after ${{ folder: name }}`,
       };
     }
     const fromName = from.split("/").at(-1) ?? from;
@@ -754,12 +770,17 @@ export function useSidebarFolderActions(input: {
                 renameThreadFolderPath(entry.path, path, path) !== null &&
                 (entry.context !== undefined || entry.project !== undefined),
             );
+            const subfolders = knownPaths.filter((known) => known.startsWith(`${path}/`)).length;
             const where =
-              up === null
-                ? gt`Its threads stay, without a folder.`
-                : gt`Its threads move up to "${{ folder: up }}".`;
+              subfolders > 0
+                ? up === null
+                  ? gt`Its ${{ count: subfolders }} subfolders go too; all their threads stay, without a folder.`
+                  : gt`Its ${{ count: subfolders }} subfolders go too; all their threads move up to "${{ folder: up }}".`
+                : up === null
+                  ? gt`Its threads stay, without a folder.`
+                  : gt`Its threads move up to "${{ folder: up }}".`;
             if (
-              (count > 0 || settings) &&
+              (count > 0 || settings || subfolders > 0) &&
               !(await api.dialogs.confirm(
                 settings
                   ? gt`Remove folder "${{ folder: path }}"? ${{ where }} Its project and context settings go too.`

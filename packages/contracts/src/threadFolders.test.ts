@@ -208,6 +208,19 @@ describe("layout edits", () => {
       { path: "Clients/PuL", sort: "title" },
     ]);
     expect(removeSidebarFolder(renamed, "Clients")).toEqual([]);
+    // A merge keeps what the folder merged into has, and takes the rest from the other.
+    expect(
+      renameSidebarFolder(
+        [
+          { path: "Brümmer", project: "p1", context: "Old.", contextBy: "t9", icon: "flag" },
+          { path: "Brummer", icon: "users" },
+        ],
+        "Brümmer",
+        "Brummer",
+      ),
+    ).toEqual([
+      { path: "Brummer", icon: "users", project: "p1", context: "Old.", contextBy: "t9" },
+    ]);
     expect(
       removeSidebarFolder(
         [{ path: "Tasks", sort: "manual", order: ["/Sub", "t1"] }, { path: "Tasks/Sub" }],

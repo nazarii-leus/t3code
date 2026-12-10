@@ -145,7 +145,7 @@ it("shows a draft's folder and where its project comes from, and moves it to ano
   await using _app = await render(<AppRoot router={router} />, { router: false });
 
   await expect
-    .element(page.getByText("In Customers / Acme · project from Customers / Acme"))
+    .element(page.getByText("In Customers / Acme · project render, from Customers / Acme"))
     .toBeVisible();
   await page.getByRole("button", { name: "Change folder" }).click();
   await page.getByRole("menuitem", { name: "Other", exact: true }).click();

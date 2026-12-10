@@ -702,7 +702,7 @@ type SidebarThreadRowProps = {
   // Folder rows only: 1 directly in a folder, 2 and 3 for subfolder sessions and children.
   depth?: number | undefined;
   // How a child row came from the row above it.
-  relation?: "fork" | "sub" | null | undefined;
+  relation?: "fork" | "sub" | "task" | null | undefined;
   // `data-sidebar-drop` of the row: where a thread dropped on it is filed.
   dropTarget?: string | undefined;
   // Folder rows of a parent only: its children folded, and what the fold hides.
@@ -720,6 +720,8 @@ type SidebarThreadRowProps = {
   onMoveInFolder?: ((threadKey: string, direction: "up" | "down") => void) | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
+  /** With folders, Settle is only in the row's menu: rare, and easy to hit by mistake. */
+  settleInMenu?: boolean | undefined;
   snoozeSupported: boolean;
   pinningSupported: boolean;
   multiplePullRequestsSupported: boolean;
@@ -1037,8 +1039,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Folder rows show state as one mark at the left, and words only for what the user is asked.
   const attentionClass = resolveSidebarAttentionClass({ ...thread, lastVisitedAt });
   const ask = resolveSidebarAsk({ ...thread, lastVisitedAt });
-  const askLabel =
-    ask === "approval"
+  // What a child session or task below asks shows here too, said as theirs.
+  const askedBelow =
+    (ask === "approval" || ask === "question") &&
+    !thread.hasPendingApprovals &&
+    !thread.hasPendingUserInput;
+  const askLabel = askedBelow
+    ? gt({ context: "thread status: a child session or task asks the user" })`Child asks`
+    : ask === "approval"
       ? gt({ context: "thread status: needs approval" })`Approval`
       : ask === "question"
         ? gt({ context: "thread status: asks the user a question" })`Question`
@@ -1466,11 +1474,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
   const RelationIcon =
-    props.relation === "fork" ? GitForkIcon : props.relation === "sub" ? CornerDownRightIcon : null;
+    props.relation === "fork"
+      ? GitForkIcon
+      : props.relation === "task"
+        ? BotIcon
+        : props.relation === "sub"
+          ? CornerDownRightIcon
+          : null;
   const relationIndicator = RelationIcon ? (
     <RelationIcon
       role="img"
-      aria-label={props.relation === "fork" ? gt`Fork` : gt`Sub-session`}
+      aria-label={
+        props.relation === "fork"
+          ? gt`Fork`
+          : props.relation === "task"
+            ? gt`Delegated task`
+            : gt`Child session`
+      }
       className="size-3.5 shrink-0 text-sidebar-muted-foreground"
     />
   ) : null;
@@ -1989,7 +2009,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <button
                 type="button"
                 aria-expanded={!props.childrenFolded}
-                aria-label={props.childrenFolded ? gt`Show sub-sessions` : gt`Fold sub-sessions`}
+                aria-label={
+                  props.childrenFolded ? gt`Show child sessions` : gt`Fold child sessions`
+                }
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -2183,8 +2205,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         environmentId={thread.environmentId}
                       />
                     ) : null}
-                    {/* In a folder, Settle is in the row's menu: rare, and easy to hit by mistake. */}
-                    {props.settlementSupported && !inFolder ? (
+                    {props.settlementSupported && !inFolder && !props.settleInMenu ? (
                       <SharedTooltipTrigger
                         side="right"
                         render={
@@ -2357,7 +2378,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         environmentId={thread.environmentId}
                       />
                     ) : null}
-                    {props.settlementSupported ? (
+                    {props.settlementSupported && !props.settleInMenu ? (
                       <SharedTooltipTrigger
                         side="right"
                         render={

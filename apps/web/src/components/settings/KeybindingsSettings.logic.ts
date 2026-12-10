@@ -550,7 +550,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.nextAttention": msg("Thread: Next That Needs You"),
   "thread.previousAttention": msg("Thread: Previous That Needs You"),
   "thread.moveToFolder": msg("Thread: Move to Folder"),
-  "thread.newSubSession": msg("Thread: New Sub-session"),
+  "thread.newSubSession": msg("Thread: New child session"),
   "thread.settle": msg("Thread: Settle"),
   "thread.pin": msg("Thread: Pin"),
   "thread.regenerateTitle": msg("Thread: Regenerate Title"),

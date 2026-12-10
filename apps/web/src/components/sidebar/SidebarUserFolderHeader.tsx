@@ -402,7 +402,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
                   data-sidebar-action-for={props.rowId}
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt`New thread in ${{ folder: name }}`}
+                  aria-label={gt`New thread in ${{ folder: path.replaceAll("/", " / ") }}`}
                   onClick={() => props.onNewThread?.(path)}
                 />
               }
@@ -411,7 +411,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
             </TooltipTrigger>
             <TooltipPopup>
               <T>
-                New thread in <Var>{name}</Var>
+                New thread in <Var>{path.replaceAll("/", " / ")}</Var>
               </T>
             </TooltipPopup>
           </Tooltip>

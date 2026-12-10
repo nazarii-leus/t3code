@@ -51,16 +51,29 @@ export function DraftFolderLine(props: {
     ref.projectId === props.activeProjectRef?.projectId &&
     ref.environmentId === props.activeProjectRef.environmentId;
   const chosen = folderProjectRef !== null && !isActiveProject(folderProjectRef);
+  const activeTitle =
+    projects.find(
+      (project) =>
+        project.id === props.activeProjectRef?.projectId &&
+        project.environmentId === props.activeProjectRef.environmentId,
+    )?.title ?? null;
   const projectNote =
     source === null
       ? null
       : folderProjectRef === null
         ? gt`the folder's project is archived`
-        : chosen
+        : chosen || activeTitle === null
           ? gt`project chosen here`
-          : gt`project from ${{ folder: label(source.from) }}`;
-  // A sub-session without a folder is where its parent is, so it only goes from folder to folder.
-  const canLeaveFolders = folder === null || threadParentTagOf(tags) === null;
+          : gt`project ${{ project: activeTitle }}, from ${{ folder: label(source.from) }}`;
+  const parentId = threadParentTagOf(tags);
+  const parentTitle =
+    parentId === null
+      ? null
+      : (shells.find(
+          (shell) => shell.environmentId === primaryEnvironmentId && shell.id === parentId,
+        )?.title ?? null);
+  // A child session without a folder is where its parent is, so it only goes from folder to folder.
+  const canLeaveFolders = folder === null || parentId === null;
   const choose = (path: string | null) => {
     setDraftFolder(props.draftId, path);
     const target =
@@ -74,6 +87,7 @@ export function DraftFolderLine(props: {
     <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
       <FolderIcon aria-hidden className="size-4 shrink-0" />
       <span className="min-w-0 truncate">
+        {parentTitle === null ? null : `${gt`Child session of "${{ title: parentTitle }}"`} · `}
         {folder === null ? gt`No folder` : gt`In ${{ folder: label(folder) }}`}
         {projectNote === null ? null : ` · ${projectNote}`}
       </span>

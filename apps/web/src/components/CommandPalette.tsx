@@ -1579,7 +1579,7 @@ function OpenCommandPaletteDialog(props: {
         activeThread: activeThread ?? undefined,
         activeDraftThread,
         threadFolder: listedThreadFolder,
-      }) ??
+      })?.replaceAll("/", " / ") ??
       projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??
       currentProject?.title ??
       null;

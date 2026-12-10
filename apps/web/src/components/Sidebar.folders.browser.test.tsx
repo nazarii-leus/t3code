@@ -398,7 +398,7 @@ describe("sidebar folders", () => {
     // The shift guard drops pointer presses on controls that just appeared; keys pass.
     counter.element().focus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("Needs you · 1 threads")).toBeInTheDocument();
+    await expect.element(screen.getByText("Needs you · 1 thread")).toBeInTheDocument();
     // The same tree: the row sits under its folder heading, and nothing else is listed.
     expect(treeRows(screen.container)).toEqual([
       "ufolder:Customers <null>",
@@ -417,7 +417,7 @@ describe("sidebar folders", () => {
       </SidebarProvider>,
     );
     await expect.element(screen.getByText("Brummer update")).toBeInTheDocument();
-    await expect.element(screen.getByText("Needs you · 1 threads")).toBeInTheDocument();
+    await expect.element(screen.getByText("Needs you · 1 thread")).toBeInTheDocument();
     await vi.waitFor(() => expect(treeRows(screen.container)).toHaveLength(3));
     counter.element().focus();
     await userEvent.keyboard("{Escape}");
@@ -528,7 +528,7 @@ describe("sidebar folders", () => {
     const counter = screen.getByRole("button", { name: /^Needs you/ });
     counter.element().focus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("Needs you · 1 threads")).toBeInTheDocument();
+    await expect.element(screen.getByText("Needs you · 1 thread")).toBeInTheDocument();
     await userEvent.click(screen.getByText("Brummer update"), { button: "right" });
     await vi.waitFor(() => expect(show).toHaveBeenCalled());
     // The filter hides the other selected rows: the menu leaves them out.
@@ -629,7 +629,7 @@ describe("sidebar folders", () => {
     const { stack, handleNewThread } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
     await using screen = await renderSidebar();
-    const plus = screen.getByRole("button", { name: "New thread in PuL" });
+    const plus = screen.getByRole("button", { name: "New thread in Customers / PuL" });
     plus.element().focus();
     await userEvent.keyboard("{Enter}");
     expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({
@@ -1005,7 +1005,7 @@ describe("sidebar folders", () => {
     await userEvent.keyboard("{Alt>}m{/Alt}");
     await vi.waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "A sub-session stays with its parent" }),
+        expect.objectContaining({ title: "A child session stays with its parent" }),
       ),
     );
     expect(moveThreadToFolder).not.toHaveBeenCalled();

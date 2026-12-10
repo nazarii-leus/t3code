@@ -253,7 +253,7 @@ function relationshipHint(
       : resolve(msg("Open parent agent in this chat"));
   }
   if (edge.kind === "parent" && edge.sourceThreadId === currentThreadId) {
-    return resolve(msg("Open sub-session in this chat"));
+    return resolve(msg("Open child session in this chat"));
   }
   return edge.sourceThreadId === currentThreadId
     ? resolve(msg("Open fork in this chat"))

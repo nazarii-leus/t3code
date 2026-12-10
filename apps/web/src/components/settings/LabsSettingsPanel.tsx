@@ -41,6 +41,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        <ChildSessionDepthRow />
         <ThreadGroupsRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
@@ -79,7 +80,6 @@ function BoringSidebarRow() {
       {settings.boringSidebarEnabled ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
-          <ChildSessionDepthRow />
         </div>
       ) : null}
     </SettingsRow>
@@ -146,8 +146,7 @@ function ChildSessionDepthRow() {
       serverScoped
       {...searchableSetting("child-session-depth")}
       settingKeys={["childSessionMaxDepth"]}
-      className="px-0 py-2 sm:px-0"
-      description={gt`How many levels of child sessions a session can have below it, started by you or by agents.`}
+      description={gt`How many levels of child sessions a session can have below it, started by you or by agents. Forks and delegated tasks count as levels too. Chains already deeper stay; only new children are refused.`}
       resetAction={
         settings.childSessionMaxDepth !== DEFAULT_CHILD_SESSION_MAX_DEPTH ? (
           <SettingResetButton

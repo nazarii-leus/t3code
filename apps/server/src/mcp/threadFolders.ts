@@ -180,10 +180,15 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
     .updateSidebarFolders((layout) => {
       if (edit.action === "rename") {
         const paths = new Set(layout.map((entry) => entry.path));
-        removed = layout.filter((entry) => {
+        const merged = layout.filter((entry) => {
           const renamed = renameThreadFolderPath(entry.path, edit.from, edit.to);
           return renamed !== null && paths.has(renamed);
         });
+        // The folders merged into keep their entries as they were, for an undo.
+        const into = new Set(
+          merged.map((entry) => renameThreadFolderPath(entry.path, edit.from, edit.to)),
+        );
+        removed = [...merged, ...layout.filter((entry) => into.has(entry.path))];
         return renameSidebarFolder(upsertSidebarFolder(layout, edit.from), edit.from, edit.to);
       }
       removed = layout.filter(

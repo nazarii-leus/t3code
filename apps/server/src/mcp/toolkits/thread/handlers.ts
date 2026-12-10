@@ -816,7 +816,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             yield* approve(
               `merge ${from}\n${to}`,
               layout.some((entry) => entry.path === to)
-                ? `merge folder "${from}" into "${to}". "${to}" keeps its project and context; those of "${from}" are dropped.`
+                ? `merge folder "${from}" into "${to}". Where both have a project or context, "${to}" keeps its own and that of "${from}" is dropped; elsewhere "${to}" takes those of "${from}".`
                 : `merge folder "${from}" into "${to}", whose threads are then told the context of "${from}" too.`,
             );
           }

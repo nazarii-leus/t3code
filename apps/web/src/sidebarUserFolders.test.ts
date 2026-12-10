@@ -141,12 +141,13 @@ describe("buildSidebarUserFolders", () => {
   });
 
   it("keeps a thread visible as a root when its parent chain is too deep to draw", () => {
-    const chain = Array.from({ length: 10 }, (_, index) =>
+    // Ten levels are drawn, as many as the child session depth setting allows.
+    const chain = Array.from({ length: 12 }, (_, index) =>
       thread(`t${index}`, index, index === 0 ? {} : { tags: [`parent:t${index - 1}`] }),
     );
     const result = build(chain);
-    expect(result.unfiledRoots.map((entry) => entry.id)).toEqual(["t0", "t9"]);
-    expect(result.childrenByParentKey.get("local:t0")?.length).toBe(8);
+    expect(result.unfiledRoots.map((entry) => entry.id)).toEqual(["t0", "t11"]);
+    expect(result.childrenByParentKey.get("local:t0")?.length).toBe(10);
   });
 
   it("ends a parent cycle by keeping both threads as roots", () => {
@@ -396,6 +397,45 @@ describe("flattenSidebarUserFolders", () => {
       "Tasks/B/Deep",
       "Tasks/B/Deep/Down",
       "row",
+    ]);
+  });
+
+  it("draws a child's own children under it, a level deeper, each foldable", () => {
+    const family = [
+      thread("lead", 1, { tags: ["in:Tasks"] }),
+      thread("child", 2, { tags: ["in:Tasks", "parent:lead"] }),
+      thread("grandchild", 3, { tags: ["in:Tasks", "parent:child"] }),
+      thread("second", 4, { tags: ["in:Tasks", "parent:lead"] }),
+    ];
+    const drawn = (folded: ReadonlyArray<string>, routeKey: string | null = null) =>
+      flattenSidebarUserFolders({
+        folders: build(family).folders,
+        isCollapsed: () => false,
+        routeKey,
+        isChildrenFolded: (key) => folded.includes(key),
+      }).flatMap((row) =>
+        row.kind === "thread"
+          ? [
+              `${"  ".repeat(row.depth)}${row.thread.id} <${row.parentRowId}>${row.childFold?.hidden.length ? ` +${row.childFold.hidden.length}` : ""}`,
+            ]
+          : [],
+      );
+    expect(drawn([])).toEqual([
+      "  lead <ufolder:Tasks>",
+      "    child <local:lead>",
+      "      grandchild <local:child>",
+      "    second <local:lead>",
+    ]);
+    expect(drawn(["local:child"])).toEqual([
+      "  lead <ufolder:Tasks>",
+      "    child <local:lead> +1",
+      "    second <local:lead>",
+    ]);
+    // A folded lead keeps the way down to the open thread.
+    expect(drawn(["local:lead"], "local:grandchild")).toEqual([
+      "  lead <ufolder:Tasks> +1",
+      "    child <local:lead>",
+      "      grandchild <local:child>",
     ]);
   });
 
@@ -952,7 +992,7 @@ describe("resolveSidebarSessionDrop", () => {
       "folder:Mine",
       null,
       [{ id: "x", folder: "Tasks", strayChild: true, task: true }],
-      "refuse child null",
+      "refuse task null",
     ],
   ] as const)("%s", (_name, target, anchorId, dragged, expected) => {
     const result = drop(target, anchorId, dragged);

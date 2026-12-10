@@ -404,7 +404,7 @@ export function buildThreadActionMenuItems(
           {
             id: "continue-as-session" as const,
             label: resolve(msg("Continue as a session")),
-            icon: "corner-up-left",
+            icon: "message-square",
           },
         ]
       : []),
