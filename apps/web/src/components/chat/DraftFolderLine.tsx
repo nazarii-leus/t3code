@@ -2,6 +2,7 @@ import {
   knownThreadFolders,
   sidebarFolderProjectSource,
   threadFolderOf,
+  threadParentTagOf,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { FolderIcon } from "lucide-react";
@@ -28,7 +29,7 @@ export function DraftFolderLine(props: {
 }) {
   const gt = useGT();
   const tags = useComposerDraftStore((store) => store.getDraftSession(props.draftId)?.tags);
-  const layout = usePrimarySettings((settings) => settings.sidebarFolders);
+  const layout = usePrimarySettings((settings) => settings.sidebarFolders) ?? [];
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const shells = useVisibleThreadShells();
   const projects = useProjects();
@@ -60,8 +61,10 @@ export function DraftFolderLine(props: {
       path === null
         ? null
         : resolveFolderProjectRef({ layout, primaryEnvironmentId, projects }, path);
+    // A sub-session shares its parent's project and checkout, so only its folder changes.
     if (
       target !== null &&
+      threadParentTagOf(tags) === null &&
       (target.projectId !== props.activeProjectRef?.projectId ||
         target.environmentId !== props.activeProjectRef.environmentId)
     ) {

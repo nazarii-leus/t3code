@@ -285,21 +285,39 @@ export class OrchestratorMcpService extends Context.Service<
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
-/** The messages a thread's agent sent into this thread since the user last wrote here. */
-export function agentMessagesSinceUser(
-  messages: ReadonlyArray<{
-    readonly role: string;
-    readonly createdBy: string;
-    readonly senderThreadId?: ThreadId | undefined;
-  }>,
-  from: ThreadId,
+interface ExchangeMessage {
+  readonly role: string;
+  readonly createdBy: string;
+  readonly senderThreadId?: ThreadId | undefined;
+  readonly createdAt: DateTime.Utc;
+}
+
+/**
+ * The agent messages threads `a` and `b` sent each other since the user last wrote in either:
+ * `intoA` are a's messages, `intoB` b's. A message the user writes in either thread starts over.
+ */
+export function agentExchangeSinceUser(
+  intoA: ReadonlyArray<ExchangeMessage>,
+  intoB: ReadonlyArray<ExchangeMessage>,
+  a: ThreadId,
+  b: ThreadId,
 ): number {
-  let count = 0;
-  for (const message of messages.toReversed()) {
-    if (message.role === "user" && message.createdBy === "user") break;
-    if (message.createdBy === "agent" && message.senderThreadId === from) count += 1;
-  }
-  return count;
+  const lastUser = Math.max(
+    Number.NEGATIVE_INFINITY,
+    ...[...intoA, ...intoB].flatMap((message) =>
+      message.role === "user" && message.createdBy === "user"
+        ? [DateTime.toEpochMillis(message.createdAt)]
+        : [],
+    ),
+  );
+  const after = (message: ExchangeMessage, from: ThreadId) =>
+    message.createdBy === "agent" &&
+    message.senderThreadId === from &&
+    DateTime.toEpochMillis(message.createdAt) > lastUser;
+  return (
+    intoA.filter((message) => after(message, b)).length +
+    intoB.filter((message) => after(message, a)).length
+  );
 }
 
 /** Agent messages two threads may send each other before the user next writes in either. */
@@ -4099,9 +4117,12 @@ const make = Effect.gen(function* () {
         const into = yield* loadThreadRecords(target.thread.id, ["messages"]);
         const back = yield* loadThreadRecords(parent.thread.id, ["messages"]);
         if (
-          agentMessagesSinceUser(into.messages, parent.thread.id) +
-            agentMessagesSinceUser(back.messages, target.thread.id) >=
-          AGENT_EXCHANGE_LIMIT
+          agentExchangeSinceUser(
+            back.messages,
+            into.messages,
+            parent.thread.id,
+            target.thread.id,
+          ) >= AGENT_EXCHANGE_LIMIT
         ) {
           return yield* failure(
             "invalid_request",

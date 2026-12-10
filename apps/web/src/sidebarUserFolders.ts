@@ -448,6 +448,8 @@ export function planSidebarFolderDrop(input: {
   const from = parseThreadFolderPath(input.from);
   const to = parseThreadFolderPath(input.to);
   if (from === null || to === null || from.path === to.path) return null;
+  // Drags nest one level: a folder below a subfolder is made and moved by name.
+  if (from.path.split("/").length > 2 || to.path.split("/").length > 2) return null;
   const known = new Set(input.knownPaths);
   const hasSubfolders = input.knownPaths.some((path) => path.startsWith(`${from.path}/`));
 

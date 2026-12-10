@@ -20,9 +20,10 @@ const ENDED = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const LIVE = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 
 /**
- * Brings a child session's answer back to the thread that started it: when a turn ends that the
- * parent's message started (or that continued it after a restart), the parent gets a card with
- * the child's final answer, once, after its own current turn. Delegated tasks have their own wake.
+ * Brings a child session's answer back to the thread that started it: when the child settles
+ * after work the parent's message started (its own turn, or turns the app woke it for since,
+ * such as a continuation after a restart or a grandchild's result), the parent gets a card with
+ * the child's last answer, after its own current turn. Delegated tasks have their own wake.
  */
 export class ChildResultReactor extends Context.Service<
   ChildResultReactor,
@@ -47,13 +48,8 @@ const make = Effect.gen(function* () {
       const child = yield* projections.getThreadRecords(event.threadId, ["runs", "messages"]);
       const ended = child.runs.find((run) => run.id === event.payload.id);
       if (ended === undefined) return;
-      // A run that stopped for a restart goes on in a newer run; the result waits for that one.
-      if (
-        event.payload.status === "interrupted" &&
-        child.runs.some((run) => run.ordinal > ended.ordinal && LIVE.has(run.status))
-      ) {
-        return;
-      }
+      // While more work is queued or running in the child, the answer is not final yet.
+      if (child.runs.some((run) => run.ordinal > ended.ordinal && LIVE.has(run.status))) return;
       // The parent's message this turn answers: this run's, or the one a continuation goes on from.
       const byOrdinal = child.runs
         .filter((run) => run.ordinal <= ended.ordinal)
@@ -66,7 +62,12 @@ const make = Effect.gen(function* () {
           break;
         }
         // The user took over the child, or another thread asked it: not the parent's turn.
-        if (message === undefined || message.creationSource !== "server") return;
+        if (
+          message === undefined ||
+          (message.creationSource !== "server" && message.creationSource !== "provider")
+        ) {
+          return;
+        }
       }
       if (origin === undefined) return;
       const parent = yield* projections.getThreadRecords(ThreadId.make(parentId), []);
@@ -79,7 +80,8 @@ const make = Effect.gen(function* () {
       const status = event.payload.status;
       const outcome =
         status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled";
-      const key = `${child.thread.id}:${origin.id}`;
+      // One card per settled turn: a later turn the app woke the child for brings a new answer.
+      const key = `${child.thread.id}:${ended.id}`;
       yield* engine.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`server:child-result:${key}`),

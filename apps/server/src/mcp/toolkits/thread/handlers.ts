@@ -1,5 +1,4 @@
 import {
-  parseThreadFolderPath,
   threadParentTagOf,
   planThreadDetachTagChanges,
   threadDrawnParentOf,
@@ -539,6 +538,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               "A delegated task is part of its parent's work. Fork it with t3_thread_transfer to go on as its own thread.",
           });
         }
+        // A sub-session's questions are the user's, so its parent may not lift it out to answer them.
+        if (caller !== undefined && threadParentTagOf(thread.tags) === caller.id) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Only the user makes their sub-session independent of you.",
+          });
+        }
         if (threadDrawnParentOf(thread) === null) {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -689,8 +695,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     : "The user did not allow this change to the folder's context.",
               );
             }
+            // The person may have taken minutes: apply the edit to the layout as it is now.
+            base = (yield* settings.getSettings.pipe(Effect.mapError(unavailable))).sidebarFolders;
             if (answer === "acceptedAlways") {
-              base = setSidebarFolderAgentContextEdits(layout, target, true);
+              base = setSidebarFolderAgentContextEdits(base, target, true);
             }
           }
           next = setSidebarFolderContext(base, target, text === "" ? null : text, by);
@@ -706,15 +714,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             yield* required(input.to, "to"),
             otherThreadFolders(known, from),
           );
-          // Every folder renamed along must still parse: four levels deep at most.
+          // A folder moved under one where agents may write context would skip the user's say.
           if (
-            known.some((candidate) => {
-              const moved = renameThreadFolderPath(candidate, from, to);
-              return moved !== null && parseThreadFolderPath(moved) === null;
-            })
+            sidebarFolderAllowsAgentContext(layout, to) &&
+            !sidebarFolderAllowsAgentContext(layout, from)
           ) {
             return yield* refuse(
-              "That would put a folder deeper than four levels or over the length limit.",
+              "Agents may change the context there without asking; ask the user to move this folder.",
             );
           }
           if (to === from || to.startsWith(`${from}/`)) {

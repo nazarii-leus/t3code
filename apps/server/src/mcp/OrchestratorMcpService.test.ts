@@ -4632,27 +4632,36 @@ describe("OrchestratorMcpService thread stop", () => {
   );
 });
 
-describe("agentMessagesSinceUser", () => {
-  it("counts one thread's agent messages since the user last wrote, not app cards", () => {
+describe("agentExchangeSinceUser", () => {
+  it("counts two threads' messages to each other since the user last wrote in either", () => {
     const lead = ThreadId.make("lead");
-    const message = (createdBy: string, senderThreadId?: ThreadId) => ({
+    const worker = ThreadId.make("worker");
+    const message = (minute: number, createdBy: string, senderThreadId?: ThreadId) => ({
       role: "user",
       createdBy,
+      createdAt: DateTime.makeUnsafe(`2026-12-10T00:${String(minute).padStart(2, "0")}:00Z`),
       ...(senderThreadId === undefined ? {} : { senderThreadId }),
     });
+    const intoWorker = [
+      message(1, "agent", lead),
+      message(3, "agent", lead),
+      message(5, "agent", lead),
+    ];
+    const intoLead = [
+      message(2, "agent", worker),
+      message(4, "user"),
+      message(6, "agent", worker),
+      // An app card has no sender and never counts.
+      message(7, "agent"),
+    ];
+    // The user wrote in the lead at minute 4: only minutes 5 and 6 count, from both sides.
     assert.equal(
-      OrchestratorMcpService.agentMessagesSinceUser(
-        [
-          message("agent", lead),
-          message("user"),
-          message("agent", lead),
-          message("agent"),
-          message("agent", ThreadId.make("other")),
-          message("agent", lead),
-        ],
-        lead,
-      ),
+      OrchestratorMcpService.agentExchangeSinceUser(intoLead, intoWorker, lead, worker),
       2,
+    );
+    assert.equal(
+      OrchestratorMcpService.agentExchangeSinceUser(intoLead.slice(0, 1), intoWorker, lead, worker),
+      4,
     );
   });
 });

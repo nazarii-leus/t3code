@@ -159,8 +159,35 @@ it.effect("waits past a restart for the turn that goes on, and answers the paren
     yield* ended("r2", "completed");
     expect(dispatched).toEqual([
       expect.objectContaining({
-        commandId: "server:child-result:child:r1",
+        commandId: "server:child-result:child:r2",
         text: expect.stringContaining("Codeword HERON."),
+      }),
+    ]);
+  }),
+);
+
+it.effect("sends a later answer the app woke the child for, as its own card", () =>
+  Effect.gen(function* () {
+    const wake: Message = {
+      id: "m2",
+      role: "user",
+      runId: "r2",
+      text: "A grandchild finished.",
+      createdBy: "agent",
+      creationSource: "server",
+    };
+    const { dispatched, ended } = harness(
+      [
+        { id: "r1", ordinal: 1, status: "completed", userMessageId: "m1" },
+        { id: "r2", ordinal: 2, status: "completed", userMessageId: "m2" },
+      ],
+      [fromLead("m1", "r1"), answer("r1", "Started a helper."), wake, answer("r2", "All done.")],
+    );
+    yield* ended("r2", "completed");
+    expect(dispatched).toEqual([
+      expect.objectContaining({
+        commandId: "server:child-result:child:r2",
+        text: expect.stringContaining("All done."),
       }),
     ]);
   }),

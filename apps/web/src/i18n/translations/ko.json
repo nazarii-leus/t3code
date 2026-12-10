@@ -21409,14 +21409,16 @@
   "fd14ee0f353986a9": "이동할 위치",
   "aba9d2a430a66a06": "최상위",
   "d4859ce376ecbafd": "폴더 제거…",
-  "4f7175b2c6089a12": ["\"", ["folder"], "\" 폴더를 제거할까요? 스레드는 폴더 없이 남습니다."],
-  "72e6d48a0bd94597": [
+  "b09abd9cdd4de571": "Its threads stay, without a folder.",
+  "37ff6837f28236c7": ["Its threads move up to \"", ["folder"], "\"."],
+  "015dacee7517a858": [
     "Remove folder \"",
     ["folder"],
-    "\"? Its threads move up to \"",
-    ["top"],
-    "\"."
+    "\"? ",
+    ["where"],
+    " Its project and context settings go too."
   ],
+  "39c0b700c8adc1df": ["Remove folder \"", ["folder"], "\"? ", ["where"]],
   "9e415f0ae5ad30e1": "제공자 업데이트가 중단되었습니다",
   "aed147971ae54e39": "복사하지 못했습니다",
   "6f1987ad33d55517": [["label"], " 채도 및 밝기"],

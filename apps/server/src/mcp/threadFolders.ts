@@ -43,7 +43,8 @@ export const resolveThreadFolder = (
     ? Effect.fail(
         new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: "A folder is `Top` or `Top/Sub`, with at most 60 characters in each part.",
+          message:
+            "A folder is `Top`, `Top/Sub` and so on, up to four levels, with at most 60 characters in each part.",
         }),
       )
     : Effect.succeed(matchKnownThreadFolder(parsed.path, known));
@@ -90,9 +91,9 @@ export const setThreadFolder = Effect.fn("ThreadFolders.setFolder")(function* (
 
 /**
  * Renames `from` to `to` (merging into an existing folder) or removes a folder, for every thread
- * of this machine under it, settled ones too, then saves the layout. Removing a subfolder moves
- * its threads up to its top folder; removing a top folder takes them out of folders. Returns the
- * layout saved and, for a removal, the entries it dropped, so a caller can put them back.
+ * of this machine under it, settled ones too, then saves the layout. Removing a folder moves its
+ * threads up to the folder that holds it, or out of folders for a top folder. Returns the layout
+ * saved and, for a removal, the entries it dropped, so a caller can put them back.
  */
 export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
   threads: Threads,
@@ -100,14 +101,30 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
     | { readonly action: "rename"; readonly from: string; readonly to: string }
     | { readonly action: "remove"; readonly path: string },
 ) {
-  const { layout, shells } = yield* readThreadFolders(threads);
+  const { layout, shells, known } = yield* readThreadFolders(threads);
   const target = edit.action === "rename" ? edit.from : edit.path;
-  const parent = target.includes("/") ? target.slice(0, target.indexOf("/")) : null;
+  if (edit.action === "rename") {
+    const refuse = (message: string) =>
+      Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message }));
+    if (edit.to === edit.from || edit.to.startsWith(`${edit.from}/`)) {
+      return yield* refuse("A folder moves to a different folder outside itself.");
+    }
+    // Checked before any thread moves, so a rename is all or nothing.
+    if (
+      known.some((path) => {
+        const moved = renameThreadFolderPath(path, edit.from, edit.to);
+        return moved !== null && parseThreadFolderPath(moved) === null;
+      })
+    ) {
+      return yield* refuse(
+        "That would put a folder deeper than four levels or over the length limit.",
+      );
+    }
+  }
+  // A removed folder's threads go up to the folder that holds it, or out of folders.
+  const up = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : null;
   const destination = (folder: string): string | null =>
-    edit.action === "rename"
-      ? renameThreadFolderPath(folder, edit.from, edit.to)
-      : // A removed subfolder's threads go up to its top folder, the folder they were filed under.
-        parent;
+    edit.action === "rename" ? renameThreadFolderPath(folder, edit.from, edit.to) : up;
   yield* Effect.forEach(
     shells.filter((shell) => {
       const folder = threadFolderOf(shell.tags)?.path;

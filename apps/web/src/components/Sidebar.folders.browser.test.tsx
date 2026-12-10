@@ -652,6 +652,28 @@ describe("sidebar folders", () => {
     );
   });
 
+  it("makes a folder inside a subfolder from its menu", async () => {
+    const { stack, show, save } = setup({
+      threads: THREADS,
+      layout: [{ path: "Customers" }, { path: "Customers/PuL" }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using _screen = await renderSidebar();
+
+    show.mockResolvedValueOnce("new-subfolder");
+    await userEvent.click(page.getByRole("button", { name: "Actions for PuL" }));
+    const name = page.getByRole("textbox", { name: "Folder name" });
+    await expect.element(name).toBeVisible();
+    await userEvent.fill(name, "Migration");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith(
+        expect.arrayContaining([{ path: "Customers/PuL/Migration" }]),
+      ),
+    );
+  });
+
   it("edits a folder's context from its menu and revokes agents' standing permission", async () => {
     const { stack, show, save } = setup({
       threads: THREADS,

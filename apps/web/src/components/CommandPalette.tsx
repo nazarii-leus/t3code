@@ -624,7 +624,8 @@ function OpenCommandPaletteDialog(props: {
   };
   // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
   const threads = filterSearchableThreads(useVisibleThreadShells());
-  const folderLayout = usePrimarySettings((settings) => settings.sidebarFolders);
+  // Before the primary machine's settings load, there is no layout yet.
+  const folderLayout = usePrimarySettings((settings) => settings.sidebarFolders) ?? [];
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const activeThreadRefForSubagents = activeThread

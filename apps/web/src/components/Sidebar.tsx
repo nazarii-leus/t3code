@@ -4,6 +4,7 @@ import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
+  THREAD_FOLDER_MAX_DEPTH,
   threadDrawnParentOf,
   type EnvironmentId,
   type ScopedProjectRef,
@@ -5299,7 +5300,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onFolderKey={folderActions.runFolderAction}
                               />,
                             );
-                            if (row.depth === 0) items.push(newFolderHeading(row.path));
+                            if (row.path.split("/").length < THREAD_FOLDER_MAX_DEPTH) {
+                              items.push(newFolderHeading(row.path));
+                            }
                             if (row.empty && !row.collapsed) {
                               items.push(
                                 <li

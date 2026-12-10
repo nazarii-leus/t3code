@@ -924,7 +924,6 @@ export function useThreadActions() {
     return result;
   };
 
-  /** Files the thread in `folder` (`Top` or `Top/Sub`), or back under its project for null. */
   /** Makes a sub-session or fork an ordinary thread in its folder. */
   const detachThread = async (target: ScopedThreadRef) => {
     const permissionFailure = threadOperationFailure(target);
@@ -939,6 +938,7 @@ export function useThreadActions() {
       },
     });
   };
+  /** Files the thread in a sidebar folder (`Top`, `Top/Sub`, ...), or back under its project for null. */
   const moveThreadToFolder = async (
     target: ScopedThreadRef,
     folder: string | null,

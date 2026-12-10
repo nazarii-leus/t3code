@@ -145,7 +145,7 @@ export function useComposerMenuItems({
   // Folders live in the primary machine's settings, so only its chats can name them.
   const offersFolders =
     useAtomValue(primaryEnvironmentIdAtom) === environmentId && questionAttachmentTarget === null;
-  const folderLayout = usePrimarySettings((settings) => settings.sidebarFolders);
+  const folderLayout = usePrimarySettings((settings) => settings.sidebarFolders) ?? [];
   const mentionableEnvironments = environmentIdentities.map((identity) => ({
     ...identity,
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),

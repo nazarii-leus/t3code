@@ -364,7 +364,7 @@ export function useSidebarFolderActions(input: {
       const parsed = parseThreadFolderPath(path);
       if (parsed === null) return;
       if (action === "rename") {
-        startEdit({ kind: "rename", path }, parsed.sub ?? parsed.top);
+        startEdit({ kind: "rename", path }, path.split("/").at(-1) ?? path);
         return;
       }
       if (!input.layoutWritable) return;
@@ -490,20 +490,23 @@ export function useSidebarFolderActions(input: {
                     })),
                   },
                 ]
-            : [
-                {
-                  id: "move-to" as const,
-                  label: gt({ context: "move a subfolder to another folder" })`Move to`,
-                  children: [
-                    ...otherTops.map((top) => ({ id: `move-into:${top}` as const, label: top })),
-                    {
-                      id: "move-to-top" as const,
-                      label: gt`Top level`,
-                      separatorBefore: otherTops.length > 0,
-                    },
-                  ],
-                },
-              ]),
+            : // A folder below a subfolder keeps its place; drags and moves nest one level.
+              path.split("/").length > 2
+              ? []
+              : [
+                  {
+                    id: "move-to" as const,
+                    label: gt({ context: "move a subfolder to another folder" })`Move to`,
+                    children: [
+                      ...otherTops.map((top) => ({ id: `move-into:${top}` as const, label: top })),
+                      {
+                        id: "move-to-top" as const,
+                        label: gt`Top level`,
+                        separatorBefore: otherTops.length > 0,
+                      },
+                    ],
+                  },
+                ]),
           { id: "remove", label: gt`Remove folder…`, destructive: true, separatorBefore: true },
         ];
         const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
@@ -559,20 +562,30 @@ export function useSidebarFolderActions(input: {
           }
           case "remove": {
             const count = sessionCount(path);
-            const top = path.includes("/") ? path.slice(0, path.indexOf("/")) : null;
+            // A removed folder's threads go up to the folder that holds it.
+            const up = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : null;
+            const settings = input.layout.some(
+              (entry) =>
+                renameThreadFolderPath(entry.path, path, path) !== null &&
+                (entry.context !== undefined || entry.project !== undefined),
+            );
+            const where =
+              up === null
+                ? gt`Its threads stay, without a folder.`
+                : gt`Its threads move up to "${{ folder: up }}".`;
             if (
-              count > 0 &&
+              (count > 0 || settings) &&
               !(await api.dialogs.confirm(
-                top === null
-                  ? gt`Remove folder "${{ folder: path }}"? Its threads stay, without a folder.`
-                  : gt`Remove folder "${{ folder: path }}"? Its threads move up to "${{ top }}".`,
+                settings
+                  ? gt`Remove folder "${{ folder: path }}"? ${{ where }} Its project and context settings go too.`
+                  : gt`Remove folder "${{ folder: path }}"? ${{ where }}`,
               ))
             ) {
               return;
             }
             const onPrimary = await input.editFolderOnPrimary({ action: "remove", path });
             await retag(
-              (current) => (renameThreadFolderPath(current, path, path) === null ? undefined : top),
+              (current) => (renameThreadFolderPath(current, path, path) === null ? undefined : up),
               onPrimary,
             );
             if (!onPrimary && input.layoutWritable) {

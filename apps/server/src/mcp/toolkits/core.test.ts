@@ -481,10 +481,16 @@ it.effect("moves a thread with the threads listed under it, and makes a child in
       ["task", "in:Team"],
     ]);
     dispatched.length = 0;
-    yield* organize({ action: "detach", threadId: "child" });
+    // The parent may not lift its own sub-session out: that sub-session's questions are the user's.
+    expect(declaredFailure(yield* organize({ action: "detach", threadId: "child" }))).toMatchObject(
+      {
+        code: "invalid_request",
+      },
+    );
+    yield* organize({ action: "detach", threadId: "grandchild" });
     yield* organize({ action: "detach", threadId: "fork" });
     expect(dispatched.map(({ threadId: id, tag, tagged }) => [id, tag, tagged])).toEqual([
-      ["child", "parent:mcp-core-thread", false],
+      ["grandchild", "parent:child", false],
       ["fork", "parent:none", true],
     ]);
     expect(declaredFailure(yield* organize({ action: "detach", threadId: "task" }))).toMatchObject({
@@ -703,6 +709,13 @@ it.effect("removes a subfolder by moving its threads up, and returns what it rem
     expect(dispatched.map(({ threadId, tag, tagged }) => [threadId, tag, tagged])).toEqual([
       ["team", "in:Team", false],
     ]);
+    // Below a subfolder, the threads go up one level, to the folder that held it.
+    dispatched.length = 0;
+    yield* remove("Customers/Acme/Logs");
+    expect(dispatched.map(({ threadId, tag, tagged }) => [threadId, tag, tagged])).toEqual([
+      ["logs", "in:Customers/Acme", true],
+      ["logs", "in:Customers/Acme/Logs", false],
+    ]);
   }).pipe(
     Effect.provide(
       layerThreadToolkitWithoutSettings.pipe(
@@ -718,7 +731,11 @@ it.effect("removes a subfolder by moving its threads up, and returns what it rem
             getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
             getShellSnapshot: () =>
               Effect.succeed({
-                threads: [shell("pul", ["in:Customers/PuL"]), shell("team", ["in:Team"])],
+                threads: [
+                  shell("pul", ["in:Customers/PuL"]),
+                  shell("team", ["in:Team"]),
+                  shell("logs", ["in:Customers/Acme/Logs"]),
+                ],
               } as never),
             dispatch: (command) => {
               dispatched.push(command as never);
@@ -765,6 +782,10 @@ it.effect("sets a folder's context where the user allowed agents, and asks elsew
     expect(
       declaredFailure(yield* folder({ action: "set_context", path: "Team", context: "Ours." })),
     ).toMatchObject({ code: "invalid_request", message: expect.stringContaining("cannot ask") });
+    // Nor may it move a folder under one where agents write context without asking.
+    expect(
+      declaredFailure(yield* folder({ action: "rename", path: "Team", to: "Customers/Team" })),
+    ).toMatchObject({ code: "invalid_request", message: expect.stringContaining("ask the user") });
   }).pipe(
     Effect.provide(
       layerThreadToolkitWithoutSettings.pipe(

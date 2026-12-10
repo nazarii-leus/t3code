@@ -22648,18 +22648,16 @@
   "fd14ee0f353986a9": "Déplacer vers",
   "aba9d2a430a66a06": "Premier niveau",
   "d4859ce376ecbafd": "Supprimer le dossier…",
-  "4f7175b2c6089a12": [
-    "Supprimer le dossier « ",
-    ["folder"],
-    " » ? Ses fils restent, sans dossier."
-  ],
-  "72e6d48a0bd94597": [
+  "b09abd9cdd4de571": "Its threads stay, without a folder.",
+  "37ff6837f28236c7": ["Its threads move up to \"", ["folder"], "\"."],
+  "015dacee7517a858": [
     "Remove folder \"",
     ["folder"],
-    "\"? Its threads move up to \"",
-    ["top"],
-    "\"."
+    "\"? ",
+    ["where"],
+    " Its project and context settings go too."
   ],
+  "39c0b700c8adc1df": ["Remove folder \"", ["folder"], "\"? ", ["where"]],
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
   "aed147971ae54e39": "Échec de la copie",
   "6f1987ad33d55517": ["Saturation et luminosité de ", ["label"]],
