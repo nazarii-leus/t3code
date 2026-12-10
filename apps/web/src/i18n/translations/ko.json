@@ -21405,6 +21405,7 @@
     "\" go."
   ],
   "f178f36fdc2829e0": ["Merge folder \"", ["folder"], "\" into \"", ["target"], "\"?"],
+  "871cc07f54260241": ["Merged \"", ["folder"], "\" into \"", ["target"], "\""],
   "64f5846905c43492": "폴더 이름이 적용되지 않았습니다",
   "f03d9bc98b46ef26": "A name has 1 to 60 characters, and folders go four levels deep.",
   "c1e7f48e64f68bc4": [["folder"], "(으)로 이동"],
@@ -21439,6 +21440,7 @@
     " Its project and context settings go too."
   ],
   "39c0b700c8adc1df": ["Remove folder \"", ["folder"], "\"? ", ["where"]],
+  "dbe70a3ff2f9080e": ["Removed folder \"", ["folder"], "\""],
   "9e415f0ae5ad30e1": "제공자 업데이트가 중단되었습니다",
   "aed147971ae54e39": "복사하지 못했습니다",
   "6f1987ad33d55517": [["label"], " 채도 및 밝기"],

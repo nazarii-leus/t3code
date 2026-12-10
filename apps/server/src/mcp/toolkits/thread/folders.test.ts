@@ -24,6 +24,7 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import { editThreadFolder } from "../../threadFolders.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -135,7 +136,7 @@ const machine = (input: {
     ),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(NodeCrypto.layer),
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) => Effect.sync(() => find(id)),
         getProjectThreadRecords: ({ threadId }) =>
@@ -382,4 +383,29 @@ it.effect("says why a thread cannot move to another project", () => {
       refused: "Finish or stop the thread's current work before moving it.",
     });
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("says what a merge dropped and which threads it moved, so the app can undo it", () => {
+  const { layer } = machine({
+    threads: [
+      { id: "one", tags: ["in:A"] },
+      { id: "two", tags: ["in:A/Sub"], archived: true },
+      { id: "three", tags: ["in:B"] },
+    ],
+    folders: [
+      { path: "A", context: "Old name." },
+      { path: "A/Sub" },
+      { path: "B", context: "Kept." },
+    ],
+  });
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const merged = yield* editThreadFolder(threads, { action: "rename", from: "A", to: "B" });
+    expect(merged.removed).toEqual([{ path: "A", context: "Old name." }]);
+    expect(merged.moved).toEqual([
+      { threadId: "one", from: "A" },
+      { threadId: "two", from: "A/Sub" },
+    ]);
+    expect(merged.layout).toEqual([{ path: "B/Sub" }, { path: "B", context: "Kept." }]);
+  }).pipe(Effect.provide(Layer.merge(layer, NodeCrypto.layer)));
 });

@@ -25,6 +25,7 @@ import {
   setSidebarFolderSort,
   upsertSidebarFolder,
   type ScopedThreadRef,
+  type ThreadId,
   type SidebarFolderEntry,
   type SidebarFolderSort,
   threadFolderOf,
@@ -72,6 +73,13 @@ type FolderMenuId =
   | "context"
   | "agent-context-off";
 
+/** What the primary did: the layout it saved, the settings it dropped, the threads it moved. */
+export interface SidebarFolderEdited {
+  readonly layout: ReadonlyArray<SidebarFolderEntry>;
+  readonly removed: ReadonlyArray<SidebarFolderEntry>;
+  readonly moved: ReadonlyArray<{ readonly threadId: ThreadId; readonly from: string }>;
+}
+
 export type SidebarFolderEdit =
   | { readonly action: "rename"; readonly from: string; readonly to: string }
   | { readonly action: "remove"; readonly path: string };
@@ -115,9 +123,7 @@ export function useSidebarFolderActions(input: {
    */
   readonly editFolderOnPrimary: (
     edit: SidebarFolderEdit,
-  ) => Promise<
-    { readonly layout: ReadonlyArray<SidebarFolderEntry> } | { readonly refused: string | null }
-  >;
+  ) => Promise<SidebarFolderEdited | { readonly refused: string | null }>;
   readonly primaryEnvironmentId: EnvironmentId | null;
   /** The projects a folder can name for its new threads. */
   readonly projects: ReadonlyArray<{ readonly id: string; readonly title: string }>;
@@ -268,7 +274,38 @@ export function useSidebarFolderActions(input: {
     retagDraftFolders((path) => moved(path, up));
     moveFolderFolds((path) => moved(path, null));
     await retagOthers((path) => moved(path, up));
-    return result.layout;
+    return result;
+  };
+
+  // A removal or merge can be taken back: the dropped settings return, the threads go home.
+  const offerUndo = (title: string, edited: SidebarFolderEdited) => {
+    if (input.primaryEnvironmentId === null) return;
+    if (edited.removed.length === 0 && edited.moved.length === 0) return;
+    const environmentId = input.primaryEnvironmentId;
+    const undo = async () => {
+      if (edited.removed.length > 0) {
+        input.editLayout((layout) => [
+          ...layout.map(
+            (entry) => edited.removed.find((dropped) => dropped.path === entry.path) ?? entry,
+          ),
+          ...edited.removed.filter(
+            (dropped) => !layout.some((entry) => entry.path === dropped.path),
+          ),
+        ]);
+      }
+      await runMoves(
+        edited.moved.map(({ threadId, from }) => ({
+          ref: scopeThreadRef(environmentId, threadId),
+          folder: from,
+        })),
+        false,
+      );
+    };
+    toastManager.add({
+      type: "success",
+      title,
+      actionProps: { children: gt`Undo`, onClick: () => void undo() },
+    });
   };
 
   // A rename onto an existing folder merges them, where only one project and context can stay.
@@ -292,7 +329,10 @@ export function useSidebarFolderActions(input: {
     ) {
       return;
     }
-    await editFolder({ action: "rename", from, to });
+    const edited = await editFolder({ action: "rename", from, to });
+    if (merges && edited !== null) {
+      offerUndo(gt`Merged "${{ folder: from }}" into "${{ target: to }}"`, edited);
+    }
   };
 
   const refuseName = () =>
@@ -416,8 +456,8 @@ export function useSidebarFolderActions(input: {
       // The saved layout comes back with the rename; the app's copy may still be the old one.
       const renamed = await editFolder({ action: "rename", ...rename });
       if (renamed === null) return;
-      const arranged = plan.arrange(renamed);
-      if (arranged !== renamed && input.layoutWritable) input.saveLayout(arranged);
+      const arranged = plan.arrange(renamed.layout);
+      if (arranged !== renamed.layout && input.layoutWritable) input.saveLayout(arranged);
     })();
     return true;
   };
@@ -709,7 +749,8 @@ export function useSidebarFolderActions(input: {
             ) {
               return;
             }
-            await editFolder({ action: "remove", path });
+            const edited = await editFolder({ action: "remove", path });
+            if (edited !== null) offerUndo(gt`Removed folder "${{ folder: path }}"`, edited);
             return;
           }
         }

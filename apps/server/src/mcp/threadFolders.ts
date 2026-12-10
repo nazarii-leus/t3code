@@ -100,10 +100,9 @@ export const setThreadFolder = Effect.fn("ThreadFolders.setFolder")(function* (
 });
 
 /**
- * Renames `from` to `to` (merging into an existing folder) or removes a folder, for every thread
- * of this machine under it, settled and archived ones too, then saves the layout. Removing a folder moves its
- * threads up to the folder that holds it, or out of folders for a top folder. Returns the layout
- * saved and, for a removal, the entries it dropped, so a caller can put them back.
+ * Renames (merging into an existing folder) or removes a folder for every thread of this machine,
+ * archived ones too, then saves the layout; a removed folder's threads go up one level. Returns
+ * the layout, the settings it dropped and the threads it moved from where, so it can be undone.
  */
 export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
   threads: Threads,
@@ -138,13 +137,19 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
   const up = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : null;
   const destination = (folder: string): string | null =>
     edit.action === "rename" ? renameThreadFolderPath(folder, edit.from, edit.to) : up;
+  const moved: Array<{ readonly threadId: ThreadId; readonly from: string }> = [];
   const moveThreads = (candidates: ReadonlyArray<OrchestrationV2ThreadShell>) =>
     Effect.forEach(
       candidates.filter((shell) => {
         const folder = threadFolderOf(shell.tags)?.path;
         return folder !== undefined && renameThreadFolderPath(folder, target, target) !== null;
       }),
-      (shell) => setThreadFolder(threads, shell, destination(threadFolderOf(shell.tags)!.path)),
+      (shell) => {
+        const from = threadFolderOf(shell.tags)!.path;
+        return setThreadFolder(threads, shell, destination(from)).pipe(
+          Effect.tap(() => Effect.sync(() => moved.push({ threadId: shell.id, from }))),
+        );
+      },
       { discard: true },
     );
   yield* moveThreads([...shells, ...archived]);
@@ -154,6 +159,11 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
   const saved = (yield* settings
     .updateSidebarFolders((layout) => {
       if (edit.action === "rename") {
+        const paths = new Set(layout.map((entry) => entry.path));
+        removed = layout.filter((entry) => {
+          const renamed = renameThreadFolderPath(entry.path, edit.from, edit.to);
+          return renamed !== null && paths.has(renamed);
+        });
         return renameSidebarFolder(upsertSidebarFolder(layout, edit.from), edit.from, edit.to);
       }
       removed = layout.filter(
@@ -170,5 +180,5 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
       (shell) => threadFolderOf(shell.tags)?.path !== threadFolderOf(before.get(shell.id))?.path,
     ),
   );
-  return { layout: saved, removed };
+  return { layout: saved, removed, moved };
 });

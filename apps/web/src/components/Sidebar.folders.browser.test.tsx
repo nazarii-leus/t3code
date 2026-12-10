@@ -695,13 +695,20 @@ describe("sidebar folders", () => {
   /** Stands in for the server's folder edit: renames on the given layout, or refuses. */
   const answerFolderEdits = (
     stack: DisposableStack,
-    answer: (input: unknown) => ReadonlyArray<SidebarFolderEntry> | Error,
+    answer: (input: unknown) =>
+      | ReadonlyArray<SidebarFolderEntry>
+      | {
+          readonly layout: ReadonlyArray<SidebarFolderEntry>;
+          readonly removed: ReadonlyArray<SidebarFolderEntry>;
+          readonly moved: ReadonlyArray<{ readonly threadId: string; readonly from: string }>;
+        }
+      | Error,
   ) => {
     const edits = vi.fn(async (request: { readonly input: unknown }) => {
       const result = answer(request.input);
       return result instanceof Error
         ? AsyncResult.failure(Cause.fail(result))
-        : AsyncResult.success({ layout: result, removed: [] });
+        : AsyncResult.success(Array.isArray(result) ? { layout: result, removed: [] } : result);
     });
     vi.mocked(useAtomCommand).mockImplementation(((
       command: unknown,
@@ -974,6 +981,44 @@ describe("sidebar folders", () => {
       ),
     );
     expect(moveThreadToFolder).not.toHaveBeenCalled();
+  });
+
+  it("removes a folder through the server and takes it back with Undo", async () => {
+    const { stack, show, save, moveThreadToFolder } = setup({
+      threads: THREADS,
+      layout: [{ path: "Team", context: "Us." }],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    answerFolderEdits(stack, () => ({
+      layout: [],
+      removed: [{ path: "Team", context: "Us." }],
+      moved: [{ threadId: "thread-1", from: "Team" }],
+    }));
+    const confirm = vi.fn().mockResolvedValue(true);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show },
+      dialogs: { confirm },
+    } as unknown as LocalApi);
+    await using _screen = await renderSidebar();
+    using toast = vi.spyOn(toastManager, "add");
+
+    show.mockResolvedValueOnce("remove");
+    await userEvent.click(page.getByRole("button", { name: "Actions for Team" }));
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Removed folder "Team"' }),
+      ),
+    );
+    const undo = toast.mock.calls.at(-1)![0].actionProps as { onClick: () => void };
+    undo.onClick();
+    await vi.waitFor(() => expect(moveThreadToFolder).toHaveBeenCalledOnce());
+    expect(moveThreadToFolder).toHaveBeenCalledWith(
+      { environmentId: ENV, threadId: "thread-1" },
+      "Team",
+      { undoable: false },
+    );
+    expect(save).toHaveBeenCalledWith([{ path: "Team", context: "Us." }]);
   });
 
   it("edits a folder's context from its menu and revokes agents' standing permission", async () => {

@@ -1955,9 +1955,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projects: folderProjectChoices,
     editFolderOnPrimary: async (edit) => {
       // Without a primary machine there is no saved layout: folders are what threads name.
-      if (primaryEnvironmentId === null) return { layout: [] };
+      if (primaryEnvironmentId === null) return { layout: [], removed: [], moved: [] };
       const result = await editSidebarFolder({ environmentId: primaryEnvironmentId, input: edit });
-      if (result._tag === "Success") return { layout: result.value.layout };
+      if (result._tag === "Success") {
+        return {
+          layout: result.value.layout,
+          removed: result.value.removed,
+          moved: result.value.moved ?? [],
+        };
+      }
       return {
         refused: isAtomCommandInterrupted(result)
           ? null

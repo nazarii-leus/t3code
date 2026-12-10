@@ -1277,7 +1277,12 @@ const WsServerEditSidebarFolderRpc = Rpc.make(WS_METHODS.serverEditSidebarFolder
   ]),
   success: Schema.Struct({
     layout: Schema.Array(SidebarFolderEntry),
+    /** Settings it dropped: a removed folder's, or those a merge replaced. */
     removed: Schema.Array(SidebarFolderEntry),
+    /** The threads it moved and the folder each was in, to put them back. */
+    moved: Schema.optional(
+      Schema.Array(Schema.Struct({ threadId: ThreadId, from: Schema.String })),
+    ),
   }),
   error: Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]),
 });

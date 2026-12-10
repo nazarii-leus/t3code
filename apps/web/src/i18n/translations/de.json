@@ -22625,6 +22625,7 @@
     "\" go."
   ],
   "f178f36fdc2829e0": ["Merge folder \"", ["folder"], "\" into \"", ["target"], "\"?"],
+  "871cc07f54260241": ["Merged \"", ["folder"], "\" into \"", ["target"], "\""],
   "64f5846905c43492": "Ordnername nicht übernommen",
   "f03d9bc98b46ef26": "A name has 1 to 60 characters, and folders go four levels deep.",
   "c1e7f48e64f68bc4": ["In ", ["folder"], " verschieben"],
@@ -22659,6 +22660,7 @@
     " Its project and context settings go too."
   ],
   "39c0b700c8adc1df": ["Remove folder \"", ["folder"], "\"? ", ["where"]],
+  "dbe70a3ff2f9080e": ["Removed folder \"", ["folder"], "\""],
   "9e415f0ae5ad30e1": "Anbieter-Update unterbrochen",
   "aed147971ae54e39": "Kopieren fehlgeschlagen",
   "6f1987ad33d55517": ["Sättigung und Helligkeit von ", ["label"]],
