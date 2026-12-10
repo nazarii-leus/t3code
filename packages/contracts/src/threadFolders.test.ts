@@ -2,6 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import {
+  drawnDescendantsInFolder,
+  effectiveThreadFolder,
+  subSessionParentOf,
   matchKnownThreadFolder,
   moveSidebarTopFolder,
   otherThreadFolders,
@@ -347,4 +350,67 @@ describe("resolveThreadPlacement", () => {
       "archived",
     ]);
   });
+});
+
+describe("a thread's folder and what moves with it", () => {
+  const thread = (id: string, tags: string[], relationship: string | null = null, parent = "") => ({
+    id,
+    tags,
+    lineage: { relationshipToParent: relationship, parentThreadId: parent || null },
+  });
+  const threads = [
+    thread("lead", ["in:Customers/Acme"]),
+    thread("child", ["parent:lead", "in:Customers/Acme"]),
+    thread("untagged", ["parent:lead"]),
+    thread("below-untagged", ["parent:untagged", "in:Customers/Acme"]),
+    thread("elsewhere", ["parent:lead", "in:Tasks"]),
+    thread("below-elsewhere", ["parent:elsewhere", "in:Customers/Acme"]),
+    thread("task", ["parent:lead", "in:Old"], "subagent", "child"),
+  ];
+  const find = (id: string) => threads.find((entry) => entry.id === id);
+
+  it("puts a child with no folder of its own where its parent is", () => {
+    expect(threads.map((entry) => effectiveThreadFolder(entry, find))).toEqual([
+      "Customers/Acme",
+      "Customers/Acme",
+      "Customers/Acme",
+      "Customers/Acme",
+      "Tasks",
+      "Customers/Acme",
+      "Customers/Acme",
+    ]);
+    // Its parent is not listed, or the threads name each other.
+    expect(effectiveThreadFolder(thread("orphan", ["parent:gone"]), find)).toBeNull();
+    const loop = [thread("a", ["parent:b"]), thread("b", ["parent:a"])];
+    expect(
+      effectiveThreadFolder(loop[0]!, (id) => loop.find((entry) => entry.id === id)),
+    ).toBeNull();
+  });
+
+  it("moves what is drawn under a thread in its folder, from any level", () => {
+    const moved = (root: string, folder: string | null) =>
+      drawnDescendantsInFolder(threads, root, folder).map((entry) => entry.id);
+    expect(moved("lead", "Customers/Acme")).toEqual(["child", "below-untagged", "task"]);
+    expect(moved("untagged", "Customers/Acme")).toEqual(["below-untagged"]);
+    expect(moved("elsewhere", "Tasks")).toEqual([]);
+    const loose = [thread("x", []), thread("y", ["parent:x"])];
+    expect(drawnDescendantsInFolder(loose, "x", null).map((entry) => entry.id)).toEqual(["y"]);
+  });
+
+  it("knows a sub-session from a task or fork that copied its tags", () => {
+    expect(subSessionParentOf(thread("child", ["parent:lead"]))).toBe("lead");
+    expect(subSessionParentOf(thread("task", ["parent:lead"], "subagent", "child"))).toBeNull();
+    expect(subSessionParentOf(thread("fork", ["parent:lead"], "fork", "child"))).toBeNull();
+    expect(subSessionParentOf(thread("free", ["parent:none"]))).toBeNull();
+  });
+});
+
+it("keeps the saved order of the folders below a renamed one, and drops a removed one's", () => {
+  const layout = [
+    { path: "A", sort: "manual" as const, order: ["/B/C", "/B", "t1", "/D"] },
+    { path: "A/B" },
+  ];
+  expect(renameSidebarFolder(layout, "A/B", "A/E")[0]?.order).toEqual(["/E/C", "/E", "t1", "/D"]);
+  expect(renameSidebarFolder(layout, "A/B", "F")[0]?.order).toEqual(["t1", "/D"]);
+  expect(removeSidebarFolder(layout, "A/B")[0]?.order).toEqual(["t1", "/D"]);
 });

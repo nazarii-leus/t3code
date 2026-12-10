@@ -82,6 +82,73 @@ export function threadDrawnParentOf(thread: {
     : threadParentTagOf(thread.tags);
 }
 
+/**
+ * The thread a sub-session belongs to, whose messages it answers; null for any other thread. A
+ * fork or delegated task of a sub-session copies its tags, and is no sub-session itself.
+ */
+export function subSessionParentOf(thread: {
+  readonly tags?: ReadonlyArray<string> | undefined;
+  readonly lineage: { readonly relationshipToParent: string | null };
+}): string | null {
+  return thread.lineage.relationshipToParent === "fork" ||
+    thread.lineage.relationshipToParent === "subagent"
+    ? null
+    : threadParentTagOf(thread.tags);
+}
+
+type FiledThread = Parameters<typeof threadDrawnParentOf>[0] & { readonly id: string };
+
+/**
+ * The folder a thread is in: its own, else that of the thread it is drawn under, so a child with
+ * no folder of its own is where its parent is. A delegated task is always where its parent is,
+ * whatever tags it copied. `find` gives the listed threads (not archived).
+ */
+export function effectiveThreadFolder(
+  thread: FiledThread,
+  find: (id: string) => FiledThread | null | undefined,
+): string | null {
+  const seen = new Set<string>();
+  let current: FiledThread | null | undefined = thread;
+  while (current != null && !seen.has(current.id)) {
+    seen.add(current.id);
+    const own = threadFolderOf(current.tags);
+    const parentId = threadDrawnParentOf(current);
+    const parent: FiledThread | null | undefined = parentId === null ? null : find(parentId);
+    const follows = own === null || current.lineage.relationshipToParent === "subagent";
+    if (!follows || parent == null) return own?.path ?? null;
+    current = parent;
+  }
+  return null;
+}
+
+/**
+ * The threads drawn under `rootId`, which is in `folder`, at any depth: they move when it moves.
+ * One filed elsewhere stays with what is under it; one with no folder of its own just follows,
+ * so it is named only when there is no folder to follow.
+ */
+export function drawnDescendantsInFolder<Thread extends FiledThread>(
+  threads: ReadonlyArray<Thread>,
+  rootId: string,
+  folder: string | null,
+): Thread[] {
+  const ids = new Set<string>([rootId]);
+  const found: Thread[] = [];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const thread of threads) {
+      const parent = threadDrawnParentOf(thread);
+      if (ids.has(thread.id) || parent === null || !ids.has(parent)) continue;
+      const own = threadFolderOf(thread.tags)?.path ?? null;
+      const task = thread.lineage.relationshipToParent === "subagent";
+      if (own !== null && own !== folder && !task) continue;
+      ids.add(thread.id);
+      if (own !== null || folder === null) found.push(thread);
+      grew = true;
+    }
+  }
+  return found;
+}
+
 /** What makes a listed child an ordinary thread: no `parent:` tag, and a fork marked independent. */
 export function planThreadDetachTagChanges(thread: {
   readonly tags?: ReadonlyArray<string> | undefined;
@@ -180,7 +247,7 @@ export const SidebarFolderEntry = Schema.Struct({
   path: Schema.String,
   icon: Schema.optionalKey(Schema.String),
   sort: Schema.optionalKey(SidebarFolderSort),
-  /** The project new chats in the folder start in; a subfolder without one uses its top folder's. */
+  /** The project new chats in the folder start in; one without it uses the nearest above. */
   project: Schema.optionalKey(Schema.String),
   /** Thread ids, or `/<name>` for a subfolder; read only with sort `manual`. */
   order: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -234,7 +301,7 @@ const updateEntry = (
 ): Layout =>
   upsertSidebarFolder(layout, path).map((entry) => (entry.path === path ? update(entry) : entry));
 
-/** Adds the folder (and its top folder) when missing. */
+/** Adds the folder, and the folders above it, when missing. */
 export function upsertSidebarFolder(layout: Layout, path: string): Layout {
   const parsed = parseThreadFolderPath(path);
   if (parsed === null) return layout;
@@ -247,10 +314,23 @@ export function upsertSidebarFolder(layout: Layout, path: string): Layout {
   return next;
 }
 
-const withoutOrderKey = (entry: SidebarFolderEntry, key: string): SidebarFolderEntry =>
-  entry.order === undefined || !entry.order.includes(key)
+/** A top folder's saved order after its subfolder `sub` was renamed to `to`, or left it (null). */
+const withRenamedOrderKey = (
+  entry: SidebarFolderEntry,
+  sub: string,
+  to: string | null,
+): SidebarFolderEntry =>
+  entry.order === undefined
     ? entry
-    : { ...entry, order: entry.order.filter((candidate) => candidate !== key) };
+    : {
+        ...entry,
+        order: entry.order.flatMap((key) => {
+          const renamed = key.startsWith("/")
+            ? renameThreadFolderPath(key.slice(1), sub, to ?? sub)
+            : null;
+          return renamed === null ? [key] : to === null ? [] : [`/${renamed}`];
+        }),
+      };
 
 /** Removes the folder, its subfolders, and its place in its parent's saved order. */
 export function removeSidebarFolder(layout: Layout, path: string): Layout {
@@ -259,7 +339,7 @@ export function removeSidebarFolder(layout: Layout, path: string): Layout {
     .filter((entry) => renameThreadFolderPath(entry.path, path, path) === null)
     .map((entry) =>
       parsed?.sub != null && entry.path === parsed.top
-        ? withoutOrderKey(entry, `/${parsed.sub}`)
+        ? withRenamedOrderKey(entry, parsed.sub, null)
         : entry,
     );
 }
@@ -275,15 +355,11 @@ export function renameSidebarFolder(layout: Layout, from: string, to: string): L
     return existing.has(renamed) ? [] : [{ ...entry, path: renamed }];
   });
   if (source?.sub == null) return moved;
-  return moved.map((entry) => {
-    if (entry.path !== source.top || entry.order === undefined) return entry;
-    return target?.sub != null && target.top === source.top
-      ? {
-          ...entry,
-          order: entry.order.map((key) => (key === `/${source.sub}` ? `/${target.sub}` : key)),
-        }
-      : withoutOrderKey(entry, `/${source.sub}`);
-  });
+  const { top, sub } = source;
+  const renamedSub = target !== null && target.top === top ? target.sub : null;
+  return moved.map((entry) =>
+    entry.path === top ? withRenamedOrderKey(entry, sub, renamedSub) : entry,
+  );
 }
 
 /** Saves every drawn top folder in order, with `path` moved before `beforePath` or last. */
