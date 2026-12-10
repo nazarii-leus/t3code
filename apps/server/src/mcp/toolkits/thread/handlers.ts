@@ -73,6 +73,7 @@ function queueEntry(
     queuedRunId: run.id,
     text: characters.slice(0, limit).join(""),
     truncated: characters.length > limit,
+    ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
   };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (

@@ -615,6 +615,12 @@ describe("withMessageSenderNote", () => {
     [thread, "Hi", '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
     [thread, " /git/review staged", " /git/review staged"],
     [thread, "$deploy ship it", "$deploy ship it"],
+    [thread, "/clear", "/clear"],
+    [
+      thread,
+      "/data/work/tasks/x is broken",
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n/data/work/tasks/x is broken',
+    ],
     [
       {
         createdBy: "agent",

@@ -735,7 +735,8 @@ export function isCompactionCommandMessage(message: CompactionMessageFields): bo
   );
 }
 
-const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
+// A slash command (`/name`, `/ns/name`, `/ns:name`) or a skill (`$name`); a longer path is text.
+const LEADING_COMMAND = /^\s*(?:\/[\w-]+(?:[/:][\w-]+)?(?=\s|$)|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
 
 /**
  * Who sent a message, in a line the model reads before its text, or the text unchanged when a

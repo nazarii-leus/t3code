@@ -107,6 +107,8 @@ const queueEntry = Schema.Struct({
   queuedRunId: RunId,
   text: Schema.String,
   truncated: Schema.Boolean,
+  /** The thread whose agent sent it; absent for the user's own messages. */
+  senderThreadId: Schema.optional(ThreadId),
 });
 const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
