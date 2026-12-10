@@ -5,16 +5,12 @@ import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
   THREAD_FOLDER_MAX_DEPTH,
-  childSessionDepth,
   subSessionParentOf,
-  DEFAULT_CHILD_SESSION_MAX_DEPTH,
   threadDrawnParentOf,
   type EnvironmentId,
   type ScopedProjectRef,
   placeSidebarFolderUnit,
   type SidebarFolderEntry,
-  threadFolderTag,
-  threadParentTag,
 } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
@@ -184,7 +180,7 @@ import {
   startNewThreadInFolder,
 } from "../lib/chatThreadActions";
 import { listedThreadFolder } from "../lib/threadFolderState";
-import { usePrimarySettings, useClientSettings } from "../hooks/useSettings";
+import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -232,6 +228,7 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { folderInset } from "./sidebar/folderInset";
+import { useStartChildSession } from "../hooks/useStartChildSession";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -1875,63 +1872,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pickProject: pickProjectFor,
     });
   });
-  const childSessionMaxDepth =
-    usePrimarySettings((settings) => settings.childSessionMaxDepth) ??
-    DEFAULT_CHILD_SESSION_MAX_DEPTH;
-  // Under its parent in the parent's folder: in that folder's project, as an agent's sub-session
-  // is, else the parent's; on the parent's branch and checkout where the project is the same.
-  const startSubSessionUnder = (thread: EnvironmentThreadShell) => {
-    // As the row menu: a delegated task is the helper of the thread it works for.
-    if (thread.lineage.relationshipToParent === "subagent") {
-      toastManager.add({
-        type: "warning",
-        title: gt`A delegated task cannot have child sessions`,
-        description: gt`Start one from the thread it works for.`,
-      });
-      return;
-    }
-    const asFiled = (shell: EnvironmentThreadShell) => ({
-      id: shell.id,
-      tags: shell.source.tags,
-      lineage: shell.lineage,
-    });
-    const depth =
-      childSessionDepth(asFiled(thread), (id) => {
-        const parent = anyThreadByKey.get(`${thread.environmentId}:${id}`);
-        return parent === undefined ? null : asFiled(parent);
-      }) + 1;
-    if (depth > childSessionMaxDepth) {
-      toastManager.add({
-        type: "warning",
-        title: gt`Child sessions go ${{ max: childSessionMaxDepth }} levels deep`,
-        description: gt`Forks and delegated tasks count as levels too. Change it in Settings, Labs, Child session depth.`,
-      });
-      return;
-    }
-    const folder = listedThreadFolder(thread);
-    const tags = [
-      threadParentTag(thread.id),
-      ...(folder === null ? [] : [threadFolderTag(folder)]),
-    ];
-    const parentRef = scopeProjectRef(thread.environmentId, thread.projectId);
-    const projectRef =
-      // A folder names projects of the primary machine; a sub-session stays on its parent's.
-      (folder === null || thread.environmentId !== primaryEnvironmentId
-        ? null
-        : folderProjectRef(folder)) ?? parentRef;
-    void handleNewThread(
-      projectRef,
-      projectRef.projectId === parentRef.projectId
-        ? {
-            branch: thread.branch,
-            worktreePath: thread.worktreePath,
-            envMode: thread.worktreePath ? "worktree" : "local",
-            startFromOrigin: false,
-            tags,
-          }
-        : { tags },
-    );
-  };
+  const startSubSessionUnder = useStartChildSession(handleNewThread);
   const childSessionsOf = (thread: EnvironmentThreadShell) =>
     listedThreads.filter(
       (candidate) =>

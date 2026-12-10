@@ -285,11 +285,12 @@ export const OrchestratorMcpThreadFolder = Schema.NullOr(Schema.String).annotate
 
 export const OrchestratorMcpThreadReply = Schema.Boolean.annotate({
   description:
-    "Get the receiver's final answer to this message back in your thread, once. Default: on for your own sub-session, off otherwise.",
+    "Get the receiver's final answer to this message back in your thread, once, when the turn that reads it ends; the receiver is told so. Default: on for your own child session, off otherwise.",
 });
 
 export const OrchestratorMcpThreadParent = Schema.Literal("self").annotate({
-  description: "List it under your thread in the sidebar, in your folder unless `folder` is set.",
+  description:
+    "Make it your child session: listed under you (in your folder unless `folder` is set), its final answers to your messages come back to you, and it counts toward the user's depth limit.",
 });
 
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
@@ -388,6 +389,8 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   titleContains: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   /** One sidebar folder (`Top` or `Top/Sub`) with its subfolders, across projects unless one is named. */
   folder: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  /** The child sessions of one thread (`self` for yours), across projects unless one is named. */
+  subSessionOf: Schema.optional(Schema.Union([Schema.Literal("self"), ThreadId])),
   settled: Schema.optional(Schema.Boolean),
   snoozed: Schema.optional(Schema.Boolean),
   includeSubagents: Schema.optional(Schema.Boolean),

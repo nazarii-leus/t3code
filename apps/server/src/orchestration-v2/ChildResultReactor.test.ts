@@ -220,7 +220,7 @@ it.effect(
           type: "message.dispatch",
           threadId: "lead",
           commandId: "server:child-result:child:r1",
-          text: '[T3 Code: sub-session "Codeword hunt" (child) finished the turn that read your message: completed.]\n\nCodeword HERON.',
+          text: '[T3 Code: child session "Codeword hunt" (child) finished the turn that read your message: completed.]\n\nCodeword HERON.',
           dispatchMode: { type: "queue_after_active" },
           creationSource: "server",
         }),
@@ -592,4 +592,24 @@ it.effect("sends a parent nothing for a message it sent with reply: false", () =
     yield* ended("r1", "completed");
     expect(dispatched).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "answers the parent and a thread that asked, when both messages were read in one turn",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
+      const { dispatched, asked, ended } = harness(
+        [run("r1", "completed")],
+        [fromLead("m1", "r1"), fromPeer("m2", "r1"), answer("r1", "Codeword HERON.")],
+        { stateDir },
+      );
+      yield* asked({ messageId: "m2", sender: "peer", reply: true });
+      yield* ended("r1", "completed");
+      expect(dispatched.map((command) => [command.commandId, command.threadId])).toEqual([
+        ["server:child-result:child:r1", "lead"],
+        ["server:child-result:child:r1:peer", "peer"],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

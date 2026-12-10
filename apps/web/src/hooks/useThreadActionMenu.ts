@@ -61,6 +61,7 @@ import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
+import { useStartChildSession } from "./useStartChildSession";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
@@ -110,6 +111,8 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const startChildSession = useStartChildSession(handleNewThread);
+  const foldersShown = useClientSettings((s) => s.boringSidebarEnabled);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -170,6 +173,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      canStartChildSession: foldersShown && thread.lineage.relationshipToParent !== "subagent",
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -219,6 +223,9 @@ export function useThreadActionMenu(input: {
         }
       };
       switch (action) {
+        case "new-sub-session":
+          startChildSession(thread);
+          return;
         case "group":
           openThreadGroupDialog({ kind: "add", threads: [thread] });
           return;

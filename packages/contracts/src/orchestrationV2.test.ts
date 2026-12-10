@@ -653,6 +653,15 @@ describe("withMessageSenderNote", () => {
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
   });
+
+  it("tells the receiver whether its answer goes back to the sending thread", () => {
+    expect(withMessageSenderNote(thread, "Hi", true)).toBe(
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user. Your final answer to it goes back to that thread on its own.]\n\nHi',
+    );
+    expect(withMessageSenderNote(thread, "Hi", false)).toContain(
+      "Your answer does not go back on its own; send one with t3_thread_send if it needs one.]",
+    );
+  });
 });
 
 describe("thread stream text-delta contract", () => {

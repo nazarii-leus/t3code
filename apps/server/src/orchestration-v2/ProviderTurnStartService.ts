@@ -24,6 +24,7 @@ import {
   RunId,
   RunAttemptId,
   NodeId,
+  subSessionParentOf,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -87,6 +88,7 @@ import {
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
+import { makeAnswerBackCheck } from "./ReplyRequests.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
@@ -431,6 +433,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const answerBack = yield* makeAnswerBackCheck;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -1466,6 +1469,7 @@ export const layer: Layer.Layer<
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
         }),
+        yield* answerBack(providerMessage, Effect.succeed(subSessionParentOf(projection.thread))),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =

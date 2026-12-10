@@ -397,6 +397,18 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
+      // A child session in its parent's project works in its parent's checkout, as one made by hand.
+      const parentCheckout =
+        input.parent === "self" &&
+        caller !== undefined &&
+        caller.projectId === projectId &&
+        caller.worktreePath !== null
+          ? {
+              type: "existing_worktree" as const,
+              worktreePath: caller.worktreePath,
+              ...(caller.branch === null ? {} : { branch: caller.branch }),
+            }
+          : undefined;
       const workspaceStrategy =
         project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
           ? {
@@ -406,7 +418,7 @@ const launchesThread = McpToolAccess.startsThreads(
                 input.workspaceStrategy.worktreePath,
               ),
             }
-          : input.workspaceStrategy;
+          : (input.workspaceStrategy ?? parentCheckout);
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;

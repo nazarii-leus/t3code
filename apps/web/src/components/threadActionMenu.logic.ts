@@ -183,7 +183,9 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Set where the sidebar has folders: the known folders and the thread's own. */
   readonly folders?: { readonly paths: ReadonlyArray<string>; readonly current: string | null };
-  /** A sub-session or fork listed under another thread, which "Make independent" lifts out. */
+  /** Outside the sidebar's row menu, which has `folders`: the thread may get a child session. */
+  readonly canStartChildSession?: boolean;
+  /** A child session or fork listed under another thread, which "Make independent" lifts out. */
   readonly canDetach?: boolean;
   /** A delegated task that has ended: a copy of it can go on as an ordinary session. */
   readonly canContinueAsSession?: boolean;
@@ -398,7 +400,16 @@ export function buildThreadActionMenuItems(
               ]
             : []),
         ]
-      : []),
+      : state.canStartChildSession
+        ? [
+            {
+              id: "new-sub-session" as const,
+              label: resolve(msg("New child session")),
+              icon: "corner-down-right",
+              ...detail(state.shortcuts?.newSubSession),
+            },
+          ]
+        : []),
     ...(state.canContinueAsSession
       ? [
           {

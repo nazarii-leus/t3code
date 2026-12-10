@@ -54,6 +54,28 @@ describe("threadPlaceNote", () => {
     );
   });
 
+  it("lists child sessions with what they do, and how to find the rest", () => {
+    const children = Array.from({ length: 12 }, (_, index) => ({
+      id: `child-${index}`,
+      title: `Child ${index}`,
+      waits: index === 0,
+      working: index === 1,
+    }));
+    const note = threadPlaceNote({
+      folder: null,
+      projectId: "acme",
+      layout,
+      tellNone: true,
+      projectOf,
+      parent: null,
+      children,
+    });
+    expect(note).toContain(
+      `"Child 0" (child-0, waits for the user's answer to its question; leave it to them), "Child 1" (child-1, working), "Child 2" (child-2),`,
+    );
+    expect(note).toContain(`and 2 more (t3_thread_list {"subSessionOf":"self"}).`);
+  });
+
   it("names a chosen project beside the folder's, says when a thread has no folder, and is silent without folders", () => {
     const chosen = threadPlaceNote({
       folder: "Customers/Acme",

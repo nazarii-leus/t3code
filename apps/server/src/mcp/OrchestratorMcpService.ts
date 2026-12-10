@@ -3908,8 +3908,26 @@ const make = Effect.gen(function* () {
       // A folder spans projects, so it lists every project unless one is named.
       const folderThreadIds =
         input.folder === undefined ? null : yield* threadsInFolder(input.folder, listFailure);
+      const childrenOf =
+        input.subSessionOf === "self" ? (parent?.thread.id ?? null) : input.subSessionOf;
+      if (input.subSessionOf === "self" && childrenOf === null) {
+        return yield* failure(
+          "invalid_request",
+          "subSessionOf: self needs a caller inside a T3 thread; pass a thread id.",
+        );
+      }
+      // Child sessions may be in other projects, as a folder's threads are.
+      const childThreadIds =
+        childrenOf === undefined || childrenOf === null
+          ? null
+          : new Set(
+              (yield* threadManagement.listActiveShellIndex().pipe(Effect.mapError(listFailure)))
+                .filter((entry) => subSessionParentOf(entry) === childrenOf)
+                .map((entry) => entry.id),
+            );
       const projectId =
-        input.allProjects || (folderThreadIds !== null && input.projectId === undefined)
+        input.allProjects ||
+        ((folderThreadIds !== null || childThreadIds !== null) && input.projectId === undefined)
           ? null
           : yield* resolveProjectTarget(
               parent,
@@ -3947,6 +3965,7 @@ const make = Effect.gen(function* () {
           : null;
       const candidates = projectThreads
         .filter((thread) => folderThreadIds === null || folderThreadIds.has(thread.id))
+        .filter((thread) => childThreadIds === null || childThreadIds.has(thread.id))
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
           (thread) =>

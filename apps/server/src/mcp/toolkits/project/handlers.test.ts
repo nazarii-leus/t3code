@@ -748,6 +748,54 @@ it.effect("a launch is placed by the one rule: named or caller's folder, then it
   }),
 );
 
+it.effect("a child session in its parent's project works in its parent's checkout", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const target = ProjectId.make("project:client-target");
+    const { dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      otherProjectIds: [ProjectId.make("project:home")],
+      callerThread: {
+        id: ThreadId.make("thread:lead"),
+        projectId: target,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:lead",
+        tags: [],
+        worktreePath: "/worktrees/lead",
+        branch: "lead-work",
+        lineage: { relationshipToParent: null, parentThreadId: null },
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const launch = (options: { readonly parent?: "self"; readonly projectId?: ProjectId }) =>
+      toolkit
+        .handle("t3_thread_launch", { title: "Work", ...options })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    yield* launch({ parent: "self" });
+    // An ordinary thread, or a child in another project, starts as before.
+    yield* launch({});
+    yield* launch({ parent: "self", projectId: ProjectId.make("project:home") });
+    expect(launched.map((input) => input.workspaceStrategy)).toEqual([
+      { type: "existing_worktree", worktreePath: "/worktrees/lead", branch: "lead-work" },
+      { type: "root" },
+      { type: "root" },
+    ]);
+  }),
+);
+
 it.effect("a launch retried with the same clientRequestId replays the first one", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];

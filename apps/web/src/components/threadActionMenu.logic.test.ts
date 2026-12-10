@@ -82,6 +82,14 @@ describe("buildThreadActionMenuItems", () => {
     expect(ids(false)).not.toContain("detach");
   });
 
+  it("offers New child session where the sidebar's folder items are not, as in the chat header", () => {
+    const ids = (canStartChildSession: boolean) =>
+      buildThreadActionMenuItems({ ...baseState, canStartChildSession }).map((item) => item.id);
+    expect(ids(true)).toContain("new-sub-session");
+    expect(ids(true)).not.toContain("move-to-folder");
+    expect(ids(false)).not.toContain("new-sub-session");
+  });
+
   it("offers a delegated task that ended to go on as a session", () => {
     const ids = (canContinueAsSession: boolean) =>
       buildThreadActionMenuItems({ ...baseState, canContinueAsSession }).map((item) => item.id);

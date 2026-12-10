@@ -7,6 +7,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  subSessionParentOf,
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
@@ -23,6 +24,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { makeAnswerBackCheck } from "./ReplyRequests.ts";
 
 const yieldToRuntime = Effect.yieldNow.pipe(
   Effect.andThen(
@@ -125,6 +127,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const answerBack = yield* makeAnswerBackCheck;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -452,6 +455,12 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          const answerGoesBack = yield* answerBack(
+            message,
+            projections
+              .getThreadShell(input.threadId)
+              .pipe(Effect.map((shell) => (shell === null ? null : subSessionParentOf(shell)))),
+          );
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -470,6 +479,7 @@ export const layer: Layer.Layer<
                     text: message.text,
                     records: message.context?.records ?? [],
                   }),
+                  answerGoesBack,
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

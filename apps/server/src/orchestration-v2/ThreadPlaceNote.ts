@@ -19,6 +19,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 const PLACE_NOTE_MAX_CHARS = 8_000;
 const CHILDREN_LISTED = 10;
+const WORKING: ReadonlySet<string> = new Set(["queued", "preparing", "starting", "running"]);
 /** The entry's id: the turn services key a note by it, and Claude resends it only when it changes. */
 export const PLACE_NOTE_ITEM_ID = "t3_place";
 
@@ -47,6 +48,7 @@ export function threadPlaceNote(input: {
     readonly id: string;
     readonly title: string;
     readonly waits: boolean;
+    readonly working?: boolean;
   }>;
 }): string | null {
   const { folder } = input;
@@ -80,11 +82,11 @@ export function threadPlaceNote(input: {
       `Your child sessions, whose answers to your messages come back to you: ${shown
         .map(
           (child) =>
-            `${JSON.stringify(child.title)} (${child.id}${child.waits ? ", waits for the user's answer to its question; leave it to them" : ""})`,
+            `${JSON.stringify(child.title)} (${child.id}${child.waits ? ", waits for the user's answer to its question; leave it to them" : child.working ? ", working" : ""})`,
         )
         .join(
           ", ",
-        )}${children.length > shown.length ? `, and ${children.length - shown.length} more (t3_thread_list)` : ""}.`,
+        )}${children.length > shown.length ? `, and ${children.length - shown.length} more (t3_thread_list ${JSON.stringify({ subSessionOf: "self" })})` : ""}.`,
     );
   }
   const contexts = folder === null ? [] : sidebarFolderContexts(input.layout, folder);
@@ -195,6 +197,7 @@ export const layerOverAppNotes = Layer.effect(
                 id: child.id,
                 title: child.title,
                 waits: kind !== undefined && kind !== "auth_refresh",
+                working: WORKING.has(child.activityRunStatus ?? child.status),
               },
             ];
           }),

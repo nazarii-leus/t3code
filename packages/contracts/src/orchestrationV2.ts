@@ -754,13 +754,21 @@ export function withMessageSenderNote(
     readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
   },
   text: string,
+  /** Whether the receiver's final answer goes back to the sending thread on its own. */
+  answerGoesBack?: boolean,
 ): string {
   const agent = message.createdBy === "agent";
+  const answer =
+    answerGoesBack === true
+      ? " Your final answer to it goes back to that thread on its own."
+      : answerGoesBack === false
+        ? " Your answer does not go back on its own; send one with t3_thread_send if it needs one."
+        : "";
   const note =
     agent && message.linkedSender !== undefined
       ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
       : agent && message.senderThreadId !== undefined
-        ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
+        ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.${answer}]`
         : message.scheduledTaskId !== undefined
           ? `[T3 Code: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
           : agent && message.creationSource === "mcp"

@@ -76,18 +76,20 @@ const make = Effect.gen(function* () {
     if (ended === undefined) return null;
     // Who wants the answer of this turn: the sender that asked for it, else the parent unless it
     // declined. A message steered into a turn, or promoted to one, belongs to the turn that read it.
-    const requesterOf = (run: OrchestrationV2Run): string | null => {
-      for (const message of messages) {
-        if (message.role !== "user" || message.runId !== run.id) continue;
-        const request = replies.byMessage.get(message.id);
-        if (request?.reply === true) return request.sender;
-        if (request === undefined && parentId !== null && message.senderThreadId === parentId) {
-          return parentId;
-        }
-      }
-      return null;
-    };
-    const readsParent = (run: OrchestrationV2Run) => requesterOf(run) !== null;
+    // Several senders' messages read in one turn each get the answer.
+    const requestersOf = (run: OrchestrationV2Run): string[] => [
+      ...new Set(
+        messages.flatMap((message) => {
+          if (message.role !== "user" || message.runId !== run.id) return [];
+          const request = replies.byMessage.get(message.id);
+          if (request?.reply === true) return [request.sender];
+          return request === undefined && parentId !== null && message.senderThreadId === parentId
+            ? [parentId]
+            : [];
+        }),
+      ),
+    ];
+    const readsParent = (run: OrchestrationV2Run) => requestersOf(run).length > 0;
     // A pull request the child watches is its own business; other wakes go on with its work.
     const wokenByApp = (run: OrchestrationV2Run) => {
       const message = messages.find((entry) => entry.id === run.userMessageId);
@@ -126,54 +128,56 @@ const make = Effect.gen(function* () {
         (result.status === "failed" && result.restartContinuationOfRunId !== undefined);
       if (mayContinue && !decided) return result;
     }
-    const requester = requesterOf(work[0])!;
-    const parent = yield* projections.findThread(ThreadId.make(requester));
-    if (parent === null || parent.archivedAt !== null || parent.deletedAt !== null) return null;
     const answer =
       messages
         .filter((message) => message.role === "assistant" && message.runId === result.id)
         .at(-1)
         ?.text.trim() ?? "";
-    const kind = requester === parentId ? "sub-session" : "thread";
-    const name = `${kind} "${thread.title.replaceAll('"', "'")}" (${thread.id})`;
-    // Keyed by the turn that answered, so a replayed or later event never sends it twice.
-    const key = `${thread.id}:${result.id}`;
-    yield* engine.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`server:child-result:${key}`),
-      threadId: parent.id,
-      messageId: MessageId.make(`message:child-result:${key}`),
-      text: [
-        thread.deletedAt !== null && stopped
-          ? `[T3 Code: ${name} was deleted before it answered your message.]`
-          : cancelledBeforeStart(result)
-            ? `[T3 Code: your message to ${name} was taken off its queue before it was read.]`
-            : `[T3 Code: ${name} finished the turn that read your message: ${result.status}.]`,
-        ...(answer === ""
-          ? []
-          : [
-              "",
-              answer.length > RESULT_MAX_CHARS
-                ? `${answer.slice(0, RESULT_MAX_CHARS)}\n[Cut; read the rest with t3_thread_read.]`
-                : answer,
-            ]),
-      ].join("\n"),
-      notification: {
-        source: { kind: "subagent", childThreadId: thread.id },
-        outcome:
-          result.status === "completed"
-            ? "completed"
-            : result.status === "failed"
-              ? "failed"
-              : "cancelled",
-        summary:
-          requester === parentId ? `Result from ${thread.title}` : `Reply from ${thread.title}`,
-      },
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "agent",
-      creationSource: "server",
-    });
+    for (const [index, requester] of requestersOf(work[0]).entries()) {
+      const parent = yield* projections.findThread(ThreadId.make(requester));
+      if (parent === null || parent.archivedAt !== null || parent.deletedAt !== null) continue;
+      const kind = requester === parentId ? "child session" : "thread";
+      const name = `${kind} "${thread.title.replaceAll('"', "'")}" (${thread.id})`;
+      // Keyed by the turn that answered, so a replayed or later event never sends it twice.
+      const key =
+        index === 0 ? `${thread.id}:${result.id}` : `${thread.id}:${result.id}:${requester}`;
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:child-result:${key}`),
+        threadId: parent.id,
+        messageId: MessageId.make(`message:child-result:${key}`),
+        text: [
+          thread.deletedAt !== null && stopped
+            ? `[T3 Code: ${name} was deleted before it answered your message.]`
+            : cancelledBeforeStart(result)
+              ? `[T3 Code: your message to ${name} was taken off its queue before it was read.]`
+              : `[T3 Code: ${name} finished the turn that read your message: ${result.status}.]`,
+          ...(answer === ""
+            ? []
+            : [
+                "",
+                answer.length > RESULT_MAX_CHARS
+                  ? `${answer.slice(0, RESULT_MAX_CHARS)}\n[Cut; read the rest with t3_thread_read.]`
+                  : answer,
+              ]),
+        ].join("\n"),
+        notification: {
+          source: { kind: "subagent", childThreadId: thread.id },
+          outcome:
+            result.status === "completed"
+              ? "completed"
+              : result.status === "failed"
+                ? "failed"
+                : "cancelled",
+          summary:
+            requester === parentId ? `Result from ${thread.title}` : `Reply from ${thread.title}`,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    }
     return null;
   });
 

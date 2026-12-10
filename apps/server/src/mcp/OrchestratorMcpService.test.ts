@@ -4390,6 +4390,19 @@ describe("OrchestratorMcpService thread list", () => {
       }).pipe(Effect.provide(service)),
   );
 
+  it.effect("lists the child sessions of one thread, across projects", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, {
+        subSessionOf: ThreadId.make("thread:a-awake"),
+      });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => String(thread.threadId)),
+        ["thread:b-snoozed"],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
   it.effect("builds shells only for the threads on the page", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
