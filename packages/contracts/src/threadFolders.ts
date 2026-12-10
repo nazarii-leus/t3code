@@ -138,6 +138,12 @@ export const SidebarFolderEntry = Schema.Struct({
   project: Schema.optionalKey(Schema.String),
   /** Thread ids, or `/<name>` for a subfolder; read only with sort `manual`. */
   order: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** What every thread in the folder and its subfolders is told about it. */
+  context: Schema.optionalKey(Schema.String),
+  /** The thread of the agent that wrote `context`; absent when the user wrote it. */
+  contextBy: Schema.optionalKey(Schema.String),
+  /** Agents may change the context here and below without asking the user each time. */
+  agentContextEdits: Schema.optionalKey(Schema.Literal("allowed")),
 });
 export type SidebarFolderEntry = typeof SidebarFolderEntry.Type;
 
@@ -304,6 +310,65 @@ export function sidebarFolderProjectSource(
     if (project !== undefined) return { project, from };
   }
   return null;
+}
+
+export const SIDEBAR_FOLDER_CONTEXT_MAX_CHARS = 1_500;
+
+/** The folder contexts a thread in `path` reads, from the top folder down. */
+export function sidebarFolderContexts(
+  layout: Layout,
+  path: string,
+): ReadonlyArray<{ readonly path: string; readonly text: string; readonly by: string | null }> {
+  const parsed = parseThreadFolderPath(path);
+  if (parsed === null) return [];
+  const segments = parsed.path.split("/");
+  return segments.flatMap((_, index) => {
+    const at = segments.slice(0, index + 1).join("/");
+    const entry = layout.find((candidate) => candidate.path === at);
+    return entry?.context === undefined || entry.context.trim() === ""
+      ? []
+      : [{ path: at, text: entry.context, by: entry.contextBy ?? null }];
+  });
+}
+
+/** Sets or clears (null) a folder's context, naming the agent's thread that wrote it, if one did. */
+export function setSidebarFolderContext(
+  layout: Layout,
+  path: string,
+  context: string | null,
+  by: string | null,
+): Layout {
+  return updateEntry(layout, path, ({ context: _context, contextBy: _by, ...entry }) =>
+    context === null || context.trim() === ""
+      ? entry
+      : {
+          ...entry,
+          context: context.slice(0, SIDEBAR_FOLDER_CONTEXT_MAX_CHARS),
+          ...(by === null ? {} : { contextBy: by }),
+        },
+  );
+}
+
+/** Whether agents may change the context of `path` without asking: set on it or a folder above. */
+export function sidebarFolderAllowsAgentContext(layout: Layout, path: string): boolean {
+  const parsed = parseThreadFolderPath(path);
+  if (parsed === null) return false;
+  const segments = parsed.path.split("/");
+  return segments.some(
+    (_, index) =>
+      layout.find((entry) => entry.path === segments.slice(0, index + 1).join("/"))
+        ?.agentContextEdits === "allowed",
+  );
+}
+
+export function setSidebarFolderAgentContextEdits(
+  layout: Layout,
+  path: string,
+  allowed: boolean,
+): Layout {
+  return updateEntry(layout, path, ({ agentContextEdits: _allowed, ...entry }) =>
+    allowed ? { ...entry, agentContextEdits: "allowed" as const } : entry,
+  );
 }
 
 /** The project new chats in `path` start in: its own, else the nearest folder's up; null for none. */

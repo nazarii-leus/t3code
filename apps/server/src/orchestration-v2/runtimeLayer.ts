@@ -7,6 +7,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as ThreadPlaceNote from "./ThreadPlaceNote.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -174,7 +175,8 @@ const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      McpAppModelContext.layer,
+      // A turn's notes carry the thread's place in the sidebar with the apps' notes.
+      ThreadPlaceNote.layer.pipe(Layer.provide(ProjectionStore.layer)),
       PreviewAgentActivity.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
@@ -207,7 +209,7 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
   Layer.provide(
     Layer.mergeAll(
       layerEventSink,
-      McpAppModelContext.layer,
+      ThreadPlaceNote.layer.pipe(Layer.provide(ProjectionStore.layer)),
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
     ),
