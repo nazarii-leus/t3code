@@ -52,7 +52,6 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
-  CornerDownRightIcon,
   EllipsisIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -171,7 +170,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
-import { folderInset } from "./folderInset";
+import { sessionRowInset } from "./folderInset";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -701,6 +700,8 @@ type SidebarThreadRowProps = {
   navigationParent?: string | undefined;
   // Folder rows only: 1 directly in a folder, 2 and 3 for subfolder sessions and children.
   depth?: number | undefined;
+  /** How many parents above it are drawn in the same folder; each indents it a short step. */
+  childLevel?: number | undefined;
   // How a child row came from the row above it.
   relation?: "fork" | "sub" | "task" | null | undefined;
   // `data-sidebar-drop` of the row: where a thread dropped on it is filed.
@@ -714,8 +715,6 @@ type SidebarThreadRowProps = {
   showProject?: boolean | undefined;
   /** For a child filed in another folder than its parent: the parent's title. */
   fromParentTitle?: string | null | undefined;
-  // Folder rows: the hover button that offers a fresh sub-session or a fork.
-  onNewSubSession?: ((threadKey: string) => void) | undefined;
   // Alt+Up and Alt+Down: moves the session among its folder's when the folder is in My order.
   onMoveInFolder?: ((threadKey: string, direction: "up" | "down") => void) | undefined;
   variantAction: SidebarSweepAction;
@@ -1214,8 +1213,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (snoozeGateOpened && snoozeGateOpensAt !== null) {
     setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
   }
+  // Folder rows keep Snooze in their menu: rare, and the row has ⋯ on hover.
   const showSnoozeButton =
-    canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
+    canTriageThread &&
+    props.snoozeSupported &&
+    variant !== "folder" &&
+    variant !== "folder-multiline" &&
+    canSnooze(thread, { now: snoozeGateNow });
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
@@ -1440,20 +1444,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const rowHoverActions =
     variant !== "card" && variant !== "slim" && variantAction === "settle" ? (
       <span className="pointer-events-none absolute inset-y-0 right-5 flex items-center opacity-0 transition-opacity group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100">
-        {props.onNewSubSession ? (
-          <button
-            type="button"
-            aria-label={gt`New child session`}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              props.onNewSubSession?.(threadKey);
-            }}
-            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground"
-          >
-            <CornerDownRightIcon aria-hidden className="size-3.5" />
-          </button>
-        ) : null}
         <button
           type="button"
           aria-label={gt`Thread actions`}
@@ -1473,25 +1463,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         </button>
       </span>
     ) : null;
+  // A child session shows by its indent; a fork or delegated task keeps a small mark after its title.
   const RelationIcon =
-    props.relation === "fork"
-      ? GitForkIcon
-      : props.relation === "task"
-        ? BotIcon
-        : props.relation === "sub"
-          ? CornerDownRightIcon
-          : null;
+    props.relation === "fork" ? GitForkIcon : props.relation === "task" ? BotIcon : null;
   const relationIndicator = RelationIcon ? (
     <RelationIcon
       role="img"
-      aria-label={
-        props.relation === "fork"
-          ? gt`Fork`
-          : props.relation === "task"
-            ? gt`Delegated task`
-            : gt`Child session`
-      }
-      className="size-3.5 shrink-0 text-sidebar-muted-foreground"
+      aria-label={props.relation === "fork" ? gt`Fork` : gt`Delegated task`}
+      className="size-3 shrink-0 text-sidebar-muted-foreground"
     />
   ) : null;
   const terminalStatusIcon = (
@@ -1972,9 +1951,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   : inFolder
                     ? "flex h-7 items-center gap-2 px-2.5"
                     : "flex h-9 items-center gap-2.5 px-2.5",
-                // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && folderInset(props.depth ?? 1),
+                outline && "ps-3",
               )}
+              // Lines titles up with the folder name, a short step further per parent.
+              style={
+                inFolder && !outline
+                  ? { paddingInlineStart: sessionRowInset(props.depth ?? 1, props.childLevel ?? 0) }
+                  : undefined
+              }
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
               onPointerLeave={intentPrefetch.onPointerLeave}
@@ -2028,7 +2012,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 />
               </button>
             ) : null}
-            {relationIndicator}
             {inFolder ? (
               <span className="flex size-3 shrink-0 items-center justify-center">
                 <SidebarStateMark cls={attentionClass} />
@@ -2037,6 +2020,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
             {title}
+            {relationIndicator}
             {inFolder && props.childrenFolded && (props.foldedChildCount ?? 0) > 0 ? (
               <span className="flex shrink-0 items-center gap-0.5 text-xs text-sidebar-muted-foreground tabular-nums">
                 <SidebarStateMark cls={props.foldedChildClass ?? "idle"} />

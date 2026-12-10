@@ -1,5 +1,5 @@
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import { threadParentTagOf, type ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -408,3 +408,30 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     </>
   );
 });
+
+/** Unsent child sessions by their parent's key: the open one, and those with text in them. */
+export function useChildDraftsByParent(
+  routeDraftId: string | null,
+): ReadonlyMap<string, ReadonlyArray<DraftId>> {
+  const entries = useComposerDraftStore(
+    useShallow((store) =>
+      Object.entries(store.draftThreadsByThreadKey).flatMap(([draftKey, session]) => {
+        const parentId = session.promotedTo == null ? threadParentTagOf(session.tags) : null;
+        if (parentId === null) return [];
+        if (
+          draftKey !== routeDraftId &&
+          !composerDraftHasUserContent(store.draftsByThreadKey[draftKey])
+        ) {
+          return [];
+        }
+        return [`${session.environmentId}:${parentId}\n${draftKey}`];
+      }),
+    ),
+  );
+  const byParent = new Map<string, DraftId[]>();
+  for (const entry of entries) {
+    const [parentKey = "", draftKey = ""] = entry.split("\n");
+    byParent.set(parentKey, [...(byParent.get(parentKey) ?? []), DraftId.make(draftKey)]);
+  }
+  return byParent;
+}

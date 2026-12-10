@@ -1,3 +1,4 @@
+import appCss from "../index.css?inline";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -1047,6 +1048,55 @@ describe("sidebar folders", () => {
       { undoable: false },
     );
     expect(save).toHaveBeenCalledWith([{ path: "Team", context: "Us." }]);
+  });
+
+  it("lists a child session under its parent before its first message, one short step in", async () => {
+    const { stack } = setup({ threads: THREADS, layout: [], routeThread: 1 });
+    using _stack = stack;
+    const draftId = DraftId.make("draft-child-of-pul");
+    const projectRef = { environmentId: ENV, projectId: PROJECT.id };
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId, {
+      tags: ["parent:thread-2", "in:Customers/PuL"],
+    });
+    useComposerDraftStore.getState().setPrompt(draftId, "Check the camera logs.");
+    stack.defer(() => useComposerDraftStore.getState().clearProjectDraftThreadId(projectRef));
+    // The real styles, so the indents are what the app draws.
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await using screen = await renderSidebar();
+
+    const draftRow = screen.getByTestId("sidebar-child-draft-row");
+    await expect.element(draftRow).toBeInTheDocument();
+    const parentRow = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${ENV}:thread-2"]`,
+    )!;
+    // Right after its parent, and not again among the drafts at the top.
+    expect(parentRow.closest("li")!.nextElementSibling).toBe(draftRow.element());
+    expect(screen.container.querySelector('[data-testid="sidebar-draft-row"]')).toBeNull();
+    const inset = (element: Element) =>
+      Number.parseFloat(getComputedStyle(element).paddingInlineStart);
+    const fontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    expect(inset(draftRow.element().querySelector("[role=button]")!) - inset(parentRow)).toBe(
+      0.75 * fontSize,
+    );
+  });
+
+  it("shows only ⋯ on a folder row's hover, and a ring for a thread with nothing going on", async () => {
+    const { stack } = setup({ threads: THREADS, layout: [], routeThread: 1 });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const row = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${ENV}:thread-1"]`,
+    )!;
+    await vi.waitFor(() => expect(row).not.toBeNull());
+    const item = row.closest("li")!;
+    expect(item.querySelector('[aria-label="Thread actions"]')).not.toBeNull();
+    expect(item.querySelector('[aria-label="New child session"]')).toBeNull();
+    expect(item.querySelector('[aria-label="Snooze thread"]')).toBeNull();
+    // The state slot is never empty.
+    expect(row.querySelector(".size-3 > svg")).not.toBeNull();
   });
 
   it("takes a merge back with Undo, subfolders and the folder merged into as they were", async () => {

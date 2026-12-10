@@ -422,13 +422,15 @@ describe("flattenSidebarUserFolders", () => {
       folders: build(family).folders,
       isCollapsed: () => false,
       routeKey: null,
-    }).flatMap((row) => (row.kind === "thread" ? [`${row.thread.id}:${row.relation}`] : []));
+    }).flatMap((row) =>
+      row.kind === "thread" ? [`${row.thread.id}:${row.relation}:${row.childLevel}`] : [],
+    );
     expect(relations).toEqual([
-      "lead:null",
-      "child:sub",
-      "grandchild:sub",
-      "copy:fork",
-      "second:sub",
+      "lead:null:0",
+      "child:sub:1",
+      "grandchild:sub:2",
+      "copy:fork:2",
+      "second:sub:1",
     ]);
     const drawn = (folded: ReadonlyArray<string>, routeKey: string | null = null) =>
       flattenSidebarUserFolders({

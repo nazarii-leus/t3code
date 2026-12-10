@@ -713,6 +713,8 @@ export type SidebarFolderListRow<T> =
       readonly thread: T;
       /** One more than the folder heading it is under, two for a child. */
       readonly depth: number;
+      /** How many parents above it are drawn in the same folder. */
+      readonly childLevel: number;
       readonly parentRowId: string;
       readonly relation: "fork" | "sub" | "task" | null;
       /** The folder the row is drawn in: its own for a root, its parent's for a child. */
@@ -754,7 +756,15 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
 ): ThreadRow<T>[] {
   if (node.children.length === 0) {
     return [
-      { kind: "thread", thread: node.thread, depth, parentRowId, relation: null, folderPath },
+      {
+        kind: "thread",
+        thread: node.thread,
+        depth,
+        childLevel: 0,
+        parentRowId,
+        relation: null,
+        folderPath,
+      },
     ];
   }
   const rootKey = threadKeyOf(node.thread);
@@ -818,6 +828,7 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
         kind: "thread",
         thread,
         depth: rowDepth,
+        childLevel: rowDepth - depth,
         parentRowId: parentRow,
         relation,
         folderPath,

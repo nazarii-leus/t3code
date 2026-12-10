@@ -229,6 +229,7 @@ import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { folderInset } from "./sidebar/folderInset";
 import { useStartChildSession } from "../hooks/useStartChildSession";
 import { childSessionsOf } from "../lib/childSessions";
+import { SidebarChildDraftRow } from "./sidebar/SidebarChildDraftRow";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -356,6 +357,7 @@ import {
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
+  useChildDraftsByParent,
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
@@ -2165,6 +2167,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftIdForRows,
     draftTerminalLabels,
   );
+  const childDraftsByParent = useChildDraftsByParent(routeDraftIdForRows);
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
@@ -5047,6 +5050,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       folderRow?: string,
                       folderPlacement?: {
                         readonly depth: number;
+                        readonly childLevel?: number;
                         readonly relation: "fork" | "sub" | "task" | null;
                         readonly dropTarget: string;
                         readonly showProject?: boolean;
@@ -5098,6 +5102,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           activeGroup={outline?.active}
                           layout={outline?.differences.layout ?? rowLayout}
                           depth={folderPlacement?.depth}
+                          childLevel={folderPlacement?.childLevel}
                           relation={folderPlacement?.relation}
                           dropTarget={folderPlacement?.dropTarget}
                           showProject={folderPlacement?.showProject}
@@ -5115,12 +5120,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           onToggleChildren={folderPlacement?.childFold ? toggleChildren : undefined}
                           onMoveInFolder={folderPlacement ? moveSessionInFolder : undefined}
-                          onNewSubSession={
-                            // A delegated task is its coordinator's helper, with no children.
-                            folderPlacement && folderPlacement.relation !== "task"
-                              ? startSubSessionFor
-                              : undefined
-                          }
                           navigationParent={
                             outline?.id ??
                             folderRow ??
@@ -5209,10 +5208,48 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
+                    // An unsent child session is drawn under its parent, where that is drawn.
+                    const childDraftsShown =
+                      attentionFilterKeys === null
+                        ? new Map(
+                            [
+                              ...userFolderRows.flatMap((row) =>
+                                row.kind === "thread" ? [row.thread] : [],
+                              ),
+                              ...(unfiled?.rows.map((row) => row.thread) ?? []),
+                            ].flatMap((thread) => {
+                              const key = threadShellKey(thread);
+                              const drafts = childDraftsByParent.get(key);
+                              return drafts === undefined ? [] : [[key, drafts] as const];
+                            }),
+                          )
+                        : new Map<string, ReadonlyArray<DraftId>>();
+                    const drawnChildDraftIds = new Set([...childDraftsShown.values()].flat());
+                    const childDraftRows = (row: {
+                      readonly thread: EnvironmentThreadShell;
+                      readonly depth: number;
+                      readonly childLevel: number;
+                    }) =>
+                      (childDraftsShown.get(threadShellKey(row.thread)) ?? []).map((draftId) => (
+                        <SidebarChildDraftRow
+                          key={`child-draft:${draftId}`}
+                          draftId={draftId}
+                          depth={row.depth + 1}
+                          childLevel={row.childLevel + 1}
+                          parentRowId={threadShellKey(row.thread)}
+                          active={draftId === routeDraftIdForRows}
+                          onNavigate={navigateToDraft}
+                          onContextMenu={handleDraftContextMenu}
+                        />
+                      ));
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
-                        draftIds={draftIds}
+                        draftIds={
+                          drawnChildDraftIds.size === 0
+                            ? draftIds
+                            : draftIds.filter((id) => !drawnChildDraftIds.has(id))
+                        }
                         routeDraftComposer={routeDraftComposer}
                         terminalLabels={draftTerminalLabels}
                         jumpLabelByDraftId={draftJumpLabelById}
@@ -5495,6 +5532,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               row.parentRowId,
                               {
                                 depth: row.depth,
+                                childLevel: row.childLevel,
                                 relation: row.relation,
                                 dropTarget: `folder:${row.folderPath}`,
                                 childFold: row.childFold,
@@ -5504,6 +5542,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               },
                             ),
                           );
+                          items.push(...childDraftRows(row));
                         }
                         items.push(newFolderHeading(null));
                         if (unfiled !== null) {
@@ -5554,6 +5593,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               items.push(
                                 renderThreadRow(row.thread, "active", row.parentRowId, {
                                   depth: row.depth,
+                                  childLevel: row.childLevel,
                                   relation: row.relation,
                                   dropTarget: "project",
                                   childFold: row.childFold,
@@ -5562,6 +5602,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     row.relation === null ? parentTitleOf(row.thread) : null,
                                 }),
                               );
+                              items.push(...childDraftRows(row));
                             }
                           }
                         }
@@ -5594,6 +5635,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             items.push(
                               renderThreadRow(row.thread, "active", row.parentRowId, {
                                 depth: row.depth,
+                                childLevel: row.childLevel,
                                 relation: row.relation,
                                 dropTarget: "project",
                               }),
