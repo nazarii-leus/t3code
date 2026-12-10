@@ -295,10 +295,13 @@ const launchesThread = McpToolAccess.startsThreads(
         input.folder === undefined && caller === undefined
           ? null
           : yield* readThreadFolders(context.threads);
+      // A sub-session without a folder of its own is in its parent's, and placed as one there.
       const namedFolder =
         typeof input.folder === "string"
           ? yield* resolveThreadFolder(input.folder, folders?.known ?? [])
-          : input.folder;
+          : input.parent === "self" && input.folder === null
+            ? undefined
+            : input.folder;
       // The folder project the rule may take: a closed one is passed over.
       const callerFolder =
         caller === undefined || folders === null ? null : folders.folderOf(caller);
@@ -546,7 +549,8 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const tags = yield* threadCreationTags({
-        folder: placement.folder,
+        // Asked for no folder of its own, a sub-session follows its parent's.
+        folder: input.parent === "self" && input.folder === null ? null : placement.folder,
         parent: input.parent,
         caller,
       });

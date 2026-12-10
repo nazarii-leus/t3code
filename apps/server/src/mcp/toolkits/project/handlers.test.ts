@@ -716,6 +716,8 @@ it.effect("a launch is placed by the one rule: named or caller's folder, then it
     yield* launch({ parent: "self" });
     yield* launch({ folder: "Customers/PuL", parent: "self" });
     yield* launch({ folder: null });
+    // A sub-session without a folder of its own is in its parent's, so it takes that one's project.
+    yield* launch({ folder: null, parent: "self" });
     // A named folder whose project is archived is refused, naming that project.
     expect(yield* launch({ folder: "Archive" })).toMatchObject({
       code: "invalid_request",
@@ -732,6 +734,7 @@ it.effect("a launch is placed by the one rule: named or caller's folder, then it
       [projectId, ["parent:thread:lead", "in:Customers/PuL"]],
       [projectId, ["parent:thread:lead", "in:Customers/PuL"]],
       [home, undefined],
+      [projectId, ["parent:thread:lead"]],
       [home, ["in:Customers/PuL"]],
       [home, ["in:Customers/PuL"]],
     ]);
