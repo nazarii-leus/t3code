@@ -217,6 +217,16 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
     for (let hop = 0; current !== undefined; hop += 1) {
       const parentKey = effectiveParentKey(current);
       if (parentKey === null || !byKey.has(parentKey)) return top;
+      // A child filed in another folder heads its own row there; one with no folder follows its
+      // parent, and a delegated task always stays under the thread it works for.
+      const ownFolder = threadFolderOf(current.source.tags)?.path;
+      if (
+        ownFolder !== undefined &&
+        current.lineage.relationshipToParent !== "subagent" &&
+        ownFolder !== threadFolderOf(byKey.get(parentKey)!.source.tags)?.path
+      ) {
+        return top;
+      }
       // A cycle, or a chain too deep to draw, has no top; its threads stay roots.
       if (seen.has(parentKey) || hop === MAX_PARENT_HOPS) return null;
       seen.add(parentKey);

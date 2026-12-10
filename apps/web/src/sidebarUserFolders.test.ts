@@ -118,19 +118,19 @@ describe("buildSidebarUserFolders", () => {
     });
   });
 
-  it("nests forks and sub-sessions under their top parent, wherever they are filed", () => {
+  it("nests forks and sub-sessions under their top parent in its folder; filed elsewhere, they head their own", () => {
     const result = build([
       thread("parent", 1, { tags: ["in:Tasks"] }),
-      thread("fork", 3, { forkOf: "parent" }),
+      thread("fork", 3, { forkOf: "parent", tags: ["in:Tasks"] }),
       thread("sub", 2, { tags: ["parent:parent", "in:Team"] }),
-      thread("grandchild", 4, { tags: ["parent:sub"] }),
+      thread("grandchild", 4, { tags: ["parent:sub", "in:Team"] }),
       thread("orphan", 5, { tags: ["parent:settled-elsewhere", "in:Team"] }),
     ]);
     expect(summarize(result)).toEqual({
-      folders: ["Tasks: parent(sub,fork,grandchild)", "Team: orphan"],
+      folders: ["Tasks: parent(fork)", "Team: orphan sub(grandchild)"],
       unfiled: [],
     });
-    expect(result.childrenByParentKey.size).toBe(1);
+    expect(result.childrenByParentKey.size).toBe(2);
   });
 
   it("keeps a thread visible as a root when its parent chain is too deep to draw", () => {
