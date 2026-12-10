@@ -861,7 +861,7 @@ describe("sidebar folders", () => {
     expect(moveThreadToFolder).not.toHaveBeenCalled();
   });
 
-  it("offers a folder below a subfolder only what works there", async () => {
+  it("offers a folder below a subfolder the moves that stay within four levels", async () => {
     const { stack, show } = setup({
       threads: THREADS,
       layout: [
@@ -874,7 +874,7 @@ describe("sidebar folders", () => {
     });
     using _stack = stack;
     await using _screen = await renderSidebar();
-    await userEvent.click(page.getByRole("button", { name: /^Actions for PuL \/ Logs/ }));
+    await userEvent.click(page.getByRole("button", { name: /^Actions for Logs/ }));
     const items = show.mock.calls.at(-1)![0] as ReadonlyArray<{
       id: string;
       disabled?: boolean;
@@ -883,7 +883,11 @@ describe("sidebar folders", () => {
     const item = (id: string) => items.find((entry) => entry.id === id);
     expect(item("move-up")?.disabled).toBe(true);
     expect(item("move-down")?.disabled).toBe(true);
-    expect(item("move-to")).toBeUndefined();
+    const targets = item("move-to")?.children?.map((child) => child.label);
+    expect(targets).toContain("Customers / PuL / Plans");
+    expect(targets).toContain("Customers");
+    expect(targets).not.toContain("Customers / PuL");
+    expect(targets?.at(-1)).toBe("Top level");
     expect(item("project:")?.children?.[0]?.label).toBe("Same as Customers / PuL");
   });
 
@@ -1252,9 +1256,14 @@ describe("sidebar folders", () => {
     ).toBe("project");
   });
 
-  it("says at the pointer what a folder drop will do, and nests only one level by drag", async () => {
-    const { stack, save } = setup({ threads: THREADS, layout: [], routeThread: 1 });
+  it("says at the pointer what a folder drop will do, and nests no deeper than four levels", async () => {
+    const { stack } = setup({
+      threads: THREADS,
+      layout: [{ path: "Team" }, { path: "Team/A" }, { path: "Team/A/B" }, { path: "Customers" }],
+      routeThread: 1,
+    });
     using _stack = stack;
+    const edits = answerFolderEdits(stack, () => []);
     await using _screen = await renderSidebar();
     const at = (type: string, x: number, y: number) =>
       new PointerEvent(type, {
@@ -1268,19 +1277,26 @@ describe("sidebar folders", () => {
         clientY: y,
       });
     const customers = page.getByRole("button", { name: /^Customers/ }).element();
-    const team = page.getByRole("button", { name: /^Team/ }).element().getBoundingClientRect();
+    const deep = document
+      .querySelector('[data-sidebar-row="ufolder:Team/A/B"]')!
+      .getBoundingClientRect();
     const from = customers.getBoundingClientRect();
-    // Customers holds subfolders, so it cannot go into Team: the middle of Team means after it.
+    // Customers holds subfolders, so inside Team / A / B they would be a fifth level; beside B
+    // it joins Team / A.
     customers.dispatchEvent(at("pointerdown", from.x + 20, from.y + 5));
     document.dispatchEvent(at("pointermove", from.x + 20, from.y + 20));
-    document.dispatchEvent(at("pointermove", team.x + 30, team.y + team.height * 0.6));
-    await expect.element(page.getByText("Place after Team")).toBeInTheDocument();
-    await expect
-      .element(page.getByText("A drag nests one level; use New subfolder for deeper"))
-      .toBeInTheDocument();
-    document.dispatchEvent(at("pointerup", team.x + 30, team.y + team.height * 0.6));
-    expect(save).toHaveBeenCalledExactlyOnceWith([{ path: "Team" }, { path: "Customers" }]);
-    await expect.element(page.getByText("Place after Team")).not.toBeInTheDocument();
+    document.dispatchEvent(at("pointermove", deep.x + 30, deep.y + deep.height * 0.6));
+    await expect.element(page.getByText("Move into Team / A")).toBeInTheDocument();
+    await expect.element(page.getByText("Folders go four levels deep at most")).toBeInTheDocument();
+    document.dispatchEvent(at("pointerup", deep.x + 30, deep.y + deep.height * 0.6));
+    await vi.waitFor(() =>
+      expect(edits.mock.calls[0]![0].input).toEqual({
+        action: "rename",
+        from: "Customers",
+        to: "Team/A/Customers",
+      }),
+    );
+    await expect.element(page.getByText("Move into Team / A")).not.toBeInTheDocument();
   });
 
   it("reorders folders by dragging a heading onto the top of another", async () => {

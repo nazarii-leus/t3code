@@ -171,6 +171,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { folderInset } from "./folderInset";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -699,7 +700,7 @@ type SidebarThreadRowProps = {
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   // Folder rows only: 1 directly in a folder, 2 and 3 for subfolder sessions and children.
-  depth?: 1 | 2 | 3 | undefined;
+  depth?: number | undefined;
   // How a child row came from the row above it.
   relation?: "fork" | "sub" | null | undefined;
   // `data-sidebar-drop` of the row: where a thread dropped on it is filed.
@@ -1952,10 +1953,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     ? "flex h-7 items-center gap-2 px-2.5"
                     : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                outline
-                  ? "ps-3"
-                  : inFolder &&
-                      (props.depth === 3 ? "ps-19" : props.depth === 2 ? "ps-14" : "ps-9"),
+                outline ? "ps-3" : inFolder && folderInset(props.depth ?? 1),
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}

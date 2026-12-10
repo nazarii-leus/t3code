@@ -36,6 +36,7 @@ import type { SidebarFolderCounts as Counts } from "../../sidebarUserFolders";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SidebarFolderCounts } from "./SidebarFolderCounts";
+import { folderInset } from "./folderInset";
 
 /** Icons a top folder can carry, by the name saved in the folder layout. */
 export const SIDEBAR_FOLDER_ICONS: Readonly<Record<SidebarFolderIconName, LucideIcon>> = {
@@ -157,7 +158,7 @@ function FolderNameInput(props: SidebarFolderNameEdit & { label: string }) {
 export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(props: {
   path: string;
   name: string;
-  depth: 0 | 1;
+  depth: number;
   icon: string | null;
   collapsed: boolean;
   counts: Counts;
@@ -361,7 +362,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
           }}
           className={cn(
             "flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            props.depth === 1 && "ps-9",
+            folderInset(props.depth),
           )}
         >
           {content}

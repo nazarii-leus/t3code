@@ -230,6 +230,7 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { folderInset } from "./sidebar/folderInset";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -5043,7 +5044,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       // The tree row of the folder (or parent thread) this row sits in.
                       folderRow?: string,
                       folderPlacement?: {
-                        readonly depth: 1 | 2 | 3;
+                        readonly depth: number;
                         readonly relation: "fork" | "sub" | null;
                         readonly dropTarget: string;
                         readonly showProject?: boolean;
@@ -5321,7 +5322,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="user-folder:new"
                               path=""
                               name=""
-                              depth={parent === null ? 0 : 1}
+                              depth={parent === null ? 0 : parent.split("/").length}
                               icon={null}
                               collapsed={false}
                               counts={NO_FOLDER_COUNTS}
@@ -5431,7 +5432,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   key={`user-folder-empty:${row.path}`}
                                   className={cn(
                                     "flex h-7 list-none items-center text-xs text-sidebar-muted-foreground in-data-folder-drag:hidden",
-                                    row.depth === 0 ? "ps-9" : "ps-13",
+                                    folderInset(row.depth + 1),
                                   )}
                                 >
                                   {gt({ context: "a folder with nothing in it" })`Empty`}
@@ -5452,7 +5453,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   onClick={() => toggleFolderSettled(row.path)}
                                   className={cn(
                                     "flex h-7 w-full items-center gap-1 rounded-(--control-radius) text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                                    row.depth === 1 ? "ps-9" : "ps-14",
+                                    folderInset(row.depth),
                                   )}
                                 >
                                   <ChevronRightIcon

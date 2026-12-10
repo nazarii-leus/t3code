@@ -342,6 +342,63 @@ describe("flattenSidebarUserFolders", () => {
     expect(rows(["Tasks"])).toEqual(["[Tasks] <->"]);
   });
 
+  it("draws deeper folders as a tree under the folders that hold them", () => {
+    const deep = [
+      thread("x", 1, { tags: ["in:Tasks/B/Deep/Down"], cls: "needsYou" }),
+      thread("y", 2, { tags: ["in:Tasks/A"] }),
+      thread("z", 3, { tags: ["in:Tasks/B"] }),
+    ];
+    const drawn = (collapsed: ReadonlyArray<string>, routeKey: string | null = null) =>
+      flattenSidebarUserFolders({
+        folders: build(deep).folders,
+        isCollapsed: (path) => collapsed.includes(path),
+        routeKey,
+      }).map((row) =>
+        row.kind === "heading"
+          ? `${"  ".repeat(row.depth)}[${row.name}] <${row.parentRowId ?? "-"}> ${row.counts.needsYou}${row.empty ? " empty" : ""}`
+          : `${"  ".repeat(row.depth)}${row.kind === "thread" ? row.thread.id : row.path}`,
+      );
+    expect(drawn([])).toEqual([
+      "[Tasks] <-> 1",
+      "  [A] <ufolder:Tasks> 0",
+      "    y",
+      "  [B] <ufolder:Tasks> 1",
+      "    z",
+      "    [Deep] <ufolder:Tasks/B> 1",
+      "      [Down] <ufolder:Tasks/B/Deep> 1",
+      "        x",
+    ]);
+    // Folding B folds what is inside it; only the open thread stays, with the folders above it.
+    expect(drawn(["Tasks/B"])).toEqual([
+      "[Tasks] <-> 1",
+      "  [A] <ufolder:Tasks> 0",
+      "    y",
+      "  [B] <ufolder:Tasks> 1",
+    ]);
+    expect(drawn(["Tasks/B"], "local:x").slice(3)).toEqual([
+      "  [B] <ufolder:Tasks> 1",
+      "    [Deep] <ufolder:Tasks/B> 1",
+      "      [Down] <ufolder:Tasks/B/Deep> 1",
+      "        x",
+    ]);
+    const filtered = flattenSidebarUserFolders({
+      folders: filterSidebarUserFolders(
+        build(deep).folders,
+        (key) => key === "local:x",
+        (entry) => entry.cls,
+      ),
+      isCollapsed: () => false,
+      routeKey: null,
+    });
+    expect(filtered.map((row) => (row.kind === "heading" ? row.path : "row"))).toEqual([
+      "Tasks",
+      "Tasks/B",
+      "Tasks/B/Deep",
+      "Tasks/B/Deep/Down",
+      "row",
+    ]);
+  });
+
   it("hides the children of a folded parent, keeping the open child, and counts the rest", () => {
     expect(rows([], null, ["local:a"]).slice(3)).toEqual([
       "  [Two] <ufolder:Tasks>",
@@ -703,9 +760,61 @@ describe("planSidebarFolderDrop", () => {
     });
   });
 
-  it("refuses what would need a third level, a clash or a no-op", () => {
-    expect(drop("Customers", "Tasks", "into")).toBeNull();
-    expect(drop("Team", "Customers/PuL", "into")).toBeNull();
+  it("moves a folder with its subfolders into any folder, down to four levels", () => {
+    expect(drop("Customers", "Tasks", "into")?.rename).toEqual({
+      from: "Customers",
+      to: "Tasks/Customers",
+    });
+    expect(drop("Team", "Customers/PuL", "into")?.rename).toEqual({
+      from: "Team",
+      to: "Customers/PuL/Team",
+    });
+    const deep = ["Tasks", "Tasks/A", "Tasks/A/B", "Tasks/A/B/C", "Customers", "Customers/PuL"];
+    const deepDrop = (from: string, to: string, zone: "before" | "after" | "into") =>
+      planSidebarFolderDrop({
+        knownPaths: deep,
+        displayedTops: ["Tasks", "Customers"],
+        from,
+        to,
+        zone,
+      });
+    expect(deepDrop("Tasks/A/B", "Customers", "into")?.rename).toEqual({
+      from: "Tasks/A/B",
+      to: "Customers/B",
+    });
+    // Customers/PuL/B/C would be fine; Customers/PuL/A/B/C is a fifth level.
+    expect(deepDrop("Tasks/A/B", "Customers/PuL", "into")?.rename?.to).toBe("Customers/PuL/B");
+    expect(deepDrop("Tasks/A", "Customers/PuL", "into")).toBeNull();
+    expect(deepDrop("Tasks/A", "Tasks/A/B", "into")).toBeNull();
+  });
+
+  it("puts a folder dropped beside one of another parent into that parent, in its place", () => {
+    const plan = saved([{ path: "Customers", order: ["/PuL", "/Brummer"] }], {
+      knownPaths: [...knownPaths, "Customers/Brummer", "Tasks/Old", "Tasks/Old/Notes"],
+      displayedTops,
+      from: "Tasks/Old",
+      to: "Customers/Brummer",
+      zone: "before",
+      unitKeysOf: () => ["/PuL", "/Brummer"],
+    });
+    expect(plan).toEqual({
+      rename: { from: "Tasks/Old", to: "Customers/Old" },
+      layout: [{ path: "Customers", order: ["/PuL", "/Old", "/Brummer"] }],
+    });
+    // Below a subfolder the order is A to Z: beside a sibling there is nothing to change.
+    expect(
+      planSidebarFolderDrop({
+        knownPaths: ["Tasks", "Tasks/A", "Tasks/A/X", "Tasks/A/Y"],
+        displayedTops: ["Tasks"],
+        from: "Tasks/A/Y",
+        to: "Tasks/A/X",
+        zone: "before",
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses a drop into itself, a clash or a no-op", () => {
+    expect(drop("Customers", "Customers/PuL", "into")).toBeNull();
     expect(drop("Team", "Team", "before")).toBeNull();
     expect(drop("Customers/PuL", "Customers", "into")).toBeNull();
     expect(
@@ -715,6 +824,15 @@ describe("planSidebarFolderDrop", () => {
         from: "Team",
         to: "Tasks",
         zone: "into",
+      }),
+    ).toBeNull();
+    expect(
+      planSidebarFolderDrop({
+        knownPaths: [...knownPaths, "PuL"],
+        displayedTops: [...displayedTops, "PuL"],
+        from: "Customers/PuL",
+        to: "Team",
+        zone: "after",
       }),
     ).toBeNull();
   });

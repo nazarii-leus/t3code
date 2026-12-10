@@ -481,29 +481,37 @@ export function useSidebarFolderActions(input: {
     });
     const name = to.replaceAll("/", " / ");
     if (plan !== null) {
+      // Dropped beside a folder of another parent, it moves to that parent.
+      const joins =
+        zone !== "into" && plan.rename?.to.includes("/")
+          ? plan.rename.to.slice(0, plan.rename.to.lastIndexOf("/")).replaceAll("/", " / ")
+          : null;
       return {
         ok: true,
         label:
           zone === "into"
             ? gt`Move into ${{ folder: name }}`
-            : zone === "before"
-              ? gt`Place before ${{ folder: name }}`
-              : gt`Place after ${{ folder: name }}`,
+            : joins !== null
+              ? gt`Move into ${{ folder: joins }}`
+              : zone === "before"
+                ? gt`Place before ${{ folder: name }}`
+                : gt`Place after ${{ folder: name }}`,
       };
     }
     const fromName = from.split("/").at(-1) ?? from;
-    // A drag nests a top folder one level; deeper folders are made with New subfolder.
-    if (
-      zone === "into" &&
-      (to.includes("/") || knownPaths.some((path) => path.startsWith(`${from}/`)))
-    ) {
-      return { ok: false, label: gt`A drag nests one level; use New subfolder for deeper` };
-    }
     if (zone === "into" && knownPaths.includes(`${to}/${fromName}`)) {
       return {
         ok: false,
         label: gt`${{ folder: name }} already has a folder ${{ name: fromName }}`,
       };
+    }
+    const deepest = Math.max(
+      ...knownPaths
+        .filter((path) => path === from || path.startsWith(`${from}/`))
+        .map((path) => path.split("/").length - from.split("/").length),
+    );
+    if (zone === "into" && to.split("/").length + 1 + deepest > THREAD_FOLDER_MAX_DEPTH) {
+      return { ok: false, label: gt`Folders go four levels deep at most` };
     }
     return { ok: false, label: gt`Cannot go here` };
   };
@@ -512,7 +520,7 @@ export function useSidebarFolderActions(input: {
   const siblingsOf = (path: string) => {
     const parsed = parseThreadFolderPath(path);
     if (parsed === null || parsed.sub === null) return topPaths;
-    // A folder below a subfolder keeps its place by name, as it cannot be dragged either.
+    // A folder below a subfolder keeps its place by name.
     if (parsed.sub.includes("/")) return [];
     return (
       input.folders
@@ -550,11 +558,20 @@ export function useSidebarFolderActions(input: {
         const isTop = parsed.sub === null;
         const entry = input.layout.find((candidate) => candidate.path === path);
         const sort = entry?.sort ?? "state";
-        const hasSubfolders = knownPaths.some((known) => known.startsWith(`${path}/`));
         const siblings = siblingsOf(path);
         const index = siblings.indexOf(path);
         const writable = input.layoutWritable;
-        const otherTops = topPaths.filter((top) => top !== (isTop ? path : parsed.top));
+        // Every folder a drop "into" would accept, as the drag offers them.
+        const moveTargets = knownPaths.filter(
+          (target) =>
+            planSidebarFolderDrop({
+              knownPaths,
+              displayedTops: topPaths,
+              from: path,
+              to: target,
+              zone: "into",
+            }) !== null,
+        );
         const items: ContextMenuItem<FolderMenuId>[] = [
           ...(input.onNewThreadInFolder
             ? [{ id: "new-thread" as const, label: gt`New thread here` }]
@@ -649,37 +666,26 @@ export function useSidebarFolderActions(input: {
             detail: "Alt+↓",
             disabled: !writable || index < 0 || index >= siblings.length - 1,
           },
-          ...(isTop
-            ? hasSubfolders
-              ? []
-              : [
-                  {
-                    id: "move-into:" as const,
-                    label: gt`Move into`,
-                    disabled: otherTops.length === 0,
-                    children: otherTops.map((top) => ({
-                      id: `move-into:${top}` as const,
-                      label: top,
-                    })),
-                  },
-                ]
-            : // A folder below a subfolder keeps its place; drags and moves nest one level.
-              path.split("/").length > 2
-              ? []
-              : [
-                  {
-                    id: "move-to" as const,
-                    label: gt({ context: "move a subfolder to another folder" })`Move to`,
-                    children: [
-                      ...otherTops.map((top) => ({ id: `move-into:${top}` as const, label: top })),
-                      {
-                        id: "move-to-top" as const,
-                        label: gt`Top level`,
-                        separatorBefore: otherTops.length > 0,
-                      },
-                    ],
-                  },
-                ]),
+          {
+            id: "move-to" as const,
+            label: gt({ context: "move a subfolder to another folder" })`Move to`,
+            disabled: !writable || moveTargets.length + (isTop ? 0 : 1) === 0,
+            children: [
+              ...moveTargets.map((target) => ({
+                id: `move-into:${target}` as const,
+                label: target.replaceAll("/", " / "),
+              })),
+              ...(isTop
+                ? []
+                : [
+                    {
+                      id: "move-to-top" as const,
+                      label: gt`Top level`,
+                      separatorBefore: moveTargets.length > 0,
+                    },
+                  ]),
+            ],
+          },
           { id: "remove", label: gt`Remove folder…`, destructive: true, separatorBefore: true },
         ];
         const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
