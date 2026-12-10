@@ -5,6 +5,8 @@ import type { DraftId } from "~/composerDraftStore";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { cn } from "~/lib/utils";
+import type { SidebarRowBranch } from "../../sidebarUserFolders";
+import { SidebarBranchLines } from "./SidebarBranchLines";
 import { sessionRowInset } from "./folderInset";
 import { SidebarStateMark } from "./SidebarStateMark";
 
@@ -17,6 +19,7 @@ export function SidebarChildDraftRow(props: {
   readonly depth: number;
   readonly childLevel: number;
   readonly parentRowId: string;
+  readonly branch: SidebarRowBranch;
   readonly active: boolean;
   readonly onNavigate: (draftId: DraftId) => void;
   readonly onContextMenu: (
@@ -35,7 +38,14 @@ export function SidebarChildDraftRow(props: {
     );
   };
   return (
-    <li className="list-none" data-testid="sidebar-child-draft-row">
+    <li className="relative list-none" data-testid="sidebar-child-draft-row">
+      <SidebarBranchLines
+        depth={props.depth}
+        childLevel={props.childLevel}
+        branch={props.branch}
+        opensBelow={false}
+        lines="single"
+      />
       <div
         role="button"
         tabIndex={0}

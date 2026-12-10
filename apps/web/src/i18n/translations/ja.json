@@ -21130,6 +21130,26 @@
   "48d13bc9ce37be5e": "スレッドの操作",
   "ae995bf13359c919": "フォーク",
   "184ef2c4573aad26": "Delegated task",
+  "e96f13aee1bd8957": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " child session"],
+        "other": ["Show ", ["count"], " child sessions"]
+      }
+    ]
+  ],
+  "1a7c92ea9db8c43a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Hide ", ["count"], " child session"],
+        "other": ["Hide ", ["count"], " child sessions"]
+      }
+    ]
+  ],
   "5d951bbad16901a1": "ピン留め済み",
   "c44f94c59e5d5430": [
     [
@@ -21141,8 +21161,6 @@
     ]
   ],
   "4eee0e126aaba815": "再開の通知を閉じる",
-  "c307b61db4940cba": "Show child sessions",
-  "b97fe13a205b4349": "Fold child sessions",
   "4157fd2e5b66378e": ["from ", ["parent"]],
   "2e39e8c8279662d7": "スレッドを今すぐ再開",
   "a8f30f631e2b010e": "環境との同期を待っています",

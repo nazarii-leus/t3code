@@ -46,7 +46,6 @@ import {
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
-  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -122,7 +121,8 @@ import {
   setFileDragActive,
 } from "../Sidebar.logic";
 import { SidebarStateMark } from "./SidebarStateMark";
-import type { SidebarAttentionClass } from "../../sidebarUserFolders";
+import type { SidebarAttentionClass, SidebarRowBranch } from "../../sidebarUserFolders";
+import { SidebarBranchLines } from "./SidebarBranchLines";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   LINKED_ITEMS_PREVIEW_LIMIT,
@@ -702,6 +702,12 @@ type SidebarThreadRowProps = {
   depth?: number | undefined;
   /** How many parents above it are drawn in the same folder; each indents it a short step. */
   childLevel?: number | undefined;
+  /** A child's place in its parent's list, for the tree's lines. */
+  branch?: SidebarRowBranch | null | undefined;
+  /** A parent's sessions below it in the tree, for the count that folds them. */
+  childCount?: number | undefined;
+  /** An unsent child session is drawn under it. */
+  childDraftBelow?: boolean | undefined;
   // How a child row came from the row above it.
   relation?: "fork" | "sub" | "task" | null | undefined;
   // `data-sidebar-drop` of the row: where a thread dropped on it is filed.
@@ -1297,9 +1303,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
   });
 
+  // A folder row of a parent folds its sessions by the count after its title.
+  const childCount = props.childCount ?? 0;
+  const foldsChildren =
+    (variant === "folder" || variant === "folder-multiline") &&
+    childCount > 0 &&
+    props.onToggleChildren !== undefined;
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
+  // A parent's title keeps it too, so its count sits right after it.
   const titleStretches =
-    variant !== "card" ||
+    (variant !== "card" && !foldsChildren) ||
     !(["top", "middle", "bottom"] as const).some(
       (line) =>
         props.layout[line].some((token) => token.id === "title") &&
@@ -1325,7 +1338,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
-        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+        // A parent's title shares its room with its count, which keeps the minimum for both.
+        foldsChildren
+          ? "min-w-0 shrink"
+          : sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
@@ -1472,6 +1488,58 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       aria-label={props.relation === "fork" ? gt`Fork` : gt`Delegated task`}
       className="size-3 shrink-0 text-sidebar-muted-foreground"
     />
+  ) : null;
+  const foldedCount = props.foldedChildCount ?? childCount;
+  const childFoldLabel = props.childrenFolded
+    ? gt`${plural(
+        { count: foldedCount },
+        {
+          one: part`Show ${{ count: foldedCount }} child session`,
+          other: part`Show ${{ count: foldedCount }} child sessions`,
+        },
+      )}`
+    : gt`${plural(
+        { count: childCount },
+        {
+          one: part`Hide ${{ count: childCount }} child session`,
+          other: part`Hide ${{ count: childCount }} child sessions`,
+        },
+      )}`;
+  // Open, the count shows on hover; folded, it stays with the mark of the most urgent session.
+  const childFoldControl = foldsChildren ? (
+    <>
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            data-children-toggle
+            aria-expanded={!props.childrenFolded}
+            aria-label={childFoldLabel}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onToggleChildren?.(threadKey);
+            }}
+            className={cn(
+              "inline-flex h-4.5 min-w-4.5 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full px-1.5 text-2xs leading-none font-medium tabular-nums outline-none transition-[opacity,background-color,color] focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              props.childrenFolded
+                ? "bg-sidebar-foreground/7 text-sidebar-foreground/75 hover:bg-sidebar-foreground/12 hover:text-sidebar-foreground"
+                : "text-sidebar-muted-foreground opacity-0 group-any-hover/sidebar-row:opacity-100 hover:bg-sidebar-foreground/7 hover:text-sidebar-foreground",
+            )}
+          />
+        }
+        label={childFoldLabel}
+      >
+        {props.childrenFolded ? (
+          <>
+            <SidebarStateMark cls={props.foldedChildClass ?? "idle"} className="size-2" />
+            {`+${foldedCount}`}
+          </>
+        ) : (
+          String(childCount)
+        )}
+      </SharedTooltipTrigger>
+    </>
   ) : null;
   const terminalStatusIcon = (
     <ThreadTerminalStatusButton
@@ -1886,6 +1954,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    // A parent's sessions drawn below it start their line under its mark.
+    const opensBelow =
+      props.childDraftBelow === true ||
+      (foldsChildren && (!props.childrenFolded || foldedCount < childCount));
+    const treeLines = inFolder && !outline && ((props.branch ?? null) !== null || opensBelow);
     return (
       <li
         data-thread-item={threadKey}
@@ -1894,7 +1967,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none",
-          !outline && skipOffscreenClassName,
+          // Skipping an offscreen row would clip its tree lines, which cross the gap above it.
+          !outline && !treeLines && skipOffscreenClassName,
           inFolder && !multiline && "[contain-intrinsic-size:auto_--spacing(7)]",
           inFolder && !outline && "in-data-folder-drag:hidden",
           "rounded-(--control-radius) data-sidebar-drop-over:bg-sidebar-row-hover",
@@ -1902,9 +1976,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
-          outline && "relative",
+          (outline || treeLines) && "relative",
         )}
       >
+        {treeLines ? (
+          <SidebarBranchLines
+            depth={props.depth ?? 1}
+            childLevel={props.childLevel ?? 0}
+            branch={props.branch ?? null}
+            opensBelow={opensBelow}
+            lines={multiline ? "multiline" : "single"}
+          />
+        ) : null}
         {outline && props.dragInGroup !== false ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
           // translucent lines add up there. It ends at the row surface.
@@ -1933,6 +2016,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
+              data-children-folded={
+                foldsChildren ? String(props.childrenFolded === true) : undefined
+              }
               aria-label={accessibility.label}
               aria-current={accessibility.current}
               data-testid={
@@ -1988,30 +2074,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {inFolder && props.childrenFolded !== undefined && props.onToggleChildren ? (
-              // Sits in the indent, so parents and leaves keep their titles in line.
-              <button
-                type="button"
-                aria-expanded={!props.childrenFolded}
-                aria-label={
-                  props.childrenFolded ? gt`Show child sessions` : gt`Fold child sessions`
-                }
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  props.onToggleChildren?.(threadKey);
-                }}
-                className="-ms-5 flex size-3 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <ChevronDownIcon
-                  aria-hidden
-                  className={cn(
-                    "size-3 transition-transform",
-                    props.childrenFolded && "-rotate-90",
-                  )}
-                />
-              </button>
-            ) : null}
             {inFolder ? (
               <span className="flex size-3 shrink-0 items-center justify-center">
                 <SidebarStateMark cls={attentionClass} />
@@ -2019,14 +2081,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : null}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
-            {title}
-            {relationIndicator}
-            {inFolder && props.childrenFolded && (props.foldedChildCount ?? 0) > 0 ? (
-              <span className="flex shrink-0 items-center gap-0.5 text-xs text-sidebar-muted-foreground tabular-nums">
-                <SidebarStateMark cls={props.foldedChildClass ?? "idle"} />
-                {`+${props.foldedChildCount}`}
-              </span>
-            ) : null}
+            {foldsChildren ? (
+              <>
+                {/* The count sits right after the title; what follows keeps its place at the end. */}
+                <span className="flex max-w-max min-w-12 grow-[100] basis-0 items-center gap-1.5">
+                  {title}
+                  {relationIndicator}
+                  {childFoldControl}
+                </span>
+                <span aria-hidden className="min-w-0 flex-1" />
+              </>
+            ) : (
+              <>
+                {title}
+                {relationIndicator}
+              </>
+            )}
             {outline ? (
               // The title keeps most of the line: a long machine or model name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">

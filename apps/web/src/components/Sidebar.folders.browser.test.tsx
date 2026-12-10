@@ -1050,6 +1050,69 @@ describe("sidebar folders", () => {
     expect(save).toHaveBeenCalledWith([{ path: "Team", context: "Us." }]);
   });
 
+  it("draws child sessions as a tree whose lines meet the state marks, and folds it by the count", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Check the logs", { tags: ["in:Team", "parent:thread-1"] }),
+        thread(3, "Run the tests", { tags: ["in:Team", "parent:thread-2"] }),
+        thread(4, "Draft the fix", { tags: ["in:Team", "parent:thread-1"] }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    // The real styles, so positions are what the app draws.
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    useUiStateStore.setState({ projectExpandedById: {} });
+    await using screen = await renderSidebar();
+
+    const row = (index: number) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-${index}"]`);
+    await vi.waitFor(() => expect(row(4)).not.toBeNull());
+    const markOf = (index: number) => row(index)!.querySelector(".size-3")!.getBoundingClientRect();
+    const linesOf = (index: number) =>
+      row(index)!.closest("li")!.querySelector("[data-testid=sidebar-branch-lines]")!;
+    // Each child's branch leaves its parent's line under the parent's mark and stops a pixel
+    // short of its own; a list that runs on passes the rows between.
+    const near = (actual: number, expected: number) =>
+      expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
+    const part = (index: number, kinds: string) =>
+      linesOf(index).querySelector(kinds)!.getBoundingClientRect();
+    for (const [child, parent] of [
+      [2, 1],
+      [3, 2],
+      [4, 1],
+    ] as const) {
+      const parentMark = markOf(parent);
+      const childMark = markOf(child);
+      near(part(child, "[data-branch=corner], [data-branch=trunk]").left, parentMark.left + 5);
+      const branch = part(child, "[data-branch=corner], [data-branch=stub]");
+      near(branch.right, childMark.left - 1);
+      near(branch.bottom, childMark.top + childMark.height / 2);
+    }
+    // The lead's line starts under its mark; the line of its list runs past its child's child.
+    expect(part(1, "[data-branch=opens]").top).toBeGreaterThan(markOf(1).bottom);
+    near(part(3, "[data-branch=through]").left, markOf(1).left + 5);
+    expect(linesOf(3).children).toHaveLength(2);
+    expect(linesOf(4).children).toHaveLength(1);
+
+    // The count after the lead's title folds its three sessions, and then stays as +3.
+    const hide = screen.getByRole("button", { name: "Hide 3 child sessions" });
+    await userEvent.click(hide);
+    await vi.waitFor(() => expect(row(2)).toBeNull());
+    const show = screen.getByRole("button", { name: "Show 3 child sessions" });
+    await expect.element(show).toHaveTextContent("+3");
+    row(1)!.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await vi.waitFor(() => expect(row(4)).not.toBeNull());
+    await userEvent.keyboard("{ArrowLeft}");
+    await vi.waitFor(() => expect(row(4)).toBeNull());
+  });
+
   it("lists a child session under its parent before its first message, one short step in", async () => {
     const { stack } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;

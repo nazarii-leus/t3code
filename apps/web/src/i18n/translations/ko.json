@@ -20975,6 +20975,26 @@
   "48d13bc9ce37be5e": "스레드 작업",
   "ae995bf13359c919": "포크",
   "184ef2c4573aad26": "Delegated task",
+  "e96f13aee1bd8957": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " child session"],
+        "other": ["Show ", ["count"], " child sessions"]
+      }
+    ]
+  ],
+  "1a7c92ea9db8c43a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Hide ", ["count"], " child session"],
+        "other": ["Hide ", ["count"], " child sessions"]
+      }
+    ]
+  ],
   "5d951bbad16901a1": "고정됨",
   "c44f94c59e5d5430": [
     [
@@ -20986,8 +21006,6 @@
     ]
   ],
   "4eee0e126aaba815": "깨어남 알림 닫기",
-  "c307b61db4940cba": "Show child sessions",
-  "b97fe13a205b4349": "Fold child sessions",
   "4157fd2e5b66378e": ["from ", ["parent"]],
   "2e39e8c8279662d7": "지금 스레드 깨우기",
   "a8f30f631e2b010e": "환경과의 동기화를 기다리는 중",

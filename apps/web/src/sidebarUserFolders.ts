@@ -715,12 +715,18 @@ export type SidebarFolderListRow<T> =
       readonly depth: number;
       /** How many parents above it are drawn in the same folder. */
       readonly childLevel: number;
+      /** For a child: where it sits in its parent's list, for the tree's lines; null for a root. */
+      readonly branch: SidebarRowBranch | null;
       readonly parentRowId: string;
       readonly relation: "fork" | "sub" | "task" | null;
       /** The folder the row is drawn in: its own for a root, its parent's for a child. */
       readonly folderPath: string | null;
-      /** On a parent: whether its children are folded, and those hidden by it. */
-      readonly childFold?: { readonly folded: boolean; readonly hidden: ReadonlyArray<T> };
+      /** On a parent: whether its children are folded, how many it has below, and those hidden. */
+      readonly childFold?: {
+        readonly folded: boolean;
+        readonly count: number;
+        readonly hidden: ReadonlyArray<T>;
+      };
     }
   | {
       /** The folded list of a folder's settled sessions, after its other rows. */
@@ -733,6 +739,15 @@ export type SidebarFolderListRow<T> =
       readonly expanded: boolean;
       readonly parentRowId: string;
     };
+
+/**
+ * Where a child row sits in its parent's list: `last` ends the list's line at this row; `through`
+ * says, for each list above it, whether that list's line runs on past this row.
+ */
+export interface SidebarRowBranch {
+  readonly last: boolean;
+  readonly through: ReadonlyArray<boolean>;
+}
 
 type ThreadRow<T> = Extract<SidebarFolderListRow<T>, { kind: "thread" }>;
 type SubfolderUnit<T> = Extract<SidebarFolderUnit<T>, { kind: "subfolder" }>;
@@ -764,6 +779,7 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
         parentRowId,
         relation: null,
         folderPath,
+        branch: null,
       },
     ];
   }
@@ -798,16 +814,23 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
       return [kid, ...descendants(kidKey, seen)];
     });
   const drawn = new Set<string>();
+  // `routeOnly`: a parent above is folded, so only the way to the open thread is drawn.
   const rowsOf = (
     thread: T,
     rowDepth: number,
     parentRow: string,
     relation: ThreadRow<T>["relation"],
+    branch: SidebarRowBranch | null,
+    routeOnly: boolean,
   ): ThreadRow<T>[] => {
     const key = threadKeyOf(thread);
     drawn.add(key);
     const kids = (below.get(key) ?? []).filter((kid) => !drawn.has(threadKeyOf(kid)));
-    const childRows = kids.flatMap((kid) =>
+    const folded = fold !== undefined && kids.length > 0 && fold.isChildrenFolded(key);
+    const shownKids =
+      routeOnly || folded ? kids.filter((kid) => onRoute.has(threadKeyOf(kid))) : kids;
+    const through = branch === null ? [] : [...branch.through, !branch.last];
+    const childRows = shownKids.flatMap((kid, index) =>
       rowsOf(
         kid,
         rowDepth + 1,
@@ -817,12 +840,11 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
           : kid.lineage.relationshipToParent === "subagent"
             ? "task"
             : "sub",
+        { last: index === shownKids.length - 1, through },
+        routeOnly || folded,
       ),
     );
-    const folded = fold !== undefined && kids.length > 0 && fold.isChildrenFolded(key);
-    const shown = folded
-      ? childRows.filter((row) => onRoute.has(threadKeyOf(row.thread)))
-      : childRows;
+    const family = kids.length === 0 ? [] : descendants(key);
     return [
       {
         kind: "thread",
@@ -832,21 +854,23 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
         parentRowId: parentRow,
         relation,
         folderPath,
+        branch,
         ...(fold !== undefined && kids.length > 0
           ? {
               childFold: {
                 folded,
+                count: family.length,
                 hidden: folded
-                  ? descendants(key).filter((child) => !shown.some((row) => row.thread === child))
+                  ? family.filter((child) => !childRows.some((row) => row.thread === child))
                   : [],
               },
             }
           : {}),
       },
-      ...shown,
+      ...childRows,
     ];
   };
-  return rowsOf(node.thread, depth, parentRowId, null);
+  return rowsOf(node.thread, depth, parentRowId, null, null, false);
 }
 
 /**

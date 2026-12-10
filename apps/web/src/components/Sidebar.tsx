@@ -383,6 +383,7 @@ import {
   resolveAdjacentAttentionKey,
   type SidebarAttentionClass,
   type SidebarFolderListRow,
+  type SidebarRowBranch,
   type SidebarUserFolder,
 } from "../sidebarUserFolders";
 import { useSidebarFolderLayout } from "../hooks/useSidebarFolderLayout";
@@ -5051,6 +5052,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       folderPlacement?: {
                         readonly depth: number;
                         readonly childLevel?: number;
+                        readonly branch?: SidebarRowBranch | null;
+                        readonly childDraftBelow?: boolean;
                         readonly relation: "fork" | "sub" | "task" | null;
                         readonly dropTarget: string;
                         readonly showProject?: boolean;
@@ -5058,6 +5061,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         readonly childFold?:
                           | {
                               readonly folded: boolean;
+                              readonly count: number;
                               readonly hidden: ReadonlyArray<EnvironmentThreadShell>;
                             }
                           | undefined;
@@ -5108,6 +5112,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           showProject={folderPlacement?.showProject}
                           fromParentTitle={folderPlacement?.fromParent ?? null}
                           childrenFolded={folderPlacement?.childFold?.folded}
+                          childCount={folderPlacement?.childFold?.count}
+                          branch={folderPlacement?.branch}
+                          childDraftBelow={folderPlacement?.childDraftBelow}
                           foldedChildCount={folderPlacement?.childFold?.hidden.length}
                           foldedChildClass={
                             folderPlacement?.childFold
@@ -5229,19 +5236,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       readonly thread: EnvironmentThreadShell;
                       readonly depth: number;
                       readonly childLevel: number;
-                    }) =>
-                      (childDraftsShown.get(threadShellKey(row.thread)) ?? []).map((draftId) => (
+                      readonly branch: SidebarRowBranch | null;
+                      readonly childFold?: {
+                        readonly folded: boolean;
+                        readonly count: number;
+                        readonly hidden: ReadonlyArray<unknown>;
+                      };
+                    }) => {
+                      const drafts = childDraftsShown.get(threadShellKey(row.thread)) ?? [];
+                      // The drafts come first in the parent's list, above its drawn sessions.
+                      const kidsBelow =
+                        row.childFold !== undefined &&
+                        (!row.childFold.folded ||
+                          row.childFold.hidden.length < row.childFold.count);
+                      const through =
+                        row.branch === null ? [] : [...row.branch.through, !row.branch.last];
+                      return drafts.map((draftId, index) => (
                         <SidebarChildDraftRow
                           key={`child-draft:${draftId}`}
                           draftId={draftId}
                           depth={row.depth + 1}
                           childLevel={row.childLevel + 1}
                           parentRowId={threadShellKey(row.thread)}
+                          branch={{ last: !kidsBelow && index === drafts.length - 1, through }}
                           active={draftId === routeDraftIdForRows}
                           onNavigate={navigateToDraft}
                           onContextMenu={handleDraftContextMenu}
                         />
                       ));
+                    };
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
@@ -5533,6 +5556,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               {
                                 depth: row.depth,
                                 childLevel: row.childLevel,
+                                branch: row.branch,
+                                childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
                                 relation: row.relation,
                                 dropTarget: `folder:${row.folderPath}`,
                                 childFold: row.childFold,
@@ -5594,6 +5619,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 renderThreadRow(row.thread, "active", row.parentRowId, {
                                   depth: row.depth,
                                   childLevel: row.childLevel,
+                                  branch: row.branch,
+                                  childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
                                   relation: row.relation,
                                   dropTarget: "project",
                                   childFold: row.childFold,
@@ -5636,6 +5663,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               renderThreadRow(row.thread, "active", row.parentRowId, {
                                 depth: row.depth,
                                 childLevel: row.childLevel,
+                                branch: row.branch,
+                                childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
                                 relation: row.relation,
                                 dropTarget: "project",
                               }),

@@ -28,3 +28,12 @@ export const sessionRowInset = (depth: number, childLevel: number): string =>
   `calc(var(--spacing) * ${FOLDER_STEPS[clampStep(depth - childLevel)]} + ${
     Math.min(Math.max(childLevel, 0), CHILD_LEVELS_DRAWN) * CHILD_STEP_REM
   }rem)`;
+
+/**
+ * Where a tree line runs in a session row: under the state mark of the row's ancestor at `level`
+ * (1 for its folder's root session), the mark's centre as near as a 1px line can be.
+ */
+export const branchLineInset = (depth: number, childLevel: number, level: number): string =>
+  `calc(var(--spacing) * ${FOLDER_STEPS[clampStep(depth - childLevel)]} + ${
+    Math.min(Math.max(level - 1, 0), CHILD_LEVELS_DRAWN) * CHILD_STEP_REM
+  }rem + 5px)`;
