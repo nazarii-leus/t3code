@@ -47,6 +47,7 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
+  readThreadShells,
   useProjects,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -62,6 +63,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useStartChildSession } from "./useStartChildSession";
+import { childSessionsOf } from "../lib/childSessions";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
@@ -361,9 +363,28 @@ export function useThreadActionMenu(input: {
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
         case "archive": {
-          if (confirmThreadArchive) {
+          // As in the sidebar: an archived thread gets no more answers from its child sessions.
+          const { working } = childSessionsOf(thread, readThreadShells());
+          if (confirmThreadArchive || working > 0) {
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(m(msg`Archive thread "${{ title: thread.title }}"?`)),
+              api.dialogs.confirm(
+                [
+                  m(msg`Archive thread "${{ title: thread.title }}"?`),
+                  ...(working === 0
+                    ? []
+                    : [
+                        working === 1
+                          ? m(
+                              msg(
+                                "One of its child sessions is still working; its answer will not reach it.",
+                              ),
+                            )
+                          : m(
+                              msg`${{ count: working }} of its child sessions are still working; their answers will not reach it.`,
+                            ),
+                      ]),
+                ].join("\n"),
+              ),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
@@ -384,12 +405,22 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "delete": {
+          const children = childSessionsOf(thread, readThreadShells()).all;
           if (confirmThreadDelete) {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
                 [
                   m(msg`Delete thread "${{ title: thread.title }}"?`),
                   m(msg("This permanently clears conversation history for this thread.")),
+                  ...(children === 0
+                    ? []
+                    : [
+                        children === 1
+                          ? m(msg("Its child session stays, as a thread of its own."))
+                          : m(
+                              msg`Its ${{ count: children }} child sessions stay, as threads of their own.`,
+                            ),
+                      ]),
                 ].join("\n"),
                 { variant: "destructive" },
               ),

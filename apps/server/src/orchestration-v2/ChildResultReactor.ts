@@ -141,42 +141,55 @@ const make = Effect.gen(function* () {
       // Keyed by the turn that answered, so a replayed or later event never sends it twice.
       const key =
         index === 0 ? `${thread.id}:${result.id}` : `${thread.id}:${result.id}:${requester}`;
-      yield* engine.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:child-result:${key}`),
-        threadId: parent.id,
-        messageId: MessageId.make(`message:child-result:${key}`),
-        text: [
-          thread.deletedAt !== null && stopped
-            ? `[T3 Code: ${name} was deleted before it answered your message.]`
-            : cancelledBeforeStart(result)
-              ? `[T3 Code: your message to ${name} was taken off its queue before it was read.]`
-              : `[T3 Code: ${name} finished the turn that read your message: ${result.status}.]`,
-          ...(answer === ""
-            ? []
-            : [
-                "",
-                answer.length > RESULT_MAX_CHARS
-                  ? `${answer.slice(0, RESULT_MAX_CHARS)}\n[Cut; read the rest with t3_thread_read.]`
-                  : answer,
-              ]),
-        ].join("\n"),
-        notification: {
-          source: { kind: "subagent", childThreadId: thread.id },
-          outcome:
-            result.status === "completed"
-              ? "completed"
-              : result.status === "failed"
-                ? "failed"
-                : "cancelled",
-          summary:
-            requester === parentId ? `Result from ${thread.title}` : `Reply from ${thread.title}`,
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
+      // One card that keeps failing does not hold back the others of this turn.
+      yield* engine
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:child-result:${key}`),
+          threadId: parent.id,
+          messageId: MessageId.make(`message:child-result:${key}`),
+          text: [
+            thread.deletedAt !== null && stopped
+              ? `[T3 Code: ${name} was deleted before it answered your message.]`
+              : cancelledBeforeStart(result)
+                ? `[T3 Code: your message to ${name} was taken off its queue before it was read.]`
+                : `[T3 Code: ${name} finished the turn that read your message: ${result.status}.]`,
+            ...(answer === ""
+              ? []
+              : [
+                  "",
+                  answer.length > RESULT_MAX_CHARS
+                    ? `${answer.slice(0, RESULT_MAX_CHARS)}\n[Cut; read the rest with t3_thread_read.]`
+                    : answer,
+                ]),
+          ].join("\n"),
+          notification: {
+            source: { kind: "subagent", childThreadId: thread.id },
+            outcome:
+              result.status === "completed"
+                ? "completed"
+                : result.status === "failed"
+                  ? "failed"
+                  : "cancelled",
+            summary:
+              requester === parentId ? `Result from ${thread.title}` : `Reply from ${thread.title}`,
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.sandbox,
+          Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("bringing a child session's result to a thread failed", {
+              threadId: thread.id,
+              to: requester,
+              cause,
+            }),
+          ),
+        );
     }
     return null;
   });

@@ -7,7 +7,6 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
-  subSessionParentOf,
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
@@ -457,9 +456,7 @@ export const layer: Layer.Layer<
           );
           const answerGoesBack = yield* answerBack(
             message,
-            projections
-              .getThreadShell(input.threadId)
-              .pipe(Effect.map((shell) => (shell === null ? null : subSessionParentOf(shell)))),
+            projections.getThreadShell(input.threadId),
           );
           yield* loaded.session.value
             .steerTurn({

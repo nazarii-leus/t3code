@@ -39,7 +39,9 @@ export function DraftFolderLine(props: {
     layout,
   ).sort((left, right) => left.localeCompare(right, undefined, { sensitivity: "base" }));
   const folder = useDraftFolder(tags);
-  if (folder === null && known.length === 0) return null;
+  const parentId = threadParentTagOf(tags);
+  // Nothing to say without folders, unless the draft is someone's child session.
+  if (folder === null && known.length === 0 && parentId === null) return null;
 
   const source = folder === null ? null : sidebarFolderProjectSource(layout, folder);
   const folderProjectRef =
@@ -65,7 +67,6 @@ export function DraftFolderLine(props: {
         : chosen || activeTitle === null
           ? gt`project chosen here`
           : gt`project ${{ project: activeTitle }}, from ${{ folder: label(source.from) }}`;
-  const parentId = threadParentTagOf(tags);
   const parentTitle =
     parentId === null
       ? null

@@ -401,9 +401,10 @@ it.effect("says what a merge dropped and which threads it moved, so the app can 
   return Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const merged = yield* editThreadFolder(threads, { action: "rename", from: "A", to: "B" });
-    // The folder merged into comes back as it was, too.
+    // The folders moved, and the one merged into, come back as they were.
     expect(merged.removed).toEqual([
       { path: "A", context: "Old name." },
+      { path: "A/Sub" },
       { path: "B", context: "Kept." },
     ]);
     expect(merged.moved).toEqual([

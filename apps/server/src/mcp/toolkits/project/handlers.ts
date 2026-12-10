@@ -397,17 +397,23 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
-      // A child session in its parent's project works in its parent's checkout, as one made by hand.
+      // A child session in its parent's project works in its parent's checkout, as one made by hand,
+      // while that is still one of the project's worktrees; else in the project's root.
       const parentCheckout =
         input.parent === "self" &&
+        input.workspaceStrategy === undefined &&
         caller !== undefined &&
         caller.projectId === projectId &&
-        caller.worktreePath !== null
-          ? {
-              type: "existing_worktree" as const,
-              worktreePath: caller.worktreePath,
-              ...(caller.branch === null ? {} : { branch: caller.branch }),
-            }
+        caller.worktreePath !== null &&
+        project !== undefined
+          ? yield* projectWorktreePath(project.workspaceRoot, caller.worktreePath).pipe(
+              Effect.map((worktreePath) => ({
+                type: "existing_worktree" as const,
+                worktreePath,
+                ...(caller.branch === null ? {} : { branch: caller.branch }),
+              })),
+              Effect.orElseSucceed(() => undefined),
+            )
           : undefined;
       const workspaceStrategy =
         project !== undefined && input.workspaceStrategy?.type === "existing_worktree"
@@ -575,12 +581,21 @@ const launchesThread = McpToolAccess.startsThreads(
         parent: input.parent,
         caller,
       });
-      if (input.reply !== undefined && caller !== undefined && input.message?.trim()) {
-        yield* recordReplyRequest({
+      if (
+        input.reply !== undefined &&
+        caller !== undefined &&
+        input.message?.trim() &&
+        !(yield* recordReplyRequest({
           messageId,
           receiver: threadId,
           sender: caller.id,
           reply: input.reply,
+        }))
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message:
+            "T3 Code could not keep the reply setting, so no thread was started. Try again, or without reply.",
         });
       }
       const result = yield* ThreadMessageIntake.launchThread({

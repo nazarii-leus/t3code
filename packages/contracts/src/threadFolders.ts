@@ -367,7 +367,6 @@ export function removeSidebarFolder(layout: Layout, path: string): Layout {
     );
 }
 
-/** Renames the folder and its subfolders; an entry that would clash with an existing one drops. */
 /** A merged folder keeps its own settings and takes the other's where it has none. */
 const mergeFolderSettings = (
   target: SidebarFolderEntry,
@@ -390,6 +389,7 @@ const mergeFolderSettings = (
     : {}),
 });
 
+/** Renames the folder and its subfolders; one that meets an existing folder merges into it. */
 export function renameSidebarFolder(layout: Layout, from: string, to: string): Layout {
   const source = parseThreadFolderPath(from);
   const target = parseThreadFolderPath(to);

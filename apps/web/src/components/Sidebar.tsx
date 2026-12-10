@@ -5,7 +5,6 @@ import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
   THREAD_FOLDER_MAX_DEPTH,
-  subSessionParentOf,
   threadDrawnParentOf,
   type EnvironmentId,
   type ScopedProjectRef,
@@ -229,6 +228,7 @@ import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { folderInset } from "./sidebar/folderInset";
 import { useStartChildSession } from "../hooks/useStartChildSession";
+import { childSessionsOf } from "../lib/childSessions";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -1873,13 +1873,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   });
   const startSubSessionUnder = useStartChildSession(handleNewThread);
-  const childSessionsOf = (thread: EnvironmentThreadShell) =>
-    listedThreads.filter(
-      (candidate) =>
-        candidate.environmentId === thread.environmentId &&
-        subSessionParentOf({ tags: candidate.source.tags, lineage: candidate.lineage }) ===
-          thread.id,
-    );
   const parentTitleOf = (thread: EnvironmentThreadShell) => {
     const parentId = threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage });
     if (parentId === null) return null;
@@ -4219,19 +4212,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "archive": {
             // An archived thread gets no more answers: the user hears so even without confirms.
-            const working = childSessionsOf(thread).filter(
-              (child) => classByKey.get(threadShellKey(child)) === "working",
-            ).length;
+            const { working } = childSessionsOf(thread, listedThreads);
             if (confirmThreadArchive || working > 0) {
               const confirmed = await settlePromise(() =>
                 api.dialogs.confirm(
                   [
                     gt`Archive thread "${{ title: thread.title }}"?`,
-                    ...(working > 0
-                      ? [
-                          gt`${{ count: working }} of its child sessions are still working; their answers will not reach it.`,
-                        ]
-                      : []),
+                    ...(working === 0
+                      ? []
+                      : [
+                          gt`${plural(
+                            { count: working },
+                            {
+                              one: part`One of its child sessions is still working; its answer will not reach it.`,
+                              other: part`${{ count: working }} of its child sessions are still working; their answers will not reach it.`,
+                            },
+                          )}`,
+                        ]),
                   ].join("\n"),
                 ),
               );
@@ -4259,17 +4256,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "delete": {
+            const children = childSessionsOf(thread, listedThreads).all;
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
                 api.dialogs.confirm(
                   [
                     gt`Delete thread "${{ title: thread.title }}"?`,
                     gt`This permanently clears conversation history for this thread.`,
-                    ...(childSessionsOf(thread).length > 0
-                      ? [
-                          gt`Its ${{ count: childSessionsOf(thread).length }} child sessions stay, as threads of their own.`,
-                        ]
-                      : []),
+                    ...(children === 0
+                      ? []
+                      : [
+                          gt`${plural(
+                            { count: children },
+                            {
+                              one: part`Its child session stays, as a thread of its own.`,
+                              other: part`Its ${{ count: children }} child sessions stay, as threads of their own.`,
+                            },
+                          )}`,
+                        ]),
                   ].join("\n"),
                   { variant: "destructive" },
                 ),
@@ -4370,6 +4374,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           startSubSessionFor(targetKey);
           return;
         }
+        // As the row menu: a delegated task goes where the thread it works for goes.
+        if (target.lineage.relationshipToParent === "subagent") {
+          toastManager.add({
+            type: "warning",
+            title: gt`A delegated task stays with the thread it works for`,
+            description: gt`Move that thread; its tasks go along.`,
+          });
+          return;
+        }
         const selected = useThreadSelectionStore.getState().selectedThreadKeys;
         const refs = (selected.has(targetKey) ? [...selected] : [targetKey]).flatMap((key) => {
           const ref = parseScopedThreadKey(key);
@@ -4421,6 +4434,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attentionFilter,
     attentionOrderedKeys,
     classByKey,
+    gt,
     folderActions,
     recentOpen,
     draftIdByRowKey,
@@ -4514,7 +4528,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 })),
               },
             ]),
-        ...(openThread === null
+        // Child sessions and folders are drawn only in the folder view.
+        ...(openThread === null ||
+        projectFolders === null ||
+        openThread.lineage.relationshipToParent === "subagent"
           ? []
           : [
               {
@@ -4523,8 +4540,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ...(newSubSessionShortcutLabel ? { detail: newSubSessionShortcutLabel } : {}),
               },
             ]),
-        { id: "new-folder", label: gt`New folder…`, separatorBefore: true },
-        { id: "add-project", label: gt`Add project…` },
+        ...(projectFolders === null
+          ? []
+          : [{ id: "new-folder", label: gt`New folder…`, separatorBefore: true }]),
+        { id: "add-project", label: gt`Add project…`, separatorBefore: projectFolders === null },
       ];
       const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
       if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -5096,7 +5115,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           onToggleChildren={folderPlacement?.childFold ? toggleChildren : undefined}
                           onMoveInFolder={folderPlacement ? moveSessionInFolder : undefined}
-                          onNewSubSession={folderPlacement ? startSubSessionFor : undefined}
+                          onNewSubSession={
+                            // A delegated task is its coordinator's helper, with no children.
+                            folderPlacement && folderPlacement.relation !== "task"
+                              ? startSubSessionFor
+                              : undefined
+                          }
                           navigationParent={
                             outline?.id ??
                             folderRow ??
@@ -5112,7 +5136,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : "settle"
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
-                          settleInMenu={projectFolders !== null}
+                          settleInMenu={unfiled !== null}
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
@@ -5483,12 +5507,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         items.push(newFolderHeading(null));
                         if (unfiled !== null) {
-                          const unfiledRows =
-                            attentionFilterKeys === null
-                              ? unfiled.rows
-                              : unfiled.allRows.filter((row) =>
-                                  attentionFilterKeys.has(threadShellKey(row.thread)),
-                                );
+                          // As in the other folders, a parent stays for its matching child.
+                          const unfiledRows = (() => {
+                            if (attentionFilterKeys === null) return unfiled.rows;
+                            const matches = unfiled.allRows.filter((row) =>
+                              attentionFilterKeys.has(threadShellKey(row.thread)),
+                            );
+                            const above = new Set<string>();
+                            const byKey = new Map(
+                              unfiled.allRows.map((row) => [threadShellKey(row.thread), row]),
+                            );
+                            for (const match of matches) {
+                              for (
+                                let parent = byKey.get(match.parentRowId);
+                                parent !== undefined && !above.has(threadShellKey(parent.thread));
+                                parent = byKey.get(parent.parentRowId)
+                              ) {
+                                above.add(threadShellKey(parent.thread));
+                              }
+                            }
+                            return unfiled.allRows.filter(
+                              (row) =>
+                                matches.includes(row) || above.has(threadShellKey(row.thread)),
+                            );
+                          })();
                           // Always there as the way out of a folder; a filter shows it only with a match.
                           if (unfiledRows.length > 0 || attentionFilterKeys === null) {
                             items.push(
@@ -5516,6 +5558,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   dropTarget: "project",
                                   childFold: row.childFold,
                                   showProject: true,
+                                  fromParent:
+                                    row.relation === null ? parentTitleOf(row.thread) : null,
                                 }),
                               );
                             }

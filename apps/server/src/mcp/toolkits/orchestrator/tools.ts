@@ -245,7 +245,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "List threads newest first, in one project, with `allProjects`, in one sidebar `folder` and its subfolders, or the child sessions of `subSessionOf` (`self`: yours). Delegated tasks too unless `includeSubagents:false`. Page with `cursor`.",
+    "List threads newest first, in one project, with `allProjects`, in one sidebar `folder` and its subfolders, or the child sessions of `subSessionOf` (`self`: yours; not delegated tasks or forks). Delegated tasks are listed unless `includeSubagents:false`. Page with `cursor`.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,

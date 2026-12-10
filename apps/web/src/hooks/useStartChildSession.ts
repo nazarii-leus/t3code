@@ -1,8 +1,9 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   childSessionDepth,
   DEFAULT_CHILD_SESSION_MAX_DEPTH,
+  ThreadId,
   threadFolderTag,
   threadParentTag,
 } from "@t3tools/contracts";
@@ -11,7 +12,7 @@ import { useGT } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { resolveFolderProjectRef } from "~/lib/chatThreadActions";
 import { listedThreadFolder } from "~/lib/threadFolderState";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { readThreadShell, useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import type { NewThreadHandler } from "./useHandleNewThread";
 import { usePrimarySettings } from "./useSettings";
@@ -25,7 +26,6 @@ export function useStartChildSession(
   handleNewThread: NewThreadHandler,
 ): (thread: EnvironmentThreadShell) => void {
   const gt = useGT();
-  const shells = useVisibleThreadShells();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const layout = usePrimarySettings((settings) => settings.sidebarFolders) ?? [];
@@ -48,10 +48,9 @@ export function useStartChildSession(
     });
     const depth =
       childSessionDepth(asFiled(thread), (id) => {
-        const parent = shells.find(
-          (shell) => shell.environmentId === thread.environmentId && shell.id === id,
-        );
-        return parent === undefined ? null : asFiled(parent);
+        // Read when asked, so the chat header does not redraw with every thread.
+        const parent = readThreadShell(scopeThreadRef(thread.environmentId, ThreadId.make(id)));
+        return parent === null ? null : asFiled(parent);
       }) + 1;
     if (depth > maxDepth) {
       toastManager.add({

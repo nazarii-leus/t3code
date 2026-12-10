@@ -24,12 +24,18 @@ it.effect(
         yield* recordReplyRequest({ messageId: "m1", receiver: "b", sender: "a", reply: true });
         yield* recordReplyRequest({ messageId: "m2", receiver: "b", sender: "lead", reply: false });
         const answerBack = yield* makeAnswerBackCheck;
-        const parent = Effect.succeed("lead");
-        expect(yield* answerBack({ id: "m1", senderThreadId: "a" }, parent)).toBe(true);
-        expect(yield* answerBack({ id: "m2", senderThreadId: "lead" }, parent)).toBe(false);
-        expect(yield* answerBack({ id: "m3", senderThreadId: "lead" }, parent)).toBe(true);
-        expect(yield* answerBack({ id: "m4", senderThreadId: "c" }, parent)).toBe(false);
-        expect(yield* answerBack({ id: "m5" }, parent)).toBeUndefined();
+        const child = Effect.succeed({
+          tags: ["parent:lead"],
+          lineage: { relationshipToParent: null },
+        });
+        expect(yield* answerBack({ id: "m1", senderThreadId: "a" }, child)).toBe(true);
+        expect(yield* answerBack({ id: "m2", senderThreadId: "lead" }, child)).toBe(false);
+        expect(yield* answerBack({ id: "m3", senderThreadId: "lead" }, child)).toBe(true);
+        expect(yield* answerBack({ id: "m4", senderThreadId: "c" }, child)).toBe(false);
+        expect(yield* answerBack({ id: "m5" }, child)).toBeUndefined();
+        // A delegated task's end reaches its coordinator anyway: its prompt stays as it was.
+        const task = Effect.succeed({ tags: [], lineage: { relationshipToParent: "subagent" } });
+        expect(yield* answerBack({ id: "m6", senderThreadId: "lead" }, task)).toBeUndefined();
       }).pipe(withStateDir(stateDir));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

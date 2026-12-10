@@ -613,3 +613,20 @@ it.effect(
       ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.live("still answers the next sender when one sender's card keeps failing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
+    const { dispatched, asked, ended } = harness(
+      [run("r1", "completed")],
+      [fromLead("m1", "r1"), fromPeer("m2", "r1"), answer("r1", "Codeword HERON.")],
+      // The first card fails on its first try and on each of its three retries.
+      { stateDir, failures: 4 },
+    );
+    yield* asked({ messageId: "m2", sender: "peer", reply: true });
+    // Real time: the retries wait 3.5 s in all.
+    yield* ended("r1", "completed");
+    expect(dispatched.map((command) => command.threadId)).toEqual(["peer"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

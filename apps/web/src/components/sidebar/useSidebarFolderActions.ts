@@ -31,7 +31,7 @@ import {
   type SidebarFolderSort,
   threadFolderOf,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { useState } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -280,15 +280,22 @@ export function useSidebarFolderActions(input: {
   };
 
   // A removal or merge can be taken back: the dropped settings return, the threads go home.
-  const offerUndo = (title: string, edited: SidebarFolderEdited) => {
+  /** `created`: folders the edit made, which the undo takes away again. */
+  const offerUndo = (
+    title: string,
+    edited: SidebarFolderEdited,
+    created: ReadonlyArray<string> = [],
+  ) => {
     if (input.primaryEnvironmentId === null) return;
     if (edited.removed.length === 0 && edited.moved.length === 0) return;
     const environmentId = input.primaryEnvironmentId;
     const undo = async () => {
-      if (edited.removed.length > 0) {
+      if (edited.removed.length > 0 || created.length > 0) {
         input.editLayout((layout) => [
-          ...layout.map(
-            (entry) => edited.removed.find((dropped) => dropped.path === entry.path) ?? entry,
+          ...layout.flatMap((entry) =>
+            created.includes(entry.path)
+              ? []
+              : [edited.removed.find((dropped) => dropped.path === entry.path) ?? entry],
           ),
           ...edited.removed.filter(
             (dropped) => !layout.some((entry) => entry.path === dropped.path),
@@ -314,28 +321,46 @@ export function useSidebarFolderActions(input: {
   const renameFolder = async (from: string, to: string) => {
     const merges = knownPaths.includes(to);
     // The folder merged into keeps its own settings and takes the others only where it has none.
-    const loses = input.layout.some((entry) => {
+    const pairs = input.layout.flatMap((entry) => {
       const target = renameThreadFolderPath(entry.path, from, to);
       const kept = input.layout.find((other) => other.path === target);
-      return (
-        kept !== undefined &&
-        ((entry.context !== undefined && kept.context !== undefined) ||
-          (entry.project !== undefined && kept.project !== undefined))
-      );
+      return kept === undefined ? [] : [{ entry, kept }];
     });
-    if (
-      merges &&
-      !(await readLocalApi()?.dialogs.confirm(
-        loses
-          ? gt`Merge folder "${{ folder: from }}" into "${{ target: to }}"? Where both have a project or context, "${{ target: to }}" keeps its own and that of "${{ folder: from }}" goes.`
-          : gt`Merge folder "${{ folder: from }}" into "${{ target: to }}"?`,
-      ))
-    ) {
+    const loses = pairs.some(
+      ({ entry, kept }) =>
+        (entry.context !== undefined && kept.context !== undefined) ||
+        (entry.project !== undefined && kept.project !== undefined),
+    );
+    const takes = pairs.some(
+      ({ entry, kept }) =>
+        (entry.context !== undefined && kept.context === undefined) ||
+        (entry.project !== undefined && kept.project === undefined),
+    );
+    const question = gt`Merge folder "${{ folder: from }}" into "${{ target: to }}"?`;
+    const settings = [
+      ...(loses
+        ? [
+            gt`Where both have a project or context, "${{ target: to }}" keeps its own and that of "${{ folder: from }}" goes.`,
+          ]
+        : []),
+      ...(takes
+        ? [
+            gt`Where only "${{ folder: from }}" has a project or context, "${{ target: to }}" takes it.`,
+          ]
+        : []),
+    ];
+    if (merges && !(await readLocalApi()?.dialogs.confirm([question, ...settings].join(" ")))) {
       return;
     }
     const edited = await editFolder({ action: "rename", from, to });
     if (merges && edited !== null) {
-      offerUndo(gt`Merged "${{ folder: from }}" into "${{ target: to }}"`, edited);
+      // Folders of the merged one that the target did not have are new, and go on undo.
+      const before = new Set(edited.removed.map((entry) => entry.path));
+      const created = edited.removed.flatMap((entry) => {
+        const moved = renameThreadFolderPath(entry.path, from, to);
+        return moved === null || before.has(moved) ? [] : [moved];
+      });
+      offerUndo(gt`Merged "${{ folder: from }}" into "${{ target: to }}"`, edited, created);
     }
   };
 
@@ -515,6 +540,14 @@ export function useSidebarFolderActions(input: {
       };
     }
     const fromName = from.split("/").at(-1) ?? from;
+    const parentOf = (path: string) =>
+      path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : null;
+    if (zone === "into" && parentOf(from) === to) {
+      return { ok: false, label: gt`Already in ${{ folder: name }}` };
+    }
+    if (zone !== "into" && to.split("/").length > 2 && parentOf(from) === parentOf(to)) {
+      return { ok: false, label: gt`Folders here go A to Z` };
+    }
     if (zone === "into" && knownPaths.includes(`${to}/${fromName}`)) {
       return {
         ok: false,
@@ -685,13 +718,20 @@ export function useSidebarFolderActions(input: {
           {
             id: "move-to" as const,
             label: gt({ context: "move a subfolder to another folder" })`Move to`,
-            disabled: !writable || moveTargets.length + (isTop ? 0 : 1) === 0,
+            disabled: !writable,
             children: [
               ...moveTargets.map((target) => ({
                 id: `move-into:${target}` as const,
                 label: target.replaceAll("/", " / "),
               })),
-              ...(isTop
+              ...(isTop ||
+              planSidebarFolderDrop({
+                knownPaths,
+                displayedTops: topPaths,
+                from: path,
+                to: topPaths.at(-1) ?? path,
+                zone: "after",
+              }) === null
                 ? []
                 : [
                     {
@@ -772,13 +812,25 @@ export function useSidebarFolderActions(input: {
             );
             const subfolders = knownPaths.filter((known) => known.startsWith(`${path}/`)).length;
             const where =
-              subfolders > 0
+              subfolders === 0
                 ? up === null
-                  ? gt`Its ${{ count: subfolders }} subfolders go too; all their threads stay, without a folder.`
-                  : gt`Its ${{ count: subfolders }} subfolders go too; all their threads move up to "${{ folder: up }}".`
-                : up === null
                   ? gt`Its threads stay, without a folder.`
-                  : gt`Its threads move up to "${{ folder: up }}".`;
+                  : gt`Its threads move up to "${{ folder: up }}".`
+                : up === null
+                  ? gt`${plural(
+                      { count: subfolders },
+                      {
+                        one: part`Its subfolder goes too; all their threads stay, without a folder.`,
+                        other: part`Its ${{ count: subfolders }} subfolders go too; all their threads stay, without a folder.`,
+                      },
+                    )}`
+                  : gt`${plural(
+                      { count: subfolders },
+                      {
+                        one: part`Its subfolder goes too; all their threads move up to "${{ folder: up }}".`,
+                        other: part`Its ${{ count: subfolders }} subfolders go too; all their threads move up to "${{ folder: up }}".`,
+                      },
+                    )}`;
             if (
               (count > 0 || settings || subfolders > 0) &&
               !(await api.dialogs.confirm(

@@ -8111,10 +8111,6 @@
   "b80b9f86f2172c46": "Todos los proyectos",
   "7f1ecb85ce32596b": "No se pudo copiar la rama",
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
-  "45f2cfdecaea444d": "A delegated task cannot have child sessions",
-  "7425fe17c6001357": "Start one from the thread it works for.",
-  "d8288ca652507e1d": ["Child sessions go ", ["max"], " levels deep"],
-  "8ae1fd26ecf58abb": "Forks and delegated tasks count as levels too. Change it in Settings, Labs, Child session depth.",
   "5b587d57f3484504": "Try again when the connection is back.",
   "98fc8937fe327596": "El título del hilo no puede estar vacío",
   "44d341907571bd4f": "No se pudo cambiar el nombre del hilo",
@@ -8179,16 +8175,35 @@
   "d496164500ab1b6d": "Ruta no disponible",
   "aed3c03f29d8a756": "Este hilo no tiene una ruta de espacio de trabajo para copiar.",
   "4bc62b1c19ddcfc8": ["¿Archivar el hilo \"", ["title"], "\"?"],
-  "a6f745030341d0d4": [
-    ["count"],
-    " of its child sessions are still working; their answers will not reach it."
+  "6e39c522c9d5b40e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "One of its child sessions is still working; its answer will not reach it.",
+        "other": [
+          ["count"],
+          " of its child sessions are still working; their answers will not reach it."
+        ]
+      }
+    ]
   ],
   "0b4cbe90b5ec4cd8": "Hilo archivado, pero falló la navegación",
   "bce781677dec6069": "No se pudo archivar el hilo",
   "5e26a7ec14a66804": ["¿Eliminar el hilo \"", ["title"], "\"?"],
   "58be89b53188dea6": "Esto borra de forma permanente el historial de conversación de este hilo.",
-  "2e74d4b9d8565dd1": ["Its ", ["count"], " child sessions stay, as threads of their own."],
+  "c0d84b568bcfd8d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Its child session stays, as a thread of its own.",
+        "other": ["Its ", ["count"], " child sessions stay, as threads of their own."]
+      }
+    ]
+  ],
   "2713f967f437f01d": "No se pudo eliminar el hilo",
+  "39cb6cc3345001da": "Move that thread; its tasks go along.",
   "5af4230878dbf1a5": "Nuevo hilo en",
   "7f7d6464722cf6dc": ["New child session of ", ["title"]],
   "eaae62c59e280f49": "Nueva carpeta…",
@@ -9219,6 +9234,10 @@
   "80d6f348b2263cd0": "Ajuste guardado en algunos entornos",
   "e75521c17d51ef09": ["Guardado en ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Abrir en el panel lateral",
+  "45f2cfdecaea444d": "A delegated task cannot have child sessions",
+  "7425fe17c6001357": "Start one from the thread it works for.",
+  "d8288ca652507e1d": ["Child sessions go ", ["max"], " levels deep"],
+  "8ae1fd26ecf58abb": "Forks and delegated tasks count as levels too. Change it in Settings, Labs, Child session depth.",
   "8d739f39efade9eb": ["No se pudo copiar. Escribe ", ["command"], " en su lugar."],
   "5d3ec9d6b326fe06": "No se pudo iniciar el análisis",
   "39c2d2c7b54388eb": [
@@ -9230,6 +9249,13 @@
   "540d71acaee1e158": "T3 Code no pudo abrir un hilo nuevo.",
   "6e01e12de3f3f856": "Esta máquina no puede iniciar hilos sin un proyecto.",
   "2154e532c4f5d9e7": "Iniciando el análisis…",
+  "b6c7dd25977e045c": "One of its child sessions is still working; its answer will not reach it.",
+  "a6f745030341d0d4": [
+    ["count"],
+    " of its child sessions are still working; their answers will not reach it."
+  ],
+  "49ce2ed90a8cb1bc": "Its child session stays, as a thread of its own.",
+  "2e74d4b9d8565dd1": ["Its ", ["count"], " child sessions stay, as threads of their own."],
   "73a5d7d37a9886ae": "Acciones del hilo no disponibles",
   "26510fdbb3f18bcb": "Este hilo aún no se ha cargado.",
   "bc7f37aa902e403d": "No se puede archivar mientras el proveedor está activo.",
@@ -22547,21 +22573,23 @@
   "baccbe590a585263": "arrastra para ordenar",
   "40def19c60cc587d": ["No se pudieron mover ", ["failed"], " de ", ["total"], " hilos"],
   "cab0cdda66211faa": "Los demás se movieron. Vuelve a intentarlo cuando vuelva la conexión.",
-  "39cb6cc3345001da": "Move that thread; its tasks go along.",
   "7de378957b9ef47b": "Move it to another folder, or choose Make independent first.",
   "6dfaab910aa48b55": "Folder not changed",
-  "4d43eaa11ae755e2": [
-    "Merge folder \"",
-    ["folder"],
-    "\" into \"",
-    ["target"],
-    "\"? Where both have a project or context, \"",
+  "f178f36fdc2829e0": ["Merge folder \"", ["folder"], "\" into \"", ["target"], "\"?"],
+  "3d5a49f0d252cb45": [
+    "Where both have a project or context, \"",
     ["target"],
     "\" keeps its own and that of \"",
     ["folder"],
     "\" goes."
   ],
-  "f178f36fdc2829e0": ["Merge folder \"", ["folder"], "\" into \"", ["target"], "\"?"],
+  "5e955b348d4b6b9e": [
+    "Where only \"",
+    ["folder"],
+    "\" has a project or context, \"",
+    ["target"],
+    "\" takes it."
+  ],
   "871cc07f54260241": ["Merged \"", ["folder"], "\" into \"", ["target"], "\""],
   "64f5846905c43492": "Nombre de carpeta no aplicado",
   "df9babfb45e2e172": "A name has 1 to 60 characters and no \"/\", and folders go four levels deep.",
@@ -22571,6 +22599,7 @@
   "697eebd621885eb5": "Move to the top level",
   "e1ccc7870f30f6fc": ["Colocar antes de ", ["folder"]],
   "025d768b34b39964": ["Colocar después de ", ["folder"]],
+  "6e2a45c5854e3c9c": "Folders here go A to Z",
   "70af6a6ee5d3c3d3": [["folder"], " ya tiene una carpeta ", ["name"]],
   "ca0063c7a746a3f6": "Folders go four levels deep at most",
   "9fc8f1005c51dab9": "No se puede colocar aquí",
@@ -22590,20 +22619,38 @@
   "fd14ee0f353986a9": "Mover a",
   "aba9d2a430a66a06": "Nivel superior",
   "d4859ce376ecbafd": "Quitar carpeta…",
-  "2ecd2219b9509692": [
-    "Its ",
-    ["count"],
-    " subfolders go too; all their threads stay, without a folder."
-  ],
-  "ea83c99200655d6f": [
-    "Its ",
-    ["count"],
-    " subfolders go too; all their threads move up to \"",
-    ["folder"],
-    "\"."
-  ],
   "b09abd9cdd4de571": "Its threads stay, without a folder.",
   "37ff6837f28236c7": ["Its threads move up to \"", ["folder"], "\"."],
+  "ceebb8d932b14b07": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Its subfolder goes too; all their threads stay, without a folder.",
+        "other": [
+          "Its ",
+          ["count"],
+          " subfolders go too; all their threads stay, without a folder."
+        ]
+      }
+    ]
+  ],
+  "4ff5f937048ee816": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Its subfolder goes too; all their threads move up to \"", ["folder"], "\"."],
+        "other": [
+          "Its ",
+          ["count"],
+          " subfolders go too; all their threads move up to \"",
+          ["folder"],
+          "\"."
+        ]
+      }
+    ]
+  ],
   "015dacee7517a858": [
     "Remove folder \"",
     ["folder"],

@@ -172,6 +172,15 @@ describe("buildSidebarUserFolders", () => {
     expect(summarize(build(threads, [{ path: "Tasks", order: ["/PuL", "gone"] }])).folders).toEqual(
       ["Tasks: PuL[pul] Brummer[brummer] asks idle-a idle-b"],
     );
+    // Deeper folders stay A to Z, whatever order a drag of the top folder's units saved.
+    const deeper = [
+      thread("z", 6, { tags: ["in:Tasks/PuL/Zed"] }),
+      thread("a", 7, { tags: ["in:Tasks/PuL/Alpha"] }),
+    ];
+    expect(
+      summarize(build(deeper, [{ path: "Tasks", order: ["/PuL/Zed", "/PuL/Alpha", "/PuL"] }]))
+        .folders,
+    ).toEqual(["Tasks: PuL[] PuL/Alpha[a] PuL/Zed[z]"]);
   });
 
   it("sorts by title, creation (newest first) or the saved order, in subfolders too", () => {
@@ -364,10 +373,11 @@ describe("flattenSidebarUserFolders", () => {
       "  [A] <ufolder:Tasks> 0",
       "    y",
       "  [B] <ufolder:Tasks> 1",
-      "    z",
       "    [Deep] <ufolder:Tasks/B> 1",
       "      [Down] <ufolder:Tasks/B/Deep> 1",
       "        x",
+      // A subfolder's own threads come after its subfolders, as a top folder's do.
+      "    z",
     ]);
     // Folding B folds what is inside it; only the open thread stays, with the folders above it.
     expect(drawn(["Tasks/B"])).toEqual([
@@ -406,7 +416,20 @@ describe("flattenSidebarUserFolders", () => {
       thread("child", 2, { tags: ["in:Tasks", "parent:lead"] }),
       thread("grandchild", 3, { tags: ["in:Tasks", "parent:child"] }),
       thread("second", 4, { tags: ["in:Tasks", "parent:lead"] }),
+      thread("copy", 5, { forkOf: "child" }),
     ];
+    const relations = flattenSidebarUserFolders({
+      folders: build(family).folders,
+      isCollapsed: () => false,
+      routeKey: null,
+    }).flatMap((row) => (row.kind === "thread" ? [`${row.thread.id}:${row.relation}`] : []));
+    expect(relations).toEqual([
+      "lead:null",
+      "child:sub",
+      "grandchild:sub",
+      "copy:fork",
+      "second:sub",
+    ]);
     const drawn = (folded: ReadonlyArray<string>, routeKey: string | null = null) =>
       flattenSidebarUserFolders({
         folders: build(family).folders,
@@ -424,16 +447,17 @@ describe("flattenSidebarUserFolders", () => {
       "  lead <ufolder:Tasks>",
       "    child <local:lead>",
       "      grandchild <local:child>",
+      "      copy <local:child>",
       "    second <local:lead>",
     ]);
     expect(drawn(["local:child"])).toEqual([
       "  lead <ufolder:Tasks>",
-      "    child <local:lead> +1",
+      "    child <local:lead> +2",
       "    second <local:lead>",
     ]);
     // A folded lead keeps the way down to the open thread.
     expect(drawn(["local:lead"], "local:grandchild")).toEqual([
-      "  lead <ufolder:Tasks> +1",
+      "  lead <ufolder:Tasks> +2",
       "    child <local:lead>",
       "      grandchild <local:child>",
     ]);
@@ -849,6 +873,20 @@ describe("planSidebarFolderDrop", () => {
         from: "Tasks/A/Y",
         to: "Tasks/A/X",
         zone: "before",
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses a drop that would put a moved folder over the length limit", () => {
+    // Tasks/<60>/<30> fits; its subfolder /<30> would make 128 characters.
+    const [long, name, sub] = ["L".repeat(60), "N".repeat(30), "S".repeat(30)];
+    expect(
+      planSidebarFolderDrop({
+        knownPaths: ["Tasks", `Tasks/${long}`, name, `${name}/${sub}`],
+        displayedTops: ["Tasks", name],
+        from: name,
+        to: `Tasks/${long}`,
+        zone: "into",
       }),
     ).toBeNull();
   });

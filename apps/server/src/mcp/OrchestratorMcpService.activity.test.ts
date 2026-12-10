@@ -955,6 +955,22 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     expect(yield* fs.readFileString(`${stateDir}/${recorded}`)).toBe(
       `{"messageId":"${sent.messageId}","receiver":"${foreignThreadId}","sender":"${parentThreadId}","reply":true}\n`,
     );
+    // A wish that cannot be kept stops the send, so no answer is promised that will not come.
+    const blockedDir = yield* fs.makeTempDirectory({ prefix: "t3-reply-blocked-" });
+    const refused = yield* Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      yield* fs.makeDirectory(`${config.stateDir}/reply-requests.jsonl`, { recursive: true });
+      return yield* service
+        .sendToThread(makeScope(), { threadId: foreignThreadId, message: "lost?", reply: true })
+        .pipe(Effect.flip);
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), blockedDir).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    );
+    expect(refused.message).toContain("could not keep the reply setting, so nothing was sent");
     foreignAsks = true;
     expect(
       (yield* service.sendToThread(makeScope(), { threadId: foreignThreadId, message: "and?" }))

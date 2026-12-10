@@ -4194,13 +4194,20 @@ const make = Effect.gen(function* () {
         }
       }
       // Kept before the send: the answer can come before this call returns.
-      if (input.reply !== undefined && parent !== undefined) {
-        yield* recordReplyRequest({
+      if (
+        input.reply !== undefined &&
+        parent !== undefined &&
+        !(yield* recordReplyRequest({
           messageId,
           receiver: target.thread.id,
           sender: parent.thread.id,
           reply: input.reply,
-        });
+        }))
+      ) {
+        return yield* failure(
+          "orchestration_error",
+          "T3 Code could not keep the reply setting, so nothing was sent. Send again, or without reply.",
+        );
       }
       const result = yield* threadManagement
         .sendToThread({

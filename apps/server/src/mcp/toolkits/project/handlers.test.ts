@@ -750,13 +750,18 @@ it.effect("a launch is placed by the one rule: named or caller's folder, then it
 
 it.effect("a child session in its parent's project works in its parent's checkout", () =>
   Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-child-checkout-" }),
+    );
+    const repo = path.join(root, "repo");
+    const worktree = path.join(root, "lead-work");
+    yield* fileSystem.makeDirectory(repo);
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const target = ProjectId.make("project:client-target");
-    const { dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "full-access",
-      launched,
-      otherProjectIds: [ProjectId.make("project:home")],
-      callerThread: {
+    const caller = (worktreePath: string) =>
+      ({
         id: ThreadId.make("thread:lead"),
         projectId: target,
         modelSelection: {
@@ -768,32 +773,58 @@ it.effect("a child session in its parent's project works in its parent's checkou
         providerInstanceId: ProviderInstanceId.make("claudeAgent"),
         activeRunId: "run:lead",
         tags: [],
-        worktreePath: "/worktrees/lead",
+        worktreePath,
         branch: "lead-work",
         lineage: { relationshipToParent: null, parentThreadId: null },
         archivedAt: null,
         deletedAt: null,
-      } as unknown as OrchestrationV2ThreadShell,
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    const launch = (options: { readonly parent?: "self"; readonly projectId?: ProjectId }) =>
-      toolkit
-        .handle("t3_thread_launch", { title: "Work", ...options })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
-    yield* launch({ parent: "self" });
-    // An ordinary thread, or a child in another project, starts as before.
-    yield* launch({});
-    yield* launch({ parent: "self", projectId: ProjectId.make("project:home") });
+      }) as unknown as OrchestrationV2ThreadShell;
+    const launchFrom = (
+      worktreePath: string,
+      options: { readonly parent?: "self"; readonly projectId?: ProjectId },
+    ) =>
+      Effect.gen(function* () {
+        const { dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          workspaceRoot: repo,
+          linked: true,
+          otherProjectIds: [ProjectId.make("project:home")],
+          callerThread: caller(worktreePath),
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        if (launched.length === 0) {
+          const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provide(dependencies));
+          for (const args of [
+            ["init", "-b", "main"],
+            ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "i"],
+            ["worktree", "add", "-b", "lead-work", worktree],
+          ]) {
+            yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
+          }
+        }
+        yield* toolkit
+          .handle("t3_thread_launch", { title: "Work", ...options })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      });
+    yield* launchFrom(worktree, { parent: "self" });
+    // An ordinary thread, a child in another project, or a parent whose checkout is gone: the root.
+    yield* launchFrom(worktree, {});
+    yield* launchFrom(worktree, { parent: "self", projectId: ProjectId.make("project:home") });
+    yield* launchFrom(path.join(root, "removed"), { parent: "self" });
     expect(launched.map((input) => input.workspaceStrategy)).toEqual([
-      { type: "existing_worktree", worktreePath: "/worktrees/lead", branch: "lead-work" },
+      { type: "existing_worktree", worktreePath: worktree, branch: "lead-work" },
+      { type: "root" },
       { type: "root" },
       { type: "root" },
     ]);
-  }),
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a launch retried with the same clientRequestId replays the first one", () =>

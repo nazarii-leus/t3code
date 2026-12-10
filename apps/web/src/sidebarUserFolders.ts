@@ -1,5 +1,6 @@
 import {
   effectiveThreadFolder,
+  folderNameKey,
   moveSidebarTopFolder,
   parseThreadFolderPath,
   placeSidebarFolderUnit,
@@ -226,8 +227,10 @@ function sortSessionNodes<T extends SidebarFolderThread>(
   }
 }
 
-/** Subfolders in the order he dragged them, the rest after them by name. */
-/** Subfolders as a tree read top down: each after its parent, siblings in the saved order, then A to Z. */
+/**
+ * Subfolders as a tree read top down, each after its parent: those right under the top folder in
+ * the order dragged, then by name; deeper ones by name.
+ */
 function orderSubfolderNames(
   names: ReadonlySet<string>,
   order: ReadonlyArray<string> | undefined,
@@ -243,7 +246,8 @@ function orderSubfolderNames(
     name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "";
   const below = (parent: string): string[] => {
     const siblings = [...names].filter((name) => parentOf(name) === parent);
-    const saved = placed.filter((name) => siblings.includes(name));
+    // Only subfolders right under the top folder keep a dragged order; deeper ones go A to Z.
+    const saved = parent === "" ? placed.filter((name) => siblings.includes(name)) : [];
     return [
       ...saved,
       ...siblings.filter((name) => !saved.includes(name)).toSorted(compareNames),
@@ -554,7 +558,18 @@ export function planSidebarFolderDrop(input: {
     }
     const target = parent === null ? name : `${parent}/${name}`;
     if (levels(target) + below > THREAD_FOLDER_MAX_DEPTH) return null;
-    return input.knownPaths.includes(target) ? null : target;
+    // Every folder that moves must keep a valid path, within the length limit too.
+    const moved = input.knownPaths.flatMap((path) =>
+      path === from.path || path.startsWith(`${from.path}/`)
+        ? [`${target}${path.slice(from.path.length)}`]
+        : [],
+    );
+    if (moved.some((path) => parseThreadFolderPath(path) === null)) return null;
+    // Names match regardless of case and accents, as when typed: such a folder is a clash.
+    const key = (path: string) => path.split("/").map(folderNameKey).join("/");
+    return input.knownPaths.some((path) => path !== from.path && key(path) === key(target))
+      ? null
+      : target;
   };
 
   if (input.zone === "into") {
@@ -718,6 +733,7 @@ export type SidebarFolderListRow<T> =
     };
 
 type ThreadRow<T> = Extract<SidebarFolderListRow<T>, { kind: "thread" }>;
+type SubfolderUnit<T> = Extract<SidebarFolderUnit<T>, { kind: "subfolder" }>;
 
 /** How children fold: a folded parent keeps only the open child under it. */
 export interface SidebarChildFold {
@@ -736,6 +752,11 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
   folderPath: string | null,
   fold?: SidebarChildFold,
 ): ThreadRow<T>[] {
+  if (node.children.length === 0) {
+    return [
+      { kind: "thread", thread: node.thread, depth, parentRowId, relation: null, folderPath },
+    ];
+  }
   const rootKey = threadKeyOf(node.thread);
   const family = new Set([rootKey, ...node.children.map(threadKeyOf)]);
   // A child whose own parent is not in the family hangs under the root.
@@ -971,11 +992,9 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
     );
     const subtree = (path: string) =>
       subfolders.filter((unit) => unit.path === path || unit.path.startsWith(`${path}/`));
-    const body = folder.units.flatMap((unit): SidebarFolderListRow<T>[] => {
-      if (unit.kind === "session") {
-        return keepRoute(sidebarSessionRows(unit.session, 1, rowId, folder.path, fold), collapsed);
-      }
-      const rows = rowsByPath.get(unit.path) ?? [];
+    const parentPathOf = (path: string) => path.slice(0, path.lastIndexOf("/"));
+    // A subfolder's own subfolders come before its threads, as a top folder's do.
+    const subfolderRows = (unit: SubfolderUnit<T>): SidebarFolderListRow<T>[] => {
       // Folded away, a heading stays only above the open thread.
       if (
         foldedAbove(unit.path) &&
@@ -1002,11 +1021,24 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
             unit.settled.length === 0 &&
             subtree(unit.path).length === 1,
           rowId: sidebarUserFolderRowId(unit.path),
-          parentRowId: sidebarUserFolderRowId(unit.path.slice(0, unit.path.lastIndexOf("/"))),
+          parentRowId: sidebarUserFolderRowId(parentPathOf(unit.path)),
         },
-        ...rows,
+        ...subfolders
+          .filter((inner) => parentPathOf(inner.path) === unit.path)
+          .flatMap(subfolderRows),
+        ...(rowsByPath.get(unit.path) ?? []),
       ];
-    });
+    };
+    const body = [
+      ...subfolders
+        .filter((unit) => parentPathOf(unit.path) === folder.path)
+        .flatMap(subfolderRows),
+      ...folder.units.flatMap((unit) =>
+        unit.kind === "session"
+          ? keepRoute(sidebarSessionRows(unit.session, 1, rowId, folder.path, fold), collapsed)
+          : [],
+      ),
+    ];
     return [
       heading,
       ...body,

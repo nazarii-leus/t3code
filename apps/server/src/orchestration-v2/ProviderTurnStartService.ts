@@ -24,7 +24,6 @@ import {
   RunId,
   RunAttemptId,
   NodeId,
-  subSessionParentOf,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -1469,7 +1468,7 @@ export const layer: Layer.Layer<
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
         }),
-        yield* answerBack(providerMessage, Effect.succeed(subSessionParentOf(projection.thread))),
+        yield* answerBack(providerMessage, Effect.succeed(projection.thread)),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =

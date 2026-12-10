@@ -184,11 +184,19 @@ export const editThreadFolder = Effect.fn("ThreadFolders.edit")(function* (
           const renamed = renameThreadFolderPath(entry.path, edit.from, edit.to);
           return renamed !== null && paths.has(renamed);
         });
-        // The folders merged into keep their entries as they were, for an undo.
+        // A merge returns the moved folders and those merged into as they were, for an undo.
         const into = new Set(
           merged.map((entry) => renameThreadFolderPath(entry.path, edit.from, edit.to)),
         );
-        removed = [...merged, ...layout.filter((entry) => into.has(entry.path))];
+        removed =
+          merged.length === 0
+            ? []
+            : [
+                ...layout.filter(
+                  (entry) => renameThreadFolderPath(entry.path, edit.from, edit.from) !== null,
+                ),
+                ...layout.filter((entry) => into.has(entry.path)),
+              ];
         return renameSidebarFolder(upsertSidebarFolder(layout, edit.from), edit.from, edit.to);
       }
       removed = layout.filter(

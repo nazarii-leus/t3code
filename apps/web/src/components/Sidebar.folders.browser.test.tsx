@@ -1049,6 +1049,55 @@ describe("sidebar folders", () => {
     expect(save).toHaveBeenCalledWith([{ path: "Team", context: "Us." }]);
   });
 
+  it("takes a merge back with Undo, subfolders and the folder merged into as they were", async () => {
+    // The saved layout as the merge left it: Team's subfolder now under Customers.
+    const { stack, show, save } = setup({
+      threads: THREADS,
+      layout: [
+        { path: "Customers", context: "Us." },
+        { path: "Customers/Only", context: "Inner." },
+      ],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    answerFolderEdits(stack, () => ({
+      layout: [
+        { path: "Customers", context: "Us." },
+        { path: "Customers/Only", context: "Inner." },
+      ],
+      removed: [
+        { path: "Team", context: "Us." },
+        { path: "Team/Only", context: "Inner." },
+        { path: "Customers" },
+      ],
+      moved: [{ threadId: "thread-1", from: "Team" }],
+    }));
+    const confirm = vi.fn().mockResolvedValue(true);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show },
+      dialogs: { confirm },
+    } as unknown as LocalApi);
+    await using _screen = await renderSidebar();
+    using toast = vi.spyOn(toastManager, "add");
+
+    show.mockResolvedValue("rename");
+    await renameFolder("Actions for Team", "customers");
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Merged "Team" into "Customers"' }),
+      ),
+    );
+    const undo = toast.mock.calls.at(-1)![0].actionProps as { onClick: () => void };
+    undo.onClick();
+    await vi.waitFor(() =>
+      expect(save).toHaveBeenLastCalledWith([
+        { path: "Customers" },
+        { path: "Team", context: "Us." },
+        { path: "Team/Only", context: "Inner." },
+      ]),
+    );
+  });
+
   it("edits a folder's context from its menu and revokes agents' standing permission", async () => {
     const { stack, show, save } = setup({
       threads: THREADS,
