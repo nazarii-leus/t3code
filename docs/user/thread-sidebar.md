@@ -95,7 +95,7 @@ Folder order, icons, projects and contexts are saved with the environment, so ag
 | **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                  |
 | **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
 
-Archive is refused while the thread has work left: a running turn, a queued message, a question or approval, running delegated tasks or task results it has not received yet, background agents or commands, or subagents or child sessions with work. It takes the thread's finished subagents and side chats along; unarchiving brings back the ones it took.
+Archive is refused while the thread has work left: a running turn, a queued message, a question or approval, running delegated tasks or task results it has not received yet, background agents or commands, or subagents or child sessions with work. Archiving also takes eligible local threads for finished delegated tasks and provider subagents, and side chats with no work left. Unarchiving restores only threads still archived by that action.
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 

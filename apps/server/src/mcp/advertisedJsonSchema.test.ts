@@ -125,6 +125,15 @@ it("advertises that t3_thread_launch takes a model without its provider instance
   });
 });
 
+it("describes which threads archive and unarchive take with the parent", () => {
+  const description = ThreadToolkit.tools.t3_thread_organize.description;
+  expect(description).toContain(
+    "eligible local threads for finished delegated tasks and provider subagents",
+  );
+  expect(description).toContain("side chats with no work left");
+  expect(description).toContain("`unarchive` restores only threads still archived by that action");
+});
+
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
   const schema = advertisedJsonSchema(ThreadToolkit.tools.t3_queue) as {
     properties: Record<string, unknown>;
