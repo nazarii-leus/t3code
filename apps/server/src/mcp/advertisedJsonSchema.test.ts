@@ -112,9 +112,14 @@ it("advertises that t3_thread_launch takes a model without its provider instance
     properties: {
       instanceId: {
         type: "string",
-        description: expect.stringContaining("Omit it to run `model` on your own provider"),
+        description: expect.stringContaining(
+          "Without it or `provider`, `model` runs on an instance that is allowed in the project and known to advertise it",
+        ),
       },
-      model: { type: "string" },
+      model: {
+        type: "string",
+        description: expect.stringContaining("it chooses the instance as `instanceId` describes"),
+      },
     },
     required: ["model"],
   });

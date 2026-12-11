@@ -436,7 +436,7 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
-      // What a launch that names no model starts with; a model named alone runs on its provider.
+      // What a launch that names no model starts with.
       const inheritedSelection = Effect.gen(function* () {
         if (caller !== undefined) return caller.modelSelection;
         if (projectDefaults === undefined) return undefined;
@@ -480,15 +480,34 @@ const launchesThread = McpToolAccess.startsThreads(
             )
             .map((provider) => provider.instanceId);
         });
-        const namedInstanceId = named.instanceId ?? named.provider;
-        const instanceId = namedInstanceId ?? (yield* inheritedSelection)?.instanceId;
-        if (instanceId === undefined) {
-          const offering = yield* advertisedBy(yield* registry.getProviders);
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `Pass \`modelSelection.instanceId\`: the project has no default model whose provider a launch could use. ${offering.length === 0 ? "orchestrator_capabilities lists providers and models." : `Providers known to advertise ${model}: ${offering.join(", ")}.`}`,
-          });
-        }
+        // A model named alone runs on an instance known to offer it: the caller's, else the only
+        // one, else the project default model's. With none known, it is tried on the caller's or
+        // the project default model's, whose catalog validation then refreshes.
+        const instanceOfModel = Effect.gen(function* () {
+          const candidates = yield* advertisedBy(yield* registry.getProviders);
+          const callerInstanceId = caller?.modelSelection.instanceId;
+          const projectInstanceId = projectSettings?.defaultModelSelection?.instanceId;
+          const preferred = [
+            callerInstanceId,
+            candidates.length === 1 ? candidates[0] : undefined,
+            projectInstanceId,
+          ].find((candidate) => candidate !== undefined && candidates.includes(candidate));
+          if (preferred === undefined && candidates.length > 1) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Pass \`modelSelection.instanceId\`: ${candidates.join(", ")} are all known to advertise ${model}, and none of them is ${caller === undefined ? "" : "your own provider or "}the provider of the project's default model.`,
+            });
+          }
+          const instanceId = preferred ?? callerInstanceId ?? projectInstanceId;
+          if (instanceId === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Pass \`modelSelection.instanceId\`: no provider is known to advertise ${model}, and the project has no default model. orchestrator_capabilities lists providers and models.`,
+            });
+          }
+          return instanceId;
+        });
+        const instanceId = named.instanceId ?? named.provider ?? (yield* instanceOfModel);
         const requestedSelection: ModelSelection = {
           instanceId,
           model,
@@ -530,41 +549,21 @@ const launchesThread = McpToolAccess.startsThreads(
             : { ...requestedSelection, options };
         });
         const checked = validateSelection(yield* registry.getProviders);
-        validatedModelSelection = yield* (
-          cwd === undefined
-            ? checked
-            : checked.pipe(
-                Effect.catchIf(
-                  (error) => error.code === "model_unavailable",
-                  () =>
-                    Project.ProjectService.pipe(
-                      Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
-                      Effect.flatMap((scanCwd) =>
-                        registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
-                      ),
-                      Effect.flatMap(validateSelection),
+        validatedModelSelection = yield* cwd === undefined
+          ? checked
+          : checked.pipe(
+              Effect.catchIf(
+                (error) => error.code === "model_unavailable",
+                () =>
+                  Project.ProjectService.pipe(
+                    Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
+                    Effect.flatMap((scanCwd) =>
+                      registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
                     ),
-                ),
-              )
-        ).pipe(
-          Effect.catchIf(
-            (error) => error.code === "model_unavailable" && namedInstanceId === undefined,
-            (error) =>
-              registry.getProviders.pipe(
-                Effect.flatMap(advertisedBy),
-                Effect.flatMap((offering) =>
-                  Effect.fail(
-                    offering.length === 0
-                      ? error
-                      : new OrchestratorMcpFailure({
-                          code: error.code,
-                          message: `${error.message} Without \`modelSelection.instanceId\` a launch uses provider ${instanceId}; providers known to advertise ${model}: ${offering.join(", ")}.`,
-                        }),
+                    Effect.flatMap(validateSelection),
                   ),
-                ),
               ),
-          ),
-        );
+            );
       }
       // An outside caller that names no workspace follows the new-threads-in-a-worktree
       // default, as the composer does.

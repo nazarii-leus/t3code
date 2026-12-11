@@ -91,6 +91,17 @@ const clientLaunchHarness = (input: {
     }),
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
+      // Each instance the registry reports is one Settings configures.
+      ...(input.providers === undefined
+        ? {}
+        : {
+            providerInstances: Object.fromEntries(
+              input.providers.map((provider) => [
+                provider.instanceId,
+                { driver: provider.driver, enabled: true },
+              ]),
+            ),
+          }),
       ...(input.sidebarFolders === undefined ? {} : { sidebarFolders: [...input.sidebarFolders] }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
@@ -857,104 +868,103 @@ it.effect("a child session in its parent's project works in its parent's checkou
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+// Two codex accounts both offer gpt-5.5; the project's default model is claudeAgent's claude-opus.
+const modelOnlyProviders: ServerProvider[] = (
+  [
+    ["claudeAgent", "claudeAgent", ["claude-opus", "claude-sonnet"]],
+    ["codex", "codex", ["gpt-5.4", "gpt-5.5"]],
+    ["codexWork", "codex", ["gpt-5.5"]],
+  ] as const
+).map(([instanceId, driver, models]) => ({
+  instanceId: ProviderInstanceId.make(instanceId),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  status: "ready",
+  version: null,
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00Z",
+  models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+  slashCommands: [],
+  skills: [],
+}));
+
+const codexCaller = {
+  id: ThreadId.make("thread:codex-caller"),
+  projectId: ProjectId.make("project:client-target"),
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  activeRunId: "run:codex-caller",
+  lineage: { relationshipToParent: null, parentThreadId: null },
+  archivedAt: null,
+  deletedAt: null,
+} as unknown as OrchestrationV2ThreadShell;
+
+/** Launches that name only a model, from `callerThread` or else from a client. */
+const modelOnlyLauncher = (options: {
+  readonly callerThread?: OrchestrationV2ThreadShell;
+  readonly disabledInProject?: ReadonlyArray<ProviderInstanceId>;
+}) =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const harness = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      providers: modelOnlyProviders,
+      ...options,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(harness.dependencies),
+        ),
+      ),
+    );
+    const launch = (model: string, clientRequestId?: string) =>
+      toolkit
+        .handle("t3_thread_launch", {
+          title: "Work",
+          projectId: harness.projectId,
+          modelSelection: { model },
+          ...(clientRequestId === undefined ? {} : { clientRequestId }),
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((result) => result.at(-1)?.result),
+          Effect.provide(harness.dependencies),
+        );
+    return { launch, launched, projectDefaults: harness.projectDefaults };
+  });
+
 it.effect(
-  "a launch that names only a model runs it on its caller's provider, else the project's",
+  "a launch that names only a model runs it on its caller's provider when that offers it",
   () =>
     Effect.gen(function* () {
-      const providers: ServerProvider[] = (
-        [
-          ["claudeAgent", ["claude-opus", "claude-sonnet"]],
-          ["codex", ["gpt-5.4", "gpt-5.5"]],
-        ] as const
-      ).map(([driver, models]) => ({
-        instanceId: ProviderInstanceId.make(driver),
-        driver: ProviderDriverKind.make(driver),
-        enabled: true,
-        installed: true,
-        status: "ready",
-        version: null,
-        auth: { status: "authenticated" },
-        checkedAt: "2026-01-01T00:00:00Z",
-        models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
-        slashCommands: [],
-        skills: [],
-      }));
-      const launcher = (
-        callerThread?: OrchestrationV2ThreadShell,
-        disabledInProject?: ReadonlyArray<ProviderInstanceId>,
-      ) =>
-        Effect.gen(function* () {
-          const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-          const harness = clientLaunchHarness({
-            runtimeModeCeiling: "full-access",
-            launched,
-            providers,
-            ...(callerThread === undefined ? {} : { callerThread }),
-            ...(disabledInProject === undefined ? {} : { disabledInProject }),
-          });
-          const toolkit = yield* ProjectToolkit.pipe(
-            Effect.provide(
-              McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
-                Layer.provide(harness.dependencies),
-              ),
-            ),
-          );
-          const launch = (model: string, clientRequestId?: string) =>
-            toolkit
-              .handle("t3_thread_launch", {
-                title: "Work",
-                projectId: harness.projectId,
-                modelSelection: { model },
-                ...(clientRequestId === undefined ? {} : { clientRequestId }),
-              })
-              .pipe(
-                Stream.unwrap,
-                Stream.runCollect,
-                Effect.map((result) => result.at(-1)?.result),
-                Effect.provide(harness.dependencies),
-              );
-          return { launch, launched, projectDefaults: harness.projectDefaults };
-        });
-
-      const fromThread = yield* launcher({
-        id: ThreadId.make("thread:codex-caller"),
-        projectId: ProjectId.make("project:client-target"),
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        activeRunId: "run:codex-caller",
-        lineage: { relationshipToParent: null, parentThreadId: null },
-        archivedAt: null,
-        deletedAt: null,
-      } as unknown as OrchestrationV2ThreadShell);
+      const fromThread = yield* modelOnlyLauncher({ callerThread: codexCaller });
       expect(yield* fromThread.launch("gpt-5.5")).toMatchObject({
         modelSelection: { instanceId: "codex", model: "gpt-5.5" },
       });
 
-      // Outside a thread the project's default model, claudeAgent's claude-opus, names it.
-      const client = yield* launcher();
+      // Outside a thread, a model only one provider offers runs there.
+      const client = yield* modelOnlyLauncher({});
       const sonnet = yield* client.launch("claude-sonnet", "sonnet");
       expect(sonnet).toMatchObject({
         modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet" },
       });
-      expect(yield* client.launch("gpt-5.5")).toMatchObject({
+      // A model no known catalog lists is tried on the project default model's provider.
+      expect(yield* client.launch("gpt-9")).toMatchObject({
         code: "model_unavailable",
         message:
-          "Model gpt-5.5 is not advertised by provider claudeAgent. Advertised models: claude-opus, claude-sonnet. Without `modelSelection.instanceId` a launch uses provider claudeAgent; providers known to advertise gpt-5.5: codex.",
-      });
-      // An instance the project turns off is not offered.
-      const codexOff = yield* launcher(undefined, [ProviderInstanceId.make("codex")]);
-      expect(yield* codexOff.launch("gpt-5.5")).toMatchObject({
-        code: "model_unavailable",
-        message:
-          "Model gpt-5.5 is not advertised by provider claudeAgent. Advertised models: claude-opus, claude-sonnet.",
+          "Model gpt-9 is not advertised by provider claudeAgent. Advertised models: claude-opus, claude-sonnet.",
       });
       client.projectDefaults.model = null;
-      expect(yield* client.launch("gpt-5.4")).toMatchObject({
+      expect(yield* client.launch("gpt-9")).toMatchObject({
         code: "invalid_request",
         message:
-          "Pass `modelSelection.instanceId`: the project has no default model whose provider a launch could use. Providers known to advertise gpt-5.4: codex.",
+          "Pass `modelSelection.instanceId`: no provider is known to advertise gpt-9, and the project has no default model. orchestrator_capabilities lists providers and models.",
       });
       // An accepted launch keeps its receipt, though its provider could no longer be found now.
       expect(yield* client.launch("claude-sonnet", "sonnet")).toEqual(sonnet);
@@ -962,6 +972,43 @@ it.effect(
         "claudeAgent",
         "claudeAgent",
       ]);
+    }),
+);
+
+it.effect("a launch that names only another provider's model runs on the one that offers it", () =>
+  Effect.gen(function* () {
+    const fromThread = yield* modelOnlyLauncher({ callerThread: codexCaller });
+    expect(yield* fromThread.launch("claude-sonnet")).toMatchObject({
+      modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet" },
+    });
+  }),
+);
+
+it.effect(
+  "a launch that names only a model passes over a caller's instance the project disallows",
+  () =>
+    Effect.gen(function* () {
+      const fromThread = yield* modelOnlyLauncher({
+        callerThread: codexCaller,
+        disabledInProject: [ProviderInstanceId.make("codex")],
+      });
+      expect(yield* fromThread.launch("gpt-5.5")).toMatchObject({
+        modelSelection: { instanceId: "codexWork", model: "gpt-5.5" },
+      });
+    }),
+);
+
+it.effect(
+  "a launch that names only a model several providers offer, none preferred, lists them",
+  () =>
+    Effect.gen(function* () {
+      const client = yield* modelOnlyLauncher({});
+      expect(yield* client.launch("gpt-5.5")).toMatchObject({
+        code: "invalid_request",
+        message:
+          "Pass `modelSelection.instanceId`: codex, codexWork are all known to advertise gpt-5.5, and none of them is the provider of the project's default model.",
+      });
+      expect(client.launched).toEqual([]);
     }),
 );
 
