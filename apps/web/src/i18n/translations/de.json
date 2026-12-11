@@ -8252,33 +8252,10 @@
   "d496164500ab1b6d": "Pfad nicht verfügbar",
   "aed3c03f29d8a756": "Dieser Thread hat keinen Arbeitsbereichspfad zum Kopieren.",
   "4bc62b1c19ddcfc8": ["Thread „", ["title"], "“ archivieren?"],
-  "6e39c522c9d5b40e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "One of its child sessions is still working; its answer will not reach it.",
-        "other": [
-          ["count"],
-          " of its child sessions are still working; their answers will not reach it."
-        ]
-      }
-    ]
-  ],
   "0b4cbe90b5ec4cd8": "Thread archiviert, aber die Navigation ist fehlgeschlagen",
   "bce781677dec6069": "Thread konnte nicht archiviert werden",
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
-  "c0d84b568bcfd8d5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Its child session stays, as a thread of its own.",
-        "other": ["Its ", ["count"], " child sessions stay, as threads of their own."]
-      }
-    ]
-  ],
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
   "39cb6cc3345001da": "Move that thread; its tasks go along.",
   "5af4230878dbf1a5": "Neuer Thread in",
@@ -9352,13 +9329,6 @@
   "540d71acaee1e158": "T3 Code konnte keinen neuen Thread öffnen.",
   "6e01e12de3f3f856": "Dieser Rechner kann keine Threads ohne Projekt starten.",
   "2154e532c4f5d9e7": "Einordnung wird gestartet…",
-  "b6c7dd25977e045c": "One of its child sessions is still working; its answer will not reach it.",
-  "a6f745030341d0d4": [
-    ["count"],
-    " of its child sessions are still working; their answers will not reach it."
-  ],
-  "49ce2ed90a8cb1bc": "Its child session stays, as a thread of its own.",
-  "2e74d4b9d8565dd1": ["Its ", ["count"], " child sessions stay, as threads of their own."],
   "73a5d7d37a9886ae": "Thread-Aktionen nicht verfügbar",
   "26510fdbb3f18bcb": "Dieser Thread wurde noch nicht geladen.",
   "bc7f37aa902e403d": "Archivieren ist nicht möglich, während der Anbieter aktiv ist.",
@@ -9370,6 +9340,16 @@
   "9f6d295cdaf7958b": "Der Server dieser Umgebung unterstützt das Umsortieren angehefteter Threads noch nicht. Aktualisiere den Server, um sie umzusortieren.",
   "3b890173a6021412": "Aktualisiere den Server dieser Umgebung, um aktive Threads umzusortieren.",
   "705d2c620bd5c963": "Thread gelöscht, aber die Navigation ist fehlgeschlagen",
+  "10aff23cf76de678": "Dadurch wird auch der Verlauf von 1 Subagenten gelöscht.",
+  "2aded6ac67e2c420": ["Dadurch werden auch die Verläufe von ", ["count"], " Subagenten gelöscht."],
+  "ae666187ed75cbe7": "Dadurch wird auch 1 Nebenchat gelöscht.",
+  "5db323a3817542bb": ["Dadurch werden auch ", ["count"], " Nebenchats gelöscht."],
+  "0baec534840d98fd": "1 gelöschter Thread arbeitet noch; seine Arbeit wird beendet.",
+  "1d2357df1ad6e05c": [["count"], " gelöschte Threads arbeiten noch; ihre Arbeit wird beendet."],
+  "eb51999b0d0b8022": "1 untergeordnete Sitzung bleibt als eigener Thread erhalten.",
+  "0a4261473824d629": [["count"], " untergeordnete Sitzungen bleiben als eigene Threads erhalten."],
+  "f435707ce90f0cd4": "1 Fork bleibt als eigener Thread erhalten.",
+  "880813e705aa1226": [["count"], " Forks bleiben als eigene Threads erhalten."],
   "e7948a6f2bea1555": "Archivieren konnte nicht rückgängig gemacht werden",
   "99a1e8b0fadf39c2": "Dieser Thread ist der einzige, der mit diesem Worktree verknüpft ist:",
   "82c8341b89d7abbf": "Den Worktree auch löschen?",

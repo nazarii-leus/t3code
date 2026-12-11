@@ -7784,33 +7784,10 @@
   "d496164500ab1b6d": "パスを利用できません",
   "aed3c03f29d8a756": "このスレッドにはコピーできるワークスペースのパスがありません。",
   "4bc62b1c19ddcfc8": ["スレッド「", ["title"], "」をアーカイブしますか？"],
-  "6e39c522c9d5b40e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "One of its child sessions is still working; its answer will not reach it.",
-        "other": [
-          ["count"],
-          " of its child sessions are still working; their answers will not reach it."
-        ]
-      }
-    ]
-  ],
   "0b4cbe90b5ec4cd8": "スレッドはアーカイブされましたが、移動に失敗しました",
   "bce781677dec6069": "スレッドをアーカイブできませんでした",
   "5e26a7ec14a66804": ["スレッド「", ["title"], "」を削除しますか？"],
   "58be89b53188dea6": "このスレッドの会話履歴が完全に消去されます。",
-  "c0d84b568bcfd8d5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Its child session stays, as a thread of its own.",
-        "other": ["Its ", ["count"], " child sessions stay, as threads of their own."]
-      }
-    ]
-  ],
   "2713f967f437f01d": "スレッドを削除できませんでした",
   "39cb6cc3345001da": "Move that thread; its tasks go along.",
   "5af4230878dbf1a5": "新しいスレッドの場所",
@@ -8756,13 +8733,6 @@
   "540d71acaee1e158": "T3 Code は新しいスレッドを開けませんでした。",
   "6e01e12de3f3f856": "このマシンはプロジェクトなしでスレッドを開始できません。",
   "2154e532c4f5d9e7": "トリアージを開始しています…",
-  "b6c7dd25977e045c": "One of its child sessions is still working; its answer will not reach it.",
-  "a6f745030341d0d4": [
-    ["count"],
-    " of its child sessions are still working; their answers will not reach it."
-  ],
-  "49ce2ed90a8cb1bc": "Its child session stays, as a thread of its own.",
-  "2e74d4b9d8565dd1": ["Its ", ["count"], " child sessions stay, as threads of their own."],
   "73a5d7d37a9886ae": "スレッドの操作を利用できません",
   "26510fdbb3f18bcb": "このスレッドはまだ読み込まれていません。",
   "bc7f37aa902e403d": "プロバイダーがアクティブな間はアーカイブできません。",
@@ -8774,6 +8744,20 @@
   "9f6d295cdaf7958b": "この環境のサーバーはまだピン留めしたスレッドの並べ替えをサポートしていません。並べ替えるにはサーバーを更新してください。",
   "3b890173a6021412": "アクティブなスレッドを並べ替えるには、この環境のサーバーを更新してください。",
   "705d2c620bd5c963": "スレッドは削除されましたが、移動に失敗しました",
+  "10aff23cf76de678": "1 件のサブエージェントの履歴も消去されます。",
+  "2aded6ac67e2c420": [["count"], " 件のサブエージェントの履歴も消去されます。"],
+  "ae666187ed75cbe7": "1 件のサイドチャットも消去されます。",
+  "5db323a3817542bb": [["count"], " 件のサイドチャットも消去されます。"],
+  "0baec534840d98fd": "削除するスレッドのうち 1 件はまだ動作中です。その作業は停止されます。",
+  "1d2357df1ad6e05c": [
+    "削除するスレッドのうち ",
+    ["count"],
+    " 件はまだ動作中です。その作業は停止されます。"
+  ],
+  "eb51999b0d0b8022": "1 件の子セッションは独立したスレッドとして残ります。",
+  "0a4261473824d629": [["count"], " 件の子セッションは独立したスレッドとして残ります。"],
+  "f435707ce90f0cd4": "1 件のフォークは独立したスレッドとして残ります。",
+  "880813e705aa1226": [["count"], " 件のフォークは独立したスレッドとして残ります。"],
   "e7948a6f2bea1555": "アーカイブを元に戻せませんでした",
   "99a1e8b0fadf39c2": "このワークツリーにリンクされているのは、このスレッドだけです:",
   "82c8341b89d7abbf": "ワークツリーも削除しますか？",

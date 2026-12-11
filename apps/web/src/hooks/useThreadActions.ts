@@ -13,6 +13,7 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  type OrchestrationV2ThreadDeletionPreview,
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
@@ -296,6 +297,53 @@ function threadOperationFailure(target: ScopedThreadRef) {
       );
 }
 
+/** What the server's deletion preview says goes with the threads and what stays, as dialog lines. */
+function deletionPreviewLines({
+  subagents,
+  sideChats,
+  working,
+  childSessions,
+  forks,
+}: OrchestrationV2ThreadDeletionPreview): ReadonlyArray<string> {
+  return [
+    ...(subagents === 0
+      ? []
+      : [
+          subagents === 1
+            ? m(msg("This also clears the history of 1 subagent."))
+            : m(msg`This also clears the histories of ${{ count: subagents }} subagents.`),
+        ]),
+    ...(sideChats === 0
+      ? []
+      : [
+          sideChats === 1
+            ? m(msg("This also clears 1 side chat."))
+            : m(msg`This also clears ${{ count: sideChats }} side chats.`),
+        ]),
+    ...(working === 0
+      ? []
+      : [
+          working === 1
+            ? m(msg("1 deleted thread is still working; its work stops."))
+            : m(msg`${{ count: working }} deleted threads are still working; their work stops.`),
+        ]),
+    ...(childSessions === 0
+      ? []
+      : [
+          childSessions === 1
+            ? m(msg("1 child session stays, as a thread of its own."))
+            : m(msg`${{ count: childSessions }} child sessions stay, as threads of their own.`),
+        ]),
+    ...(forks === 0
+      ? []
+      : [
+          forks === 1
+            ? m(msg("1 fork stays, as a thread of its own."))
+            : m(msg`${{ count: forks }} forks stay, as threads of their own.`),
+        ]),
+  ];
+}
+
 export function useThreadActions() {
   const archiveThreadMutation = useOrchestrationCommand(threadEnvironment.archive, {
     reportFailure: false,
@@ -366,6 +414,10 @@ export function useThreadActions() {
     reportFailure: false,
     refresh: true,
   });
+  const loadThreadDeletionPreview = useAtomQueryRunner(
+    orchestrationEnvironment.threadDeletionPreview,
+    { reportFailure: false, refresh: true },
+  );
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
     reportFailure: false,
   });
@@ -560,7 +612,7 @@ export function useThreadActions() {
     const entries = family?._tag === "Success" ? [...threads, ...family.value.threads] : threads;
     const removedIds = new Set<ThreadId>(deletedIds);
     const visited = new Set<ThreadId>([threadRef.threadId, ...removedIds]);
-    // Mirror Orchestrator.liveDeletionCascadeIds: side chats and subagents cascade.
+    // Mirror Orchestrator.liveCascadeIds: side chats and subagents cascade.
     for (const parentId of visited) {
       for (const { id, lineage } of entries) {
         if (lineage.parentThreadId !== parentId) continue;
@@ -1144,6 +1196,27 @@ export function useThreadActions() {
     );
   };
 
+  /** Confirm lines saying what deleting the threads takes with them; none if a server cannot say. */
+  const describeDeletion = async (targets: ReadonlyArray<ScopedThreadRef>) => {
+    const threadIds = new Map<EnvironmentId, Array<ThreadId>>();
+    for (const { environmentId, threadId } of targets) {
+      threadIds.set(environmentId, [...(threadIds.get(environmentId) ?? []), threadId]);
+    }
+    const previews = await Promise.all(
+      [...threadIds].map(([environmentId, ids]) =>
+        loadThreadDeletionPreview({ environmentId, input: { threadIds: ids } }),
+      ),
+    );
+    const total = { subagents: 0, sideChats: 0, working: 0, childSessions: 0, forks: 0 };
+    for (const preview of previews) {
+      if (preview._tag !== "Success") return [];
+      for (const key of Object.keys(total) as Array<keyof typeof total>) {
+        total[key] += preview.value[key];
+      }
+    }
+    return deletionPreviewLines(total);
+  };
+
   const confirmAndDeleteThread = async (target: ScopedThreadRef, knownTitle?: string) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
@@ -1152,6 +1225,7 @@ export function useThreadActions() {
 
     if (confirmThreadDelete && localApi) {
       const title = resolved?.thread.title ?? knownTitle ?? null;
+      const deletionLines = await describeDeletion([target]);
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
           [
@@ -1159,6 +1233,7 @@ export function useThreadActions() {
               ? m(msg('Delete thread "this thread"?'))
               : m(msg`Delete thread "${{ title }}"?`),
             m(msg("This permanently clears conversation history for this thread.")),
+            ...deletionLines,
           ].join("\n"),
           { variant: "destructive" },
         ),
@@ -1178,6 +1253,7 @@ export function useThreadActions() {
     archiveThread,
     unarchiveThread,
     deleteThread,
+    describeDeletion,
     confirmAndDeleteThread,
     settleThread,
     unsettleThread,

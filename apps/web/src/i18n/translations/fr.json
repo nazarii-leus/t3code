@@ -8231,33 +8231,10 @@
   "d496164500ab1b6d": "Chemin indisponible",
   "aed3c03f29d8a756": "Ce fil n’a pas de chemin d’espace de travail à copier.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
-  "6e39c522c9d5b40e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "One of its child sessions is still working; its answer will not reach it.",
-        "other": [
-          ["count"],
-          " of its child sessions are still working; their answers will not reach it."
-        ]
-      }
-    ]
-  ],
   "0b4cbe90b5ec4cd8": "Fil archivé, mais la navigation a échoué",
   "bce781677dec6069": "Échec de l’archivage du fil",
   "5e26a7ec14a66804": ["Supprimer le fil « ", ["title"], " » ?"],
   "58be89b53188dea6": "Cela efface définitivement l’historique de conversation de ce fil.",
-  "c0d84b568bcfd8d5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Its child session stays, as a thread of its own.",
-        "other": ["Its ", ["count"], " child sessions stay, as threads of their own."]
-      }
-    ]
-  ],
   "2713f967f437f01d": "Échec de la suppression du fil",
   "39cb6cc3345001da": "Move that thread; its tasks go along.",
   "5af4230878dbf1a5": "Nouveau fil dans",
@@ -9313,13 +9290,6 @@
   "540d71acaee1e158": "T3 Code n’a pas pu ouvrir de nouveau fil.",
   "6e01e12de3f3f856": "Cette machine ne peut pas démarrer de fils sans projet.",
   "2154e532c4f5d9e7": "Lancement du tri…",
-  "b6c7dd25977e045c": "One of its child sessions is still working; its answer will not reach it.",
-  "a6f745030341d0d4": [
-    ["count"],
-    " of its child sessions are still working; their answers will not reach it."
-  ],
-  "49ce2ed90a8cb1bc": "Its child session stays, as a thread of its own.",
-  "2e74d4b9d8565dd1": ["Its ", ["count"], " child sessions stay, as threads of their own."],
   "73a5d7d37a9886ae": "Actions sur le fil indisponibles",
   "26510fdbb3f18bcb": "Ce fil n’est pas encore chargé.",
   "bc7f37aa902e403d": "Impossible d’archiver tant que le fournisseur est actif.",
@@ -9331,6 +9301,19 @@
   "9f6d295cdaf7958b": "Le serveur de cet environnement ne permet pas encore de réordonner les fils épinglés. Mettez à jour le serveur pour réordonner les épingles.",
   "3b890173a6021412": "Mettez à jour le serveur de cet environnement pour réordonner les fils actifs.",
   "705d2c620bd5c963": "Fil supprimé, mais la navigation a échoué",
+  "10aff23cf76de678": "Cela efface aussi l’historique de 1 sous-agent.",
+  "2aded6ac67e2c420": ["Cela efface aussi les historiques de ", ["count"], " sous-agents."],
+  "ae666187ed75cbe7": "Cela efface aussi 1 discussion annexe.",
+  "5db323a3817542bb": ["Cela efface aussi ", ["count"], " discussions annexes."],
+  "0baec534840d98fd": "1 fil supprimé est encore en cours ; son travail s’arrête.",
+  "1d2357df1ad6e05c": [["count"], " fils supprimés sont encore en cours ; leur travail s’arrête."],
+  "eb51999b0d0b8022": "1 session enfant est conservée en tant que fil indépendant.",
+  "0a4261473824d629": [
+    ["count"],
+    " sessions enfants sont conservées en tant que fils indépendants."
+  ],
+  "f435707ce90f0cd4": "1 fil dupliqué est conservé en tant que fil indépendant.",
+  "880813e705aa1226": [["count"], " fils dupliqués sont conservés en tant que fils indépendants."],
   "e7948a6f2bea1555": "Échec de l’annulation de l’archivage",
   "99a1e8b0fadf39c2": "Ce fil est le seul associé à ce worktree :",
   "82c8341b89d7abbf": "Supprimer aussi le worktree ?",

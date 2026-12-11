@@ -8176,33 +8176,10 @@
   "d496164500ab1b6d": "Caminho indisponível",
   "aed3c03f29d8a756": "Esta thread não tem um caminho de workspace para copiar.",
   "4bc62b1c19ddcfc8": ["Arquivar a thread \"", ["title"], "\"?"],
-  "6e39c522c9d5b40e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "One of its child sessions is still working; its answer will not reach it.",
-        "other": [
-          ["count"],
-          " of its child sessions are still working; their answers will not reach it."
-        ]
-      }
-    ]
-  ],
   "0b4cbe90b5ec4cd8": "Thread arquivada, mas a navegação falhou",
   "bce781677dec6069": "Falha ao arquivar a thread",
   "5e26a7ec14a66804": ["Excluir a thread \"", ["title"], "\"?"],
   "58be89b53188dea6": "Isso apaga permanentemente o histórico de conversa desta thread.",
-  "c0d84b568bcfd8d5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Its child session stays, as a thread of its own.",
-        "other": ["Its ", ["count"], " child sessions stay, as threads of their own."]
-      }
-    ]
-  ],
   "2713f967f437f01d": "Falha ao excluir a thread",
   "39cb6cc3345001da": "Move that thread; its tasks go along.",
   "5af4230878dbf1a5": "Nova thread em",
@@ -9286,13 +9263,6 @@
   "540d71acaee1e158": "O T3 Code não conseguiu abrir uma nova thread.",
   "6e01e12de3f3f856": "Esta máquina não pode iniciar threads sem projeto.",
   "2154e532c4f5d9e7": "Iniciando a triagem…",
-  "b6c7dd25977e045c": "One of its child sessions is still working; its answer will not reach it.",
-  "a6f745030341d0d4": [
-    ["count"],
-    " of its child sessions are still working; their answers will not reach it."
-  ],
-  "49ce2ed90a8cb1bc": "Its child session stays, as a thread of its own.",
-  "2e74d4b9d8565dd1": ["Its ", ["count"], " child sessions stay, as threads of their own."],
   "73a5d7d37a9886ae": "Ações de thread indisponíveis",
   "26510fdbb3f18bcb": "Esta thread ainda não foi carregada.",
   "bc7f37aa902e403d": "Não é possível arquivar enquanto o provedor está ativo.",
@@ -9304,6 +9274,19 @@
   "9f6d295cdaf7958b": "O servidor deste ambiente ainda não permite reordenar threads fixadas. Atualize o servidor para reordená-las.",
   "3b890173a6021412": "Atualize o servidor deste ambiente para reordenar as threads ativas.",
   "705d2c620bd5c963": "Thread excluída, mas a navegação falhou",
+  "10aff23cf76de678": "Isso também apaga o histórico de 1 subagente.",
+  "2aded6ac67e2c420": ["Isso também apaga os históricos de ", ["count"], " subagentes."],
+  "ae666187ed75cbe7": "Isso também apaga 1 chat paralelo.",
+  "5db323a3817542bb": ["Isso também apaga ", ["count"], " chats paralelos."],
+  "0baec534840d98fd": "1 thread excluída ainda está em execução; o trabalho dela será interrompido.",
+  "1d2357df1ad6e05c": [
+    ["count"],
+    " threads excluídas ainda estão em execução; o trabalho delas será interrompido."
+  ],
+  "eb51999b0d0b8022": "1 sessão filha permanece como thread independente.",
+  "0a4261473824d629": [["count"], " sessões filhas permanecem como threads independentes."],
+  "f435707ce90f0cd4": "1 thread ramificada permanece como thread independente.",
+  "880813e705aa1226": [["count"], " threads ramificadas permanecem como threads independentes."],
   "e7948a6f2bea1555": "Falha ao desfazer o arquivamento",
   "99a1e8b0fadf39c2": "Esta é a única thread vinculada a este worktree:",
   "82c8341b89d7abbf": "Excluir o worktree também?",

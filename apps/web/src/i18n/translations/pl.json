@@ -8948,33 +8948,10 @@
   "d496164500ab1b6d": "Ścieżka niedostępna",
   "aed3c03f29d8a756": "Ten wątek nie ma ścieżki obszaru roboczego do skopiowania.",
   "4bc62b1c19ddcfc8": ["Zarchiwizować wątek \\\"", ["title"], "\\\"?"],
-  "6e39c522c9d5b40e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "One of its child sessions is still working; its answer will not reach it.",
-        "other": [
-          ["count"],
-          " of its child sessions are still working; their answers will not reach it."
-        ]
-      }
-    ]
-  ],
   "0b4cbe90b5ec4cd8": "Wątek zarchiwizowany, ale nawigacja nie powiodła się",
   "bce781677dec6069": "Nie udało się zarchiwizować wątku",
   "5e26a7ec14a66804": ["Usunąć wątek \\\"", ["title"], "\\\"?"],
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
-  "c0d84b568bcfd8d5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Its child session stays, as a thread of its own.",
-        "other": ["Its ", ["count"], " child sessions stay, as threads of their own."]
-      }
-    ]
-  ],
   "2713f967f437f01d": "Nie udało się usunąć wątku",
   "39cb6cc3345001da": "Move that thread; its tasks go along.",
   "5af4230878dbf1a5": "New thread in",
@@ -10192,13 +10169,6 @@
   "540d71acaee1e158": "T3 Code nie mógł otworzyć nowego wątku.",
   "6e01e12de3f3f856": "Ten komputer nie może rozpoczynać wątków bez projektu.",
   "2154e532c4f5d9e7": "Rozpoczynanie triażu…",
-  "b6c7dd25977e045c": "One of its child sessions is still working; its answer will not reach it.",
-  "a6f745030341d0d4": [
-    ["count"],
-    " of its child sessions are still working; their answers will not reach it."
-  ],
-  "49ce2ed90a8cb1bc": "Its child session stays, as a thread of its own.",
-  "2e74d4b9d8565dd1": ["Its ", ["count"], " child sessions stay, as threads of their own."],
   "73a5d7d37a9886ae": "Działania na wątkach niedostępne",
   "26510fdbb3f18bcb": "Ten wątek nie został jeszcze wczytany.",
   "bc7f37aa902e403d": "Nie można archiwizować, gdy dostawca jest aktywny.",
@@ -10210,6 +10180,20 @@
   "9f6d295cdaf7958b": "Serwer tego środowiska nie obsługuje jeszcze zmieniania kolejności przypiętych wątków. Zaktualizuj serwer, aby zmieniać kolejność przypięć.",
   "3b890173a6021412": "Zaktualizuj serwer tego środowiska, aby zmieniać kolejność aktywnych wątków.",
   "705d2c620bd5c963": "Wątek usunięty, ale nawigacja nie powiodła się",
+  "10aff23cf76de678": "To czyści też historię 1 subagenta.",
+  "2aded6ac67e2c420": ["To czyści też historie ", ["count"], " subagentów."],
+  "ae666187ed75cbe7": "To czyści też 1 czat boczny.",
+  "5db323a3817542bb": ["To czyści też czaty boczne: ", ["count"], "."],
+  "0baec534840d98fd": "1 usuwany wątek nadal działa; jego praca zostanie zatrzymana.",
+  "1d2357df1ad6e05c": [
+    "Usuwane wątki, które nadal działają: ",
+    ["count"],
+    "; ich praca zostanie zatrzymana."
+  ],
+  "eb51999b0d0b8022": "1 sesja podrzędna pozostaje jako osobny wątek.",
+  "0a4261473824d629": ["Sesje podrzędne, które pozostają jako osobne wątki: ", ["count"], "."],
+  "f435707ce90f0cd4": "1 sforkowany wątek pozostaje jako osobny wątek.",
+  "880813e705aa1226": ["Sforkowane wątki, które pozostają jako osobne wątki: ", ["count"], "."],
   "e7948a6f2bea1555": "Nie udało się cofnąć archiwizacji",
   "99a1e8b0fadf39c2": "Ten wątek jest jedynym powiązanym z tym worktree:",
   "82c8341b89d7abbf": "Usunąć również worktree?",

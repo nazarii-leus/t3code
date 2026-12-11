@@ -229,7 +229,6 @@ import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { sessionRowInset } from "./sidebar/folderInset";
 import { useStartChildSession } from "../hooks/useStartChildSession";
-import { childSessionsOf } from "../lib/childSessions";
 import { SidebarChildDraftRow } from "./sidebar/SidebarChildDraftRow";
 import { SidebarFinishedRow } from "./sidebar/SidebarFinishedRow";
 import { cn } from "~/lib/utils";
@@ -1440,6 +1439,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     markThreadUnread,
     archiveThread,
     deleteThread,
+    describeDeletion,
     detachThread,
   } = useThreadActions();
   const sidebarFolderLayout = useSidebarFolderLayout();
@@ -3889,6 +3889,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       if (clicked.value !== "delete") return;
       if (confirmThreadDelete) {
+        const deletionLines = await describeDeletion(
+          threadKeys.flatMap((threadKey) => {
+            const threadRef = parseScopedThreadKey(threadKey);
+            return threadRef === null ? [] : [threadRef];
+          }),
+        );
         const confirmed = await settlePromise(() =>
           api.dialogs.confirm(
             [
@@ -3900,6 +3906,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 },
               )}`,
               gt`This permanently clears conversation history for these threads.`,
+              ...deletionLines,
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -4317,26 +4324,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
           case "archive": {
-            // An archived thread gets no more answers: the user hears so even without confirms.
-            const { working } = childSessionsOf(thread, listedThreads);
-            if (confirmThreadArchive || working > 0) {
+            if (confirmThreadArchive) {
               const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(
-                  [
-                    gt`Archive thread "${{ title: thread.title }}"?`,
-                    ...(working === 0
-                      ? []
-                      : [
-                          gt`${plural(
-                            { count: working },
-                            {
-                              one: part`One of its child sessions is still working; its answer will not reach it.`,
-                              other: part`${{ count: working }} of its child sessions are still working; their answers will not reach it.`,
-                            },
-                          )}`,
-                        ]),
-                  ].join("\n"),
-                ),
+                api.dialogs.confirm(gt`Archive thread "${{ title: thread.title }}"?`),
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
@@ -4362,24 +4352,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "delete": {
-            const children = childSessionsOf(thread, listedThreads).all;
             if (confirmThreadDelete) {
+              const deletionLines = await describeDeletion([threadRef]);
               const confirmed = await settlePromise(() =>
                 api.dialogs.confirm(
                   [
                     gt`Delete thread "${{ title: thread.title }}"?`,
                     gt`This permanently clears conversation history for this thread.`,
-                    ...(children === 0
-                      ? []
-                      : [
-                          gt`${plural(
-                            { count: children },
-                            {
-                              one: part`Its child session stays, as a thread of its own.`,
-                              other: part`Its ${{ count: children }} child sessions stay, as threads of their own.`,
-                            },
-                          )}`,
-                        ]),
+                    ...deletionLines,
                   ].join("\n"),
                   { variant: "destructive" },
                 ),

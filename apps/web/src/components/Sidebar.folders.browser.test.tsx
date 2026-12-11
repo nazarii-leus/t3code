@@ -25,6 +25,8 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
+import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { orchestrationEnvironment } from "../state/orchestration";
 import { toastManager } from "./ui/toast";
 import { readLocalApi } from "../localApi";
 import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
@@ -46,6 +48,7 @@ vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("../hooks/useSidebarFolderLayout", { spy: true });
 vi.mock("../hooks/useThreadActions", { spy: true });
 vi.mock("../state/use-atom-command", { spy: true });
+vi.mock("../state/use-atom-query-runner", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../localApi", { spy: true });
@@ -76,6 +79,10 @@ const { useThreadActions: realUseThreadActions } = await vi.importActual<
 const { useAtomCommand: realUseAtomCommand } = await vi.importActual<
   typeof import("../state/use-atom-command")
 >("../state/use-atom-command");
+
+const { useAtomQueryRunner: realUseAtomQueryRunner } = await vi.importActual<
+  typeof import("../state/use-atom-query-runner")
+>("../state/use-atom-query-runner");
 
 const ENV = EnvironmentId.make("local");
 const PROJECT: Project = {
@@ -1515,6 +1522,63 @@ describe("sidebar folders", () => {
       { undoable: false },
     );
     expect(save).toHaveBeenCalledWith([{ path: "Team", context: "Us." }]);
+  });
+
+  it("says in the delete dialog what the server deletes with a thread and what stays", async () => {
+    const { stack, show } = setup({
+      threads: [
+        thread(1, "Parent", { tags: ["in:Team"] }),
+        thread(2, "Child session", { tags: ["parent:thread-1"] }),
+      ],
+      layout: [{ path: "Team" }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    const preview = vi.fn(async () =>
+      AsyncResult.success({ subagents: 2, sideChats: 1, working: 1, childSessions: 1, forks: 1 }),
+    );
+    vi.mocked(useAtomQueryRunner).mockImplementation(((
+      family: unknown,
+      ...rest: ReadonlyArray<never>
+    ) =>
+      family === orchestrationEnvironment.threadDeletionPreview
+        ? preview
+        : (realUseAtomQueryRunner as (...args: ReadonlyArray<unknown>) => unknown)(
+            family,
+            ...rest,
+          )) as typeof useAtomQueryRunner);
+    stack.defer(() => vi.mocked(useAtomQueryRunner).mockImplementation(realUseAtomQueryRunner));
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useEnvironmentScope).mockRestore();
+      vi.mocked(readEnvironmentScope).mockRestore();
+    });
+    const confirm = vi.fn().mockResolvedValue(false);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show },
+      dialogs: { confirm },
+    } as unknown as LocalApi);
+    await using screen = await renderSidebar();
+
+    show.mockResolvedValueOnce("delete");
+    await userEvent.click(screen.getByText("Parent", { exact: true }), { button: "right" });
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(preview).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { threadIds: ["thread-1"] },
+    });
+    expect(confirm.mock.calls[0]![0]).toBe(
+      [
+        'Delete thread "Parent"?',
+        "This permanently clears conversation history for this thread.",
+        "This also clears the histories of 2 subagents.",
+        "This also clears 1 side chat.",
+        "1 deleted thread is still working; its work stops.",
+        "1 child session stays, as a thread of its own.",
+        "1 fork stays, as a thread of its own.",
+      ].join("\n"),
+    );
   });
 
   it("draws child sessions as a tree hanging from the titles, always open", async () => {

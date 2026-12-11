@@ -7479,33 +7479,10 @@
   "d496164500ab1b6d": "路径不可用",
   "aed3c03f29d8a756": "此会话没有可复制的工作区路径。",
   "4bc62b1c19ddcfc8": ["归档会话“", ["title"], "”？"],
-  "6e39c522c9d5b40e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "One of its child sessions is still working; its answer will not reach it.",
-        "other": [
-          ["count"],
-          " of its child sessions are still working; their answers will not reach it."
-        ]
-      }
-    ]
-  ],
   "0b4cbe90b5ec4cd8": "会话已归档，但页面跳转失败",
   "bce781677dec6069": "归档会话失败",
   "5e26a7ec14a66804": ["删除会话“", ["title"], "”？"],
   "58be89b53188dea6": "这将永久清除此会话的对话历史。",
-  "c0d84b568bcfd8d5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Its child session stays, as a thread of its own.",
-        "other": ["Its ", ["count"], " child sessions stay, as threads of their own."]
-      }
-    ]
-  ],
   "2713f967f437f01d": "删除会话失败",
   "39cb6cc3345001da": "Move that thread; its tasks go along.",
   "5af4230878dbf1a5": "新会话位置",
@@ -8437,13 +8414,6 @@
   "540d71acaee1e158": "T3 Code 无法打开新会话。",
   "6e01e12de3f3f856": "本机没有项目就无法启动会话。",
   "2154e532c4f5d9e7": "正在开始问题排查…",
-  "b6c7dd25977e045c": "One of its child sessions is still working; its answer will not reach it.",
-  "a6f745030341d0d4": [
-    ["count"],
-    " of its child sessions are still working; their answers will not reach it."
-  ],
-  "49ce2ed90a8cb1bc": "Its child session stays, as a thread of its own.",
-  "2e74d4b9d8565dd1": ["Its ", ["count"], " child sessions stay, as threads of their own."],
   "73a5d7d37a9886ae": "会话操作不可用",
   "26510fdbb3f18bcb": "此会话尚未加载。",
   "bc7f37aa902e403d": "提供方仍在运行时无法归档。",
@@ -8455,6 +8425,16 @@
   "9f6d295cdaf7958b": "此环境的服务器尚不支持重新排列置顶会话。请更新服务器后再调整置顶顺序。",
   "3b890173a6021412": "请更新此环境的服务器，以重新排列活动会话。",
   "705d2c620bd5c963": "会话已删除，但跳转失败",
+  "10aff23cf76de678": "这也会清除 1 个子智能体的历史。",
+  "2aded6ac67e2c420": ["这也会清除 ", ["count"], " 个子智能体的历史。"],
+  "ae666187ed75cbe7": "这也会清除 1 个侧聊。",
+  "5db323a3817542bb": ["这也会清除 ", ["count"], " 个侧聊。"],
+  "0baec534840d98fd": "1 个被删除的会话仍在工作；其工作将停止。",
+  "1d2357df1ad6e05c": [["count"], " 个被删除的会话仍在工作；其工作将停止。"],
+  "eb51999b0d0b8022": "1 个子会话会保留，成为独立的会话。",
+  "0a4261473824d629": [["count"], " 个子会话会保留，成为独立的会话。"],
+  "f435707ce90f0cd4": "1 个分叉会保留，成为独立的会话。",
+  "880813e705aa1226": [["count"], " 个分叉会保留，成为独立的会话。"],
   "e7948a6f2bea1555": "无法撤销归档",
   "99a1e8b0fadf39c2": "此会话是唯一关联到该工作树的会话：",
   "82c8341b89d7abbf": "同时删除工作树？",
