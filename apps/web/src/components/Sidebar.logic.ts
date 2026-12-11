@@ -1090,13 +1090,29 @@ export function resolveWindowTitleThreadStatus(
 /** The class a thread counts in: one colour, one counter, one F8 tier. */
 export function resolveSidebarAttentionClass(
   thread: ThreadStatusInput & ThreadListRowStatusInput,
+  options: {
+    /** It woke from its snooze and the user has not seen it since: it is new to them. */
+    readonly woke?: boolean;
+    /** T3 resumes usage limits on its own, so a limit with a known reset asks the user nothing. */
+    readonly limitsResume?: boolean;
+  } = {},
+): SidebarAttentionClass {
+  const cls = threadAttentionClass(thread, options.limitsResume === true);
+  return options.woke === true && (cls === "idle" || cls === "waiting") ? "done" : cls;
+}
+
+function threadAttentionClass(
+  thread: ThreadStatusInput & ThreadListRowStatusInput,
+  limitsResume: boolean,
 ): SidebarAttentionClass {
   switch (resolveThreadListRowStatus(thread)) {
     case "approval":
     case "input":
     case "request":
-    case "limited":
       return "needsYou";
+    case "limited":
+      // T3 resumes a limit only at a known reset; without one the user resumes it.
+      return limitsResume && thread.runtime?.usageLimitResetAt ? "waiting" : "needsYou";
     case "failed":
       return "failed";
     case "preparing":

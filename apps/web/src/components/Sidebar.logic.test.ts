@@ -1025,6 +1025,52 @@ describe("resolveSidebarAttentionClass", () => {
   });
 });
 
+describe("resolveSidebarAttentionClass, woke and limits", () => {
+  it("counts a woke thread as unread and a limit T3 resumes as waiting", () => {
+    const idle = {
+      hasActionableProposedPlan: false,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      interactionMode: "default" as const,
+      latestRun: makeLatestRun(),
+      lastVisitedAt: "2026-03-09T10:06:00.000Z",
+      runtime: null,
+    };
+    const runtime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    };
+    const limited = {
+      ...idle,
+      runtime: { ...runtime, status: "failed" as const, lastErrorClass: "usage_limit" as const },
+    };
+    expect(resolveSidebarAttentionClass(idle, { woke: true })).toBe("done");
+    expect(
+      resolveSidebarAttentionClass(
+        { ...idle, runtime: { ...runtime, status: "idle" as const } },
+        { woke: true },
+      ),
+    ).toBe("done");
+    expect(resolveSidebarAttentionClass({ ...idle, runtime }, { woke: true })).toBe("working");
+    expect(
+      resolveSidebarAttentionClass({ ...idle, hasPendingApprovals: true }, { woke: true }),
+    ).toBe("needsYou");
+    expect(resolveSidebarAttentionClass(limited)).toBe("needsYou");
+    // T3 resumes a limit only at a known reset.
+    expect(resolveSidebarAttentionClass(limited, { limitsResume: true })).toBe("needsYou");
+    const resetKnown = {
+      ...limited,
+      runtime: { ...limited.runtime, usageLimitResetAt: "2026-03-09T21:00:00.000Z" },
+    };
+    expect(resolveSidebarAttentionClass(resetKnown)).toBe("needsYou");
+    expect(resolveSidebarAttentionClass(resetKnown, { limitsResume: true })).toBe("waiting");
+  });
+});
+
 describe("shouldCreateNewThreadInCurrentProject", () => {
   it("opens the picker when several projects are open, or only archived ones exist", () => {
     expect(shouldCreateNewThreadInCurrentProject(false, 2, 3)).toBe(false);

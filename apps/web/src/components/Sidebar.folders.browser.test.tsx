@@ -959,7 +959,11 @@ describe("sidebar folders", () => {
     using _stack = stack;
     await using screen = await renderSidebar();
     await expect.element(screen.getByRole("button", { name: "Needs you2" })).toBeInTheDocument();
-    for (const name of [/^Lead, Approval/, /^Sub, Approval/, /^Task lead, Approval/]) {
+    for (const name of [
+      /^Lead, A child session asks you/,
+      /^Sub, Waits for your approval/,
+      /^Task lead, A child session asks you/,
+    ]) {
       await expect.element(screen.getByRole("button", { name })).toBeInTheDocument();
     }
   });
@@ -984,7 +988,7 @@ describe("sidebar folders", () => {
     await expect.element(screen.getByRole("button", { name: "Needs you1" })).toBeInTheDocument();
   });
 
-  it("says whose child a session filed in another folder is", async () => {
+  it("says whose child a session is in its name, not beside its title", async () => {
     const { stack } = setup({
       threads: [
         thread(1, "Lead", { tags: ["in:Team"] }),
@@ -999,8 +1003,14 @@ describe("sidebar folders", () => {
     const row = (index: number) =>
       screen.container.querySelector(`[data-thread-item="local:thread-${index}"]`)!.textContent;
     await expect.element(screen.getByText("Away child")).toBeInTheDocument();
-    expect(row(2)).toContain("from Lead");
-    expect(row(3)).not.toContain("from Lead");
+    // Filed apart or drawn under its parent, the row is its title; its card and name say whose.
+    expect(row(2)).not.toContain("from Lead");
+    await expect
+      .element(screen.getByRole("button", { name: /^Away child, Child of “Lead”/ }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: /^Near child, Child of “Lead”/ }))
+      .toBeInTheDocument();
   });
 
   it("moves a settled child to its folder's Settled list, saying whose it is", async () => {
@@ -1029,7 +1039,9 @@ describe("sidebar folders", () => {
     await vi.waitFor(() =>
       expect(treeRows(screen.container)).toContain("local:thread-2 <ufolder:Team>"),
     );
-    expect(row(2)!.textContent).toContain("from Lead");
+    await expect
+      .element(screen.getByRole("button", { name: /^Done child, Child of “Lead”/ }))
+      .toBeInTheDocument();
   });
 
   it("moves a child with what is below it, and keeps it with its parent otherwise", async () => {
@@ -1831,5 +1843,129 @@ describe("sidebar folders", () => {
       { targetPosition: { x: 20, y: 2 } },
     );
     expect(save).toHaveBeenCalledExactlyOnceWith([{ path: "Team" }, { path: "Customers" }]);
+  });
+  it("keeps a folded folder's mark after the click that folds it", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Approve the update", {
+          tags: ["in:Customers/Brummer"],
+          hasPendingApprovals: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await using screen = await renderSidebar();
+    const heading = await vi.waitFor(() => {
+      const element = screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-row="ufolder:Customers"]',
+      );
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    await userEvent.click(heading);
+    await userEvent.unhover(heading);
+    // The click leaves focus in the heading; the pointer has gone, so the mark shows.
+    await vi.waitFor(() => {
+      const mark = heading
+        .closest("li")!
+        .querySelector<HTMLElement>("[data-testid=sidebar-folder-mark]");
+      expect(mark).not.toBeNull();
+      expect(getComputedStyle(mark!).display).not.toBe("none");
+    });
+  });
+
+  it("draws as many marks of each state as the counters count", async () => {
+    const running = (shell: EnvironmentThreadShell) =>
+      ({
+        ...shell,
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make(`run-${shell.id}`),
+          providerInstanceId: "claudeAgent",
+          providerName: null,
+          lastError: null,
+          updatedAt: "2026-11-20T10:00:00.000Z",
+        },
+      }) as never;
+    const { stack } = setup({
+      threads: [
+        running(thread(1, "Running lead", { tags: ["in:Team"] })),
+        running(thread(2, "Running child", { tags: ["in:Team", "parent:thread-1"] })),
+        thread(3, "Grandchild asks", {
+          tags: ["in:Team", "parent:thread-2"],
+          hasPendingApprovals: true,
+        }),
+        thread(4, "Other lead", { tags: ["in:Team"] }),
+      ],
+      layout: [],
+      routeThread: 4,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    // The counter beside each mark shape, and the rows' marks of that shape.
+    const counted = (shape: string) => {
+      const buttons = screen.container.querySelectorAll(
+        "[data-testid=sidebar-attention-strip] button",
+      );
+      const button = [...buttons].find((entry) => entry.querySelector(`svg.lucide-${shape}`));
+      return button ? Number(/\d+/.exec(button.textContent ?? "")?.[0] ?? 0) : 0;
+    };
+    const drawn = (shape: string) =>
+      screen.container.querySelectorAll(`[data-testid=sidebar-row-state] svg.lucide-${shape}`)
+        .length;
+    await vi.waitFor(() => expect(counted("diamond")).toBe(1));
+    expect(drawn("diamond")).toBe(counted("diamond"));
+    expect(counted("circle-dashed")).toBe(2);
+    expect(drawn("circle-dashed")).toBe(counted("circle-dashed"));
+  });
+
+  it("keeps a woke outline row's label clickable on hover", async () => {
+    const { stack } = setup({
+      threads: [
+        {
+          ...thread(1, "Grouped and woke", { tags: ["in:Team"], pinned: true }),
+          group: { id: "g1", name: "Release" },
+          snoozedUntil: "2026-11-20T08:00:00.000Z",
+          lastVisitedAt: "2026-11-19T00:00:00.000Z",
+        } as never,
+        thread(2, "Lead", { tags: ["in:Team"] }),
+      ],
+      layout: [],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await using screen = await renderSidebar();
+    const dismiss = await vi.waitFor(() => {
+      const element = screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-row="local:thread-1"] [aria-label="Dismiss Woke notification"]',
+      );
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    await userEvent.hover(dismiss.closest<HTMLElement>("[data-sidebar-row]")!);
+    await vi.waitFor(() => {
+      let opacity = 1;
+      for (let node: Element | null = dismiss; node !== null; node = node.parentElement) {
+        opacity *= Number(getComputedStyle(node).opacity);
+      }
+      expect(opacity).toBeGreaterThan(0.5);
+      const bounds = dismiss.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        bounds.left + bounds.width / 2,
+        bounds.top + bounds.height / 2,
+      );
+      expect(dismiss.contains(hit)).toBe(true);
+    });
   });
 });

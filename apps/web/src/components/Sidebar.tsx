@@ -38,6 +38,7 @@ import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-
 import {
   canSnooze,
   effectiveSnoozed,
+  isThreadWokeUnseen,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -180,7 +181,7 @@ import {
   startNewThreadInFolder,
 } from "../lib/chatThreadActions";
 import { listedThreadFolder } from "../lib/threadFolderState";
-import { useClientSettings } from "../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -627,6 +628,8 @@ function useSidebarThreads(input: {
   readonly folderLayout: ReadonlyArray<SidebarFolderEntry>;
   // While the user is at the list, sessions in folders keep their places.
   readonly holdOrder: boolean;
+  // The environment whose settings have T3 resume usage limits on its own, if any.
+  readonly limitsResumeIn: EnvironmentId | null;
 }) {
   const {
     projectScopeKey,
@@ -643,6 +646,7 @@ function useSidebarThreads(input: {
     keepEmptyFolders: keepEmpty,
     folderLayout,
     holdOrder,
+    limitsResumeIn,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -743,29 +747,44 @@ function useSidebarThreads(input: {
     }
   }
   const activeKeySet = new Set(activeThreads.map(threadShellKey));
+  const classFor = (thread: EnvironmentThreadShell, asksBelow: boolean) => {
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      localLastVisitedAtById[threadShellKey(thread)],
+    );
+    return resolveSidebarAttentionClass(
+      {
+        ...thread,
+        ...(asksBelow ? { pendingSubagentRequest: null } : {}),
+        // A task's question goes to the thread it works for, unless only the user can answer.
+        ...(thread.lineage.relationshipToParent === "subagent"
+          ? { hasPendingUserInput: thread.source.pendingRuntimeRequest?.userOnly === true }
+          : {}),
+        lastVisitedAt,
+      },
+      {
+        woke: isThreadWokeUnseen({
+          wokeAt: threadWokeAt(thread, { now: partition.snoozeNow }),
+          settled: thread.settledOverride === "settled",
+          lastVisitedAt,
+          latestRunCompletedAt: thread.latestRun?.completedAt ?? null,
+        }),
+        limitsResume: thread.environmentId === limitsResumeIn,
+      },
+    );
+  };
   const classByKey = new Map<string, SidebarAttentionClass>(
     [...pinnedThreads, ...activeThreads, ...liveDelegated, ...unreadDelegated].map((thread) => {
       const key = threadShellKey(thread);
       const asksBelow = asksBelowKeys.has(key) && (activeKeySet.has(key) || taskByKey.has(key));
-      return [
-        key,
-        resolveSidebarAttentionClass({
-          ...thread,
-          ...(asksBelow ? { pendingSubagentRequest: null } : {}),
-          // A task's question goes to the thread it works for, unless only the user can answer.
-          ...(thread.lineage.relationshipToParent === "subagent"
-            ? { hasPendingUserInput: thread.source.pendingRuntimeRequest?.userOnly === true }
-            : {}),
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[key],
-          ),
-        }),
-      ] as const;
+      return [key, classFor(thread, asksBelow)] as const;
     }),
   );
   const classOf = (thread: EnvironmentThreadShell) =>
     classByKey.get(threadShellKey(thread)) ?? "idle";
+  // A row's mark says what the counters count it as; a thread they skip has its own class.
+  const rowClassOf = (thread: EnvironmentThreadShell) =>
+    classByKey.get(threadShellKey(thread)) ?? classFor(thread, false);
   // The held order belongs to the layout it was taken under: a new sort or order applies at once.
   const [held, setHeld] = useState<{
     readonly layout: ReadonlyArray<SidebarFolderEntry>;
@@ -1024,6 +1043,7 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
+    rowClassOf,
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
@@ -1438,6 +1458,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // Only auto-resume restarts a thread that stays limited; a switch happens at the limit or not at all.
+  const limitsResume = usePrimarySettings((settings) => settings.autoResumeLimitedThreads);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1788,6 +1810,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     pinnedThreads,
+    rowClassOf,
     draggableThreadKeys,
     activeThreads,
     workingThreads,
@@ -1851,6 +1874,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     folderLayout: sidebarFolderLayout.layout,
     holdOrder: orderHeld,
+    limitsResumeIn: limitsResume ? primaryEnvironmentId : null,
   });
   const [recentOpen, setRecentOpen] = useState(false);
   // A counter's list keeps the threads it had when clicked, so answering one does not move it.
@@ -5074,8 +5098,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         readonly branch?: SidebarRowBranch | null;
                         readonly childDraftBelow?: boolean;
                         readonly dropTarget: string;
-                        readonly showProject?: boolean;
-                        readonly fromParent?: string | null;
                         readonly childrenBelow?: boolean;
                       },
                     ) => {
@@ -5120,8 +5142,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           depth={folderPlacement?.depth}
                           childLevel={folderPlacement?.childLevel}
                           dropTarget={folderPlacement?.dropTarget}
-                          showProject={folderPlacement?.showProject}
-                          fromParentTitle={folderPlacement?.fromParent ?? null}
                           branch={folderPlacement?.branch}
                           childrenBelow={folderPlacement?.childrenBelow}
                           childDraftBelow={folderPlacement?.childDraftBelow}
@@ -5167,6 +5187,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+                          attentionClass={rowClassOf(thread)}
+                          parentTitle={parentTitleOf(thread)}
                           isActive={routeRowThreadKey === threadKey}
                           revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                           isRouteThread={routeThreadKey === threadKey}
@@ -5557,8 +5579,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
                                 dropTarget: `folder:${row.folderPath}`,
                                 childrenBelow: row.childrenBelow,
-                                // A child drawn apart from its parent (filed elsewhere, or settled) says whose it is.
-                                fromParent: row.childLevel === 0 ? parentTitleOf(row.thread) : null,
                               },
                             ),
                           );
@@ -5626,9 +5646,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     ),
                                     dropTarget: "project",
                                     childrenBelow: row.childrenBelow,
-                                    showProject: true,
-                                    fromParent:
-                                      row.childLevel === 0 ? parentTitleOf(row.thread) : null,
                                   },
                                 ),
                               );

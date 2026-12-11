@@ -288,11 +288,11 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
           {name}
         </span>
       )}
-      {/* Its buttons take the mark's place on hover, as ⋯ does on a row. */}
+      {/* Its buttons take the mark's place on hover or while one has focus, as ⋯ does on a row. */}
       {collapsed ? (
         <SidebarFolderCounts
           counts={props.counts}
-          className="group-focus-within/user-folder:hidden group-hover/user-folder:hidden"
+          className="group-hover/user-folder:hidden group-has-[[data-sidebar-action-for]:focus]/user-folder:hidden"
         />
       ) : null}
     </>
@@ -304,7 +304,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       data-user-folder={props.edit || !props.onFolderDrop ? undefined : path}
       data-folder-path={props.edit ? undefined : path}
       className={cn(
-        "group/user-folder relative flex list-none items-center gap-0.5 rounded-(--control-radius) select-none hover:bg-sidebar-row-hover data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
+        "group/user-folder relative flex list-none items-center rounded-(--control-radius) select-none hover:bg-sidebar-row-hover data-folder-dragging:opacity-50 data-sidebar-drop-over:bg-sidebar-row-hover data-[folder-drop-zone=before]:border-t-2 data-[folder-drop-zone=before]:border-ring data-[folder-drop-zone=after]:border-b-2 data-[folder-drop-zone=after]:border-ring data-[folder-drop-zone=into]:bg-sidebar-row-hover",
         props.depth === 0 && "mt-2 first:mt-0",
       )}
     >
@@ -354,7 +354,7 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       )}
       {props.onNewThread && !props.edit ? (
         // Hidden, the buttons take no room, so a folded folder's mark stays in the rows' column.
-        <span className="flex max-w-0 shrink-0 items-center overflow-hidden opacity-0 focus-within:max-w-none focus-within:pe-1 focus-within:opacity-100 group-hover/user-folder:max-w-none group-hover/user-folder:pe-1 group-hover/user-folder:opacity-100 pointer-coarse:max-w-none pointer-coarse:pe-1 pointer-coarse:opacity-100">
+        <span className="flex max-w-0 shrink-0 items-center overflow-hidden opacity-0 focus-within:ms-0.5 focus-within:max-w-none focus-within:pe-1 focus-within:opacity-100 group-hover/user-folder:ms-0.5 group-hover/user-folder:max-w-none group-hover/user-folder:pe-1 group-hover/user-folder:opacity-100 pointer-coarse:ms-0.5 pointer-coarse:max-w-none pointer-coarse:pe-1 pointer-coarse:opacity-100">
           <Tooltip>
             <TooltipTrigger
               render={
