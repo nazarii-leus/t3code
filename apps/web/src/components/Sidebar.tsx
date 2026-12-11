@@ -231,6 +231,7 @@ import { sessionRowInset } from "./sidebar/folderInset";
 import { useStartChildSession } from "../hooks/useStartChildSession";
 import { SidebarChildDraftRow } from "./sidebar/SidebarChildDraftRow";
 import { SidebarFinishedRow } from "./sidebar/SidebarFinishedRow";
+import { useRightPanelStore } from "../rightPanelStore";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -730,11 +731,24 @@ function useSidebarThreads(input: {
         localLastVisitedAtById[threadShellKey(thread)],
       ),
     });
+  // A task is open in the main view or as a tab of the open thread's right panel.
+  const panelSurfaces = useRightPanelStore((store) =>
+    routeThreadKey === null ? undefined : store.byThreadKey[routeThreadKey]?.surfaces,
+  );
+  const routeRef = routeThreadKey === null ? null : parseScopedThreadKey(routeThreadKey);
+  const openKeys = new Set([
+    routeThreadKey,
+    ...(panelSurfaces ?? []).flatMap((surface) =>
+      surface.kind === "thread" && routeRef !== null
+        ? [scopedThreadKey(scopeThreadRef(routeRef.environmentId, surface.threadId))]
+        : [],
+    ),
+  ]);
   const unreadDelegated = delegatedChildren.filter(
     (thread) =>
       !isLiveSubagentShell(thread.source) &&
       !settledKeys.has(`${thread.environmentId}:${thread.lineage.parentThreadId}`) &&
-      (threadShellKey(thread) === routeThreadKey || unseen(thread)),
+      (openKeys.has(threadShellKey(thread)) || unseen(thread)),
   );
   const unreadDelegatedSet = new Set(unreadDelegated);
   // One question counts once: at the task that asks where its row is drawn, else at its parent.

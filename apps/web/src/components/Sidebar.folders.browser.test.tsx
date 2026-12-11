@@ -1,5 +1,6 @@
 import appCss from "../index.css?inline";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -36,6 +37,7 @@ import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project } from "../types";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { SidebarStateMark } from "./sidebar/SidebarStateMark";
@@ -2137,6 +2139,44 @@ describe("sidebar folders", () => {
     await vi.waitFor(() =>
       expect(treeRows(screen.container)).toContain("local:thread-2 <local:thread-1>"),
     );
+  });
+
+  it("keeps a read delegated task open as a tab in the right panel under its parent", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        {
+          ...thread(2, "Open task", { tags: ["in:Team"], childOf: { parent: 1, by: "mcp" } }),
+          latestRun: {
+            runId: RunId.make("run-thread-2"),
+            status: "completed",
+            requestedAt: "2026-11-20T09:30:00.000Z",
+            startedAt: "2026-11-20T09:30:00.000Z",
+            completedAt: "2026-11-20T10:00:00.000Z",
+            assistantMessageId: null,
+          },
+          // Viewing it in the panel marked it read.
+          lastVisitedAt: "2026-11-20T11:00:00.000Z",
+        },
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    const lead = scopeThreadRef(ENV, ThreadId.make("thread-1"));
+    const panels = useRightPanelStore.getState().byThreadKey;
+    stack.defer(() => useRightPanelStore.setState({ byThreadKey: panels }));
+    useRightPanelStore.getState().openThread(lead, ThreadId.make("thread-2"));
+    await using screen = await renderSidebar();
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-2 <local:thread-1>"),
+    );
+    // Its tab closed, it folds into the finished row.
+    await act(() => useRightPanelStore.getState().closeSurface(lead, "thread:thread-2"));
+    await vi.waitFor(() => {
+      expect(treeRows(screen.container)).toContain("finished:local:thread-1 <local:thread-1>");
+      expect(treeRows(screen.container)).not.toContain("local:thread-2 <local:thread-1>");
+    });
   });
 
   it("marks an open delegated task as the open row, not its parent", async () => {
