@@ -2668,6 +2668,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   ),
   /** Active subagents currently running on this thread, including during an active run. Absent when 0 with no pending subagent tasks, or from older servers. */
   runningSubagentCount: Schema.optional(NonNegativeInt),
+  /** A digest of this thread's family task rows. Compare for equality; absent when there are none. */
+  familyTaskRevision: Schema.optionalKey(Schema.String),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2760,6 +2762,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   ),
   pendingBackgroundTasks: Schema.optionalKey(Schema.Array(OrchestrationV2PendingBackgroundTask)),
   runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
+  familyTaskRevision: OrchestrationV2ThreadShell.fields.familyTaskRevision,
   providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   goal: OrchestrationV2ThreadShell.fields.goal,
   itemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.itemCount),

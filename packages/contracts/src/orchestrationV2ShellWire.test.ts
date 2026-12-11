@@ -172,6 +172,7 @@ describe("compact shell wire codec", () => {
       latestRunStopRequested: true,
       blockedOnThreadWait: true,
       pendingGuestMessageCount: 2,
+      familyTaskRevision: "task-digest",
       hasActionableProposedPlan: true,
       providerInstanceHistory: [codexInstance, claudeInstance],
       itemCount: 12,

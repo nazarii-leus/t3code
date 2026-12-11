@@ -14,6 +14,7 @@ import {
   type ModelSelection,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShellSnapshot,
   NodeId,
   PlanId,
@@ -40,6 +41,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -60,6 +62,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
+import { applyShellStreamWireOptions } from "./ShellStream.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -2675,14 +2678,40 @@ it.effect("reads a thread's family of every kind, nested and archived on request
       result: "done",
       completedAt: recordsAt(6),
     });
-    yield* task("linked", {
-      remoteChild: {
-        environmentId: EnvironmentId.make("environment:family-linked"),
-        threadId: ThreadId.make("thread:family-remote"),
-        label: "Other machine",
-        title: "Remote work",
-      },
+    const remoteChild = {
+      environmentId: EnvironmentId.make("environment:family-linked"),
+      threadId: ThreadId.make("thread:family-remote"),
+      label: "Other machine",
+      title: "Remote work",
+    };
+    yield* task("linked", { remoteChild, status: "pending" });
+    const beforeLinked = yield* store.getThreadShell(parentId);
+    yield* task("linked", { remoteChild });
+    const afterLinked = yield* store.getThreadShell(parentId);
+    assert.isNotNull(beforeLinked);
+    assert.isNotNull(afterLinked);
+    assert.deepEqual(afterLinked.pendingBackgroundTasks, beforeLinked.pendingBackgroundTasks);
+    assert.equal(afterLinked.runningSubagentCount, beforeLinked.runningSubagentCount);
+    const wire = yield* Stream.make(
+      { kind: "thread.updated", sequence: 1, location: "active", thread: beforeLinked } as const,
+      { kind: "thread.updated", sequence: 2, location: "active", thread: afterLinked } as const,
+    ).pipe(
+      (stream) => applyShellStreamWireOptions(stream, { acceptShellDeltas: true }),
+      Stream.runCollect,
+    );
+    assert.lengthOf(wire, 2, "a task-only family change must reach the owner's shell subscriber");
+    assert.isString(afterLinked.familyTaskRevision);
+    assert.notEqual(afterLinked.familyTaskRevision, beforeLinked.familyTaskRevision);
+    assert.deepEqual(wire[1], {
+      kind: "thread.patched",
+      sequence: 2,
+      location: "active",
+      threadId: parentId,
+      patch: { familyTaskRevision: afterLinked.familyTaskRevision },
     });
+    const wireCodec = Schema.toCodecJson(OrchestrationV2ShellStreamItem);
+    const encodedPatch = yield* Schema.encodeEffect(wireCodec)(wire[1]!);
+    assert.deepEqual(yield* Schema.decodeEffect(wireCodec)(encodedPatch), wire[1]);
 
     const family = (depth: number, includeArchived = false) =>
       store

@@ -1,3 +1,5 @@
+import * as NodeCrypto from "node:crypto";
+
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
@@ -1506,6 +1508,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
 type ShellThreadRow = {
   readonly fork_run_ids_json: string | null;
   readonly thread_id: string;
+  readonly family_task_state: string | null;
   readonly payload_json: string;
   readonly forked_from_run_source_thread_id: string | null;
   readonly worktree_path: string | null;
@@ -2440,6 +2443,7 @@ type ShellThreadState = {
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
+  readonly familyTaskRevision: string | null;
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
@@ -2657,6 +2661,9 @@ function shellFromState(input: {
     (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
       ? { runningSubagentCount: input.state.runningSubagentCount }
       : {}),
+    ...(input.state.familyTaskRevision === null
+      ? {}
+      : { familyTaskRevision: input.state.familyTaskRevision }),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
     itemCount: input.state.itemCount,
@@ -10639,6 +10646,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    const familyTaskState = sql`NULLIF((
+      SELECT json_group_array(json_array(
+        task.subagent_id, task.origin, task.child_thread_id, task.status,
+        task.completion_delivery_state, task.started_at, task.completed_at, task.updated_at,
+        CASE WHEN task.child_thread_id IS NULL AND json_valid(task.payload_json)
+          THEN json_extract(task.payload_json, '$.title') END,
+        CASE WHEN task.child_thread_id IS NULL AND json_valid(task.payload_json)
+          THEN json_extract(task.payload_json, '$.remoteChild') END
+      ) ORDER BY task.subagent_id)
+      FROM orchestration_v2_projection_subagents task
+      LEFT JOIN orchestration_v2_projection_runs owner ON owner.run_id = task.run_id
+      WHERE task.thread_id = t.thread_id AND owner.status IS NOT 'rolled_back'
+    ), '[]')`;
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -10650,15 +10671,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadIds,
         listedOnly = false,
         includeDeleted = false,
+        familyStatusOnly = false,
       }: ShellSnapshotOptions & {
         readonly listedOnly?: boolean;
         // A retained fork still shows the history of a deleted source run.
         readonly includeDeleted?: boolean;
+        readonly familyStatusOnly?: boolean;
       } = {},
     ) =>
       sql<ShellThreadRow>`
             SELECT
               t.thread_id,
+              ${familyStatusOnly ? sql`NULL` : familyTaskState} AS family_task_state,
               t.payload_json,
               t.fork_run_ids_json,
               CASE
@@ -11639,6 +11663,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           runningSubagentCount,
+          familyTaskRevision:
+            row.family_task_state === null
+              ? null
+              : NodeCrypto.createHash("sha256").update(row.family_task_state).digest("base64url"),
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
@@ -12518,7 +12546,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadIds: ReadonlyArray<ThreadId>,
     ) {
       if (threadIds.length === 0) return new Map<ThreadId, never>();
-      const rows = yield* selectShellThreadRows(undefined, { threadIds });
+      const rows = yield* selectShellThreadRows(undefined, { threadIds, familyStatusOnly: true });
       const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
         yield* pendingBackgroundDataByThreadId({
           providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
