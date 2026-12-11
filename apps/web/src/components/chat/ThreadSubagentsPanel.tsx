@@ -22,7 +22,6 @@ import {
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
-  ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
@@ -62,7 +61,7 @@ import {
 } from "~/state/entities";
 import { useEnvironment, useEnvironmentProviders } from "~/state/environments";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
-import { orchestrationEnvironment } from "~/state/orchestration";
+import { orchestrationEnvironment, threadChildrenRead } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment, threadFamilies } from "~/state/threads";
@@ -857,16 +856,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const currentShell = useQuietThreadShell(threadRef);
   const familyShells = useFamilyDescendantShells(threadRef);
   const [showArchived, setShowArchived] = useState(false);
-  const children = useEnvironmentQuery(
-    orchestrationEnvironment.threadChildren({
-      environmentId,
-      input: {
-        threadId,
-        depth: ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
-        includeArchived: showArchived,
-      },
-    }),
-  );
+  const children = useEnvironmentQuery(threadChildrenRead(threadRef));
   const providersByEnvironment = useEnvironmentProviders();
   const hiddenKeys = useHiddenThreadKeys();
   const allProjects = useProjects();
@@ -888,6 +878,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     projection,
     shells: familyShells,
     children: children.data ?? undefined,
+    includeArchived: showArchived,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
     resolve: m,

@@ -311,6 +311,7 @@ import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "../lib/composerContextReferences";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
+import { threadChildrenRead } from "../state/orchestration";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -2372,8 +2373,7 @@ export default function ChatView(props: ChatViewProps) {
     childSubagentShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
   });
-  const subagentsSurfaceAvailable =
-    isServerThread &&
+  const familyLoaded =
     activeThreadId !== null &&
     (pendingSubagentTasks.length > 0 ||
       (activeThreadShell?.runningSubagentCount ?? 0) > 0 ||
@@ -2382,6 +2382,14 @@ export default function ChatView(props: ChatViewProps) {
         projection: serverProjection,
         shells: familyChildShells,
       }));
+  // Archived children are not loaded here, so a thread with no other child asks the family read.
+  const familyRead = useEnvironmentQuery(
+    subagentsOwnerRef === null || familyLoaded ? null : threadChildrenRead(subagentsOwnerRef),
+  );
+  const subagentsSurfaceAvailable =
+    isServerThread &&
+    activeThreadId !== null &&
+    (familyLoaded || (familyRead.data?.length ?? 0) > 0);
   const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
     (acc, shell) => {
       if (acc === "approval") return acc;

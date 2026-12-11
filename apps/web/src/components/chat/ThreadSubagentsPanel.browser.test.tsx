@@ -32,18 +32,10 @@ vi.mock(import("../../state/environments"), () => ({
   useEnvironmentIdentities: (() => []) as never,
   useEnvironmentProviders: (() => new Map()) as never,
 }));
-vi.mock(import("../../state/orchestration"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    orchestrationEnvironment: {
-      ...actual.orchestrationEnvironment,
-      threadChildren: ((target: { input: { includeArchived: boolean } }) => ({
-        children: target.input,
-      })) as never,
-    },
-  };
-});
+vi.mock(import("../../state/orchestration"), async (original) => ({
+  ...(await original()),
+  threadChildrenRead: (() => ({ children: { includeArchived: true } })) as never,
+}));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((atom: { children?: { includeArchived: boolean } } | null) => ({

@@ -15,6 +15,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -817,4 +818,47 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
+});
+
+it("offers the subagents panel for a thread whose only child is archived", async () => {
+  const thread = threadWithHistory("thread-archived-family", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _children = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadChildren, () =>
+    Effect.succeed([
+      {
+        kind: "child_session",
+        threadId: ThreadId.make("thread-archived-child"),
+        taskId: null,
+        parentThreadId: thread.id,
+        depth: 1,
+        title: "Old attempt",
+        state: "completed",
+        finished: true,
+        unreadResult: false,
+        settled: false,
+        archived: true,
+        children: 0,
+      },
+    ]),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1600, 1000);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().show(scopeThreadRef(ENVIRONMENT_ID, thread.id)));
+
+  await expect.element(page.getByRole("heading", { name: "Open a surface" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /^Subagents/ }), { timeout: 5_000 })
+    .toBeVisible();
 });

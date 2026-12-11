@@ -417,6 +417,41 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(overview.totalCount).toBe(6);
   });
 
+  it("lists archived children, a task's thread among them, only when asked for", () => {
+    const overview = (includeArchived: boolean) =>
+      deriveThreadSubagentsOverview({
+        currentThreadId: parentId,
+        projection: {
+          runs: [finishedRun],
+          subagents: [
+            subagent({
+              id: "archived-task",
+              childThreadId: ThreadId.make("archived-task-thread"),
+              status: "completed",
+            }),
+          ],
+        },
+        shells: [],
+        children: [
+          entry("archived-task-thread", {
+            kind: "delegated_task",
+            taskId: NodeId.make("archived-task"),
+            archived: true,
+          }),
+          entry("archived-session", { archived: true, children: 1 }),
+          entry("under-archived", { parentThreadId: ThreadId.make("archived-session"), depth: 2 }),
+        ],
+        includeArchived,
+      }).rows.map((row) => [row.childThreadId, row.entry?.archived ?? null]);
+
+    expect(overview(false)).toEqual([]);
+    expect(overview(true).toSorted()).toEqual([
+      ["archived-session", true],
+      ["archived-task-thread", true],
+      ["under-archived", false],
+    ]);
+  });
+
   it("keeps a nested linked task apart from a local thread with the same id", () => {
     const remoteEnvironmentId = EnvironmentId.make("environment-linked");
     const overview = deriveThreadSubagentsOverview({

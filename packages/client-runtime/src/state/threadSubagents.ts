@@ -550,12 +550,23 @@ export function deriveThreadSubagentsOverview(input: {
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly children?: ReadonlyArray<OrchestrationV2ThreadFamilyEntry> | undefined;
+  /** False leaves out the threads `children` marks archived, and what is under them. */
+  readonly includeArchived?: boolean | undefined;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
   readonly resolve?: M;
 }): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mFallback;
-  const isHidden = (threadId: ThreadId) => input.isThreadHidden?.(threadId) === true;
+  // The family read's entry for each thread here, which says whether it is archived.
+  const entriesByThreadId = new Map<ThreadId, OrchestrationV2ThreadFamilyEntry>();
+  for (const entry of input.children ?? []) {
+    if (entry.environmentId === undefined && entry.threadId !== null) {
+      entriesByThreadId.set(entry.threadId, entry);
+    }
+  }
+  const isHidden = (threadId: ThreadId) =>
+    input.isThreadHidden?.(threadId) === true ||
+    (input.includeArchived === false && entriesByThreadId.get(threadId)?.archived === true);
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
 
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
@@ -679,6 +690,9 @@ export function deriveThreadSubagentsOverview(input: {
     const { childThreadId, projected } = params;
     if (childThreadId !== null) visited.add(childThreadId);
     const childShell = childThreadId === null ? null : (shellsById.get(childThreadId) ?? null);
+    const entry =
+      params.entry ??
+      (childThreadId === null ? null : (entriesByThreadId.get(childThreadId) ?? null));
     const workflowGroup =
       params.workflowGroup !== undefined
         ? params.workflowGroup
@@ -693,8 +707,8 @@ export function deriveThreadSubagentsOverview(input: {
         ? normalizeSubagentStatus(reconciled.status)
         : childShell !== null
           ? shellSubagentStatus(childShell)
-          : params.entry != null
-            ? normalizeSubagentStatus(params.entry.state)
+          : entry !== null
+            ? normalizeSubagentStatus(entry.state)
             : "idle";
     const active = isOrchestrationV2WorkActive(status);
     const startedAt =
@@ -756,7 +770,7 @@ export function deriveThreadSubagentsOverview(input: {
         subagent: reconciled,
         rawSubagent: projected,
         childShell,
-        entry: params.entry ?? null,
+        entry,
         workflowGroup,
         stopTarget: resolveOverviewSubagentStopTarget({
           subagent: projected,

@@ -142,6 +142,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
+import { threadChildrenRead } from "../state/orchestration";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
@@ -637,6 +638,21 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadProjection =
     useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
   const activeFamilyShells = useFamilyDescendantShells(activeThreadRefForSubagents);
+  const activeFamilyLoaded =
+    activeThread != null &&
+    (activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
+      (activeThread.runningSubagentCount ?? 0) > 0 ||
+      hasAnyThreadSubagents({
+        currentThreadId: activeThread.id,
+        projection: activeThreadProjection,
+        shells: activeFamilyShells,
+      }));
+  // Archived children are not loaded here, so a thread with no other child asks the family read.
+  const activeFamilyRead = useEnvironmentQuery(
+    activeThreadRefForSubagents === null || activeFamilyLoaded
+      ? null
+      : threadChildrenRead(activeThreadRefForSubagents),
+  );
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -1818,14 +1834,7 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    const hasSubagents =
-      activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
-      (activeThread.runningSubagentCount ?? 0) > 0 ||
-      hasAnyThreadSubagents({
-        currentThreadId: activeThread.id,
-        projection: activeThreadProjection,
-        shells: activeFamilyShells,
-      });
+    const hasSubagents = activeFamilyLoaded || (activeFamilyRead.data?.length ?? 0) > 0;
     actionItems.push({
       kind: "action",
       value: "action:open-thread-subagents",
