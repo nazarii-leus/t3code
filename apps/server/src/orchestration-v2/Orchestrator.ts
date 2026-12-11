@@ -90,12 +90,12 @@ import {
   RuntimeMode,
   subSessionParentOf,
   threadDrawnParentOf,
+  threadParentTagOf,
   ThreadLinkedPullRequest,
   ThreadId,
   TurnItemId,
   TrimmedNonEmptyString,
   managedRuntimeModeCeilingMessage,
-  threadParentTagOf,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
@@ -1860,6 +1860,54 @@ const nativeSubagentRef = (subagent: OrchestrationV2Subagent): DyingNativeSubage
 const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subagent>) =>
   subagents.some((task) => task.origin === "app_owned" && isOrchestrationV2WorkActive(task.status));
 
+/** The records `turnWorkBlocker` and `hasBackgroundWork` read. */
+type ThreadWorkRecords = Pick<
+  OrchestrationV2ThreadProjection,
+  "thread" | "runs" | "runtimeRequests" | "subagents" | "providerThreads" | "turnItems"
+>;
+
+/** Why the thread's open question, turn or queue stops an archive, or null. */
+const turnWorkBlocker = (records: ThreadWorkRecords) => {
+  if (records.runtimeRequests.some((request) => request.status === "pending")) {
+    return "is waiting on an approval or question. Answer it before archiving.";
+  }
+  if (records.runs.some(isActiveRun)) {
+    return "is still running. Wait for it to finish or stop it, then archive.";
+  }
+  if (records.runs.some((run) => run.status === "queued")) {
+    return "has a queued message. Send it or remove it from the queue before archiving.";
+  }
+  return null;
+};
+
+/** A provider's own subagent still at work, unless a rewind took the turn that started it. */
+const hasActiveNativeTask = (records: Pick<ThreadWorkRecords, "runs" | "subagents">) => {
+  const rolledBack = new Set(
+    records.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  return records.subagents.some(
+    (task) =>
+      task.origin === "provider_native" &&
+      isOrchestrationV2WorkActive(task.status) &&
+      (task.runId === null || !rolledBack.has(task.runId)),
+  );
+};
+
+/** Agents and commands a finished turn left running in the provider session. */
+const hasBackgroundWork = (records: ThreadWorkRecords) =>
+  hasActiveNativeTask(records) ||
+  backgroundWorkHoldsCompletion(
+    derivePendingBackgroundWork({
+      latestRun: records.runs.findLast((run) => run.status !== "queued"),
+      providerThreads: records.providerThreads,
+      turnItems: records.turnItems.filter(
+        (item) => item.type !== "subagent" || item.origin !== "app_owned",
+      ),
+      activeProviderThreadId: records.thread.activeProviderThreadId,
+      runs: records.runs,
+    }),
+  );
+
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
@@ -2187,6 +2235,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
+  /** The subagents and side chats of the thread's root family, archived ones included, by parent. */
+  const liveNestedChildren = Effect.fn("Orchestrator.liveNestedChildren")(function* (
+    threadId: ThreadId,
+  ) {
+    const nested = yield* projectionStore
+      .listLiveNestedThreads(threadId)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const children = new Map<ThreadId, Array<ThreadId>>();
+    for (const child of nested) {
+      const siblings = children.get(child.parentThreadId);
+      if (siblings === undefined) children.set(child.parentThreadId, [child.threadId]);
+      else siblings.push(child.threadId);
+    }
+    return children;
+  });
+
   /**
    * Deleting a thread also takes its side chats and the subagents working for it, nested ones too;
    * archiving takes those that finished. Found by lineage, not the parent's subagent records, which
@@ -2194,59 +2258,64 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    */
   const liveCascadeIds = Effect.fn("Orchestrator.liveCascadeIds")(function* (threadId: ThreadId) {
     const sideChatIds = yield* liveSideChatIds(threadId);
-    const nested = yield* projectionStore
-      .listLiveNestedThreads(threadId)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const children = yield* liveNestedChildren(threadId);
     const visited = new Set([threadId, ...sideChatIds]);
     const queue = [threadId, ...sideChatIds];
     for (let index = 0; index < queue.length; index += 1) {
-      for (const child of nested) {
-        if (child.parentThreadId !== queue[index] || visited.has(child.threadId)) continue;
-        visited.add(child.threadId);
-        queue.push(child.threadId);
+      for (const child of children.get(queue[index]!) ?? []) {
+        if (visited.has(child)) continue;
+        visited.add(child);
+        queue.push(child);
       }
     }
     return queue.slice(1);
   });
 
-  /** Threads with a child session at work, whose answer an archived parent would not receive. */
-  const parentsOfWorkingSessions = Effect.fn("Orchestrator.parentsOfWorkingSessions")(function* (
+  /** Each thread's child sessions, from one read of the active threads. */
+  const childSessionsByParent = Effect.fn("Orchestrator.childSessionsByParent")(function* (
     threadId: ThreadId,
   ) {
     const index = yield* projectionStore
       .listActiveShellIndex()
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    const parents = new Set<string>();
+    const sessions = new Map<string, Array<ThreadId>>();
     for (const entry of index) {
-      const parent = entry.mayBeLive ? subSessionParentOf(entry) : null;
-      if (parent === null || parents.has(parent)) continue;
-      const { runs } = yield* projectionStore
-        .getThreadRecords(entry.id, ["runs"], {
-          runStatuses: ["preparing", "starting", "running", "waiting"],
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: entry.id, cause }),
-          ),
-        );
-      if (runs.some(isActiveRun)) parents.add(parent);
+      const parent = subSessionParentOf(entry);
+      if (parent === null) continue;
+      const siblings = sessions.get(parent);
+      if (siblings === undefined) sessions.set(parent, [entry.id]);
+      else siblings.push(entry.id);
     }
-    return parents;
+    return sessions;
   });
 
-  /**
-   * Why archiving the thread would end its work or lose an answer it waits for, or null. Archive
-   * detaches the provider session and no result reaches an archived thread.
-   */
-  const archiveBlocker = Effect.fn("Orchestrator.archiveBlocker")(function* (
-    threadId: ThreadId,
-    workingSessionParents: Effect.Effect<ReadonlySet<string>, OrchestratorProjectionError>,
-  ) {
-    const projection = yield* projectionStore
+  /** What one archive command has read: the child sessions, and each thread's blocker once found. */
+  interface ArchiveCheck {
+    readonly childSessions: Effect.Effect<
+      ReadonlyMap<string, ReadonlyArray<ThreadId>>,
+      OrchestratorProjectionError
+    >;
+    readonly blockers: Map<ThreadId, string | null>;
+    /** `liveNestedChildren` by root thread, read once for each family. */
+    readonly families: Map<ThreadId, ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>>>;
+  }
+
+  const makeArchiveCheck = (threadId: ThreadId) =>
+    Effect.map(Effect.cached(childSessionsByParent(threadId)), (childSessions): ArchiveCheck => ({
+      childSessions,
+      blockers: new Map(),
+      families: new Map(),
+    }));
+
+  /** The records that say whether a thread works: open runs, the latest run, and its tasks. */
+  const readWorkRecords = (threadId: ThreadId) =>
+    projectionStore
       .getThreadRecords(
         threadId,
         ["runs", "runtimeRequests", "subagents", "providerThreads", "turnItems"],
         {
+          runStatuses: ["queued", "preparing", "starting", "running", "waiting", "rolled_back"],
+          includeLatestRun: true,
           runtimeRequestStatuses: ["pending"],
           omitSettledSubagents: true,
           turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
@@ -2254,48 +2323,113 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       )
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    if (projection.runtimeRequests.some((request) => request.status === "pending")) {
-      return "is waiting on an approval or question. Answer it before archiving.";
+
+  /**
+   * Why archiving the thread would end its work or lose an answer it waits for, or null. Archive
+   * detaches the provider session and no result reaches an archived thread, so the work of its
+   * subagents and child sessions counts too, through threads that are idle themselves.
+   */
+  const archiveBlocker = (
+    threadId: ThreadId,
+    check: ArchiveCheck,
+  ): Effect.Effect<string | null, OrchestratorProjectionError> =>
+    Effect.suspend(() => {
+      const known = check.blockers.get(threadId);
+      if (known !== undefined) return Effect.succeed(known);
+      // Settled before the read, so a family that names itself ends the walk.
+      check.blockers.set(threadId, null);
+      return Effect.tap(findArchiveBlocker(threadId, check), (blocker) =>
+        Effect.sync(() => check.blockers.set(threadId, blocker)),
+      );
+    });
+
+  const findArchiveBlocker = Effect.fn("Orchestrator.archiveBlocker")(function* (
+    threadId: ThreadId,
+    check: ArchiveCheck,
+  ) {
+    const records = yield* readWorkRecords(threadId);
+    const turnBlocker = turnWorkBlocker(records);
+    if (turnBlocker !== null) return turnBlocker;
+    const { lineage } = records.thread;
+    if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
+      // A provider's own subagent works in its parent's session; its task there says whether it does.
+      const owner = yield* projectionStore
+        .getThreadRecords(lineage.parentThreadId, ["runs", "subagents"], {
+          runStatuses: ["rolled_back"],
+          subagentChildThreadIds: [threadId],
+        })
+        .pipe(
+          Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        );
+      if (owner !== null && hasActiveNativeTask(owner)) {
+        return "is a subagent still working for its parent thread. Wait for it to finish, or stop the parent thread, then archive.";
+      }
     }
-    if (projection.runs.some(isActiveRun)) return "is still running. Stop it before archiving.";
-    if (projection.runs.some((run) => run.status === "queued")) {
-      return "has a queued message. Send it or remove it from the queue before archiving.";
-    }
-    if (hasRunningDelegatedTasks(projection.subagents)) {
+    if (hasRunningDelegatedTasks(records.subagents)) {
       return "has running delegated tasks. Wait for them or cancel them before archiving.";
     }
     if (
-      backgroundWorkHoldsCompletion(
-        derivePendingBackgroundWork({
-          latestRun: projection.runs.at(-1),
-          providerThreads: projection.providerThreads,
-          turnItems: projection.turnItems.filter(
-            (item) => item.type !== "subagent" || item.origin !== "app_owned",
-          ),
-          activeProviderThreadId: projection.thread.activeProviderThreadId,
-          runs: projection.runs,
-        }),
+      records.subagents.some(
+        (task) =>
+          task.origin === "app_owned" &&
+          (task.completionDelivery?.state === "pending" ||
+            task.completionDelivery?.state === "claimed"),
       )
     ) {
+      return "has delegated task results it has not received yet. Wait for them to arrive, or stop the thread, then archive.";
+    }
+    if (hasBackgroundWork(records)) {
       return "is still running background agents or commands, and archiving would end them. Wait for them to finish, or stop the thread, then archive.";
     }
-    if ((yield* workingSessionParents).has(threadId)) {
-      return "has child sessions still working, whose answers would not reach it once archived. Wait for them or stop them before archiving.";
+    const rootId = lineage.rootThreadId;
+    const family = check.families.get(rootId) ?? (yield* liveNestedChildren(threadId));
+    check.families.set(rootId, family);
+    // Side chats go on working on their own; archive leaves a busy one active.
+    for (const childId of family.get(threadId) ?? []) {
+      const thread = yield* findThread(childId);
+      if (thread === null || thread.archivedAt !== null || thread.lineage.sideChat === true) {
+        continue;
+      }
+      if ((yield* archiveBlocker(childId, check)) !== null) {
+        return "has subagents with unfinished work, whose results would not reach it once archived. Let them finish or stop them before archiving.";
+      }
+    }
+    for (const sessionId of (yield* check.childSessions).get(threadId) ?? []) {
+      if ((yield* archiveBlocker(sessionId, check)) !== null) {
+        return "has child sessions with unfinished work, whose answers would not reach it once archived. Let them finish or stop them before archiving.";
+      }
     }
     return null;
   });
+
+  /** The command whose commit archived the thread last; an archive's cascade commits with it. */
+  const lastArchiveCommandId = Effect.fn("Orchestrator.lastArchiveCommandId")(
+    function* (threadId: ThreadId) {
+      const latest = yield* eventSink.latestSequence({ threadId });
+      const archived = yield* eventSink
+        .stream({ threadId, eventType: "thread.archived", throughSequence: latest, bounded: true })
+        .pipe(Stream.runLast);
+      return Option.match(archived, { onNone: () => null, onSome: (stored) => stored.commandId });
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
 
   /** Read from the same cascade `thread.delete` plans, so the counts match what it removes. */
   const previewThreadDeletion = Effect.fn("Orchestrator.previewThreadDeletion")(function* (
     threadIds: ReadonlyArray<ThreadId>,
   ) {
-    const deleted = new Set<ThreadId>();
-    let subagents = 0;
-    let sideChats = 0;
+    const requested: Array<ThreadId> = [];
     for (const threadId of threadIds) {
       const thread = yield* findThread(threadId);
-      if (thread === null || thread.deletedAt !== null) continue;
-      deleted.add(threadId);
+      if (thread !== null && thread.deletedAt === null) requested.push(threadId);
+    }
+    // Every requested thread first, so a requested child never counts as one the delete adds.
+    const deleted = new Set<ThreadId>(requested);
+    let subagents = 0;
+    let sideChats = 0;
+    for (const threadId of requested) {
       for (const cascadeId of yield* liveCascadeIds(threadId)) {
         if (deleted.has(cascadeId)) continue;
         deleted.add(cascadeId);
@@ -2305,30 +2439,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     let working = 0;
     for (const threadId of deleted) {
-      const { runs } = yield* projectionStore
-        .getThreadRecords(threadId, ["runs"], {
-          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-        })
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-      if (runs.length > 0) working += 1;
+      const records = yield* readWorkRecords(threadId);
+      if (turnWorkBlocker(records) !== null || hasBackgroundWork(records)) working += 1;
     }
     let childSessions = 0;
     let forks = 0;
     if (deleted.size > 0) {
-      const index = yield* projectionStore
-        .listActiveShellIndex()
+      const named = yield* projectionStore
+        .listThreadsNamingParents([...deleted])
         .pipe(
           Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: threadIds[0]!, cause }),
+            (cause) => new OrchestratorProjectionError({ threadId: requested[0]!, cause }),
           ),
         );
-      for (const entry of index) {
-        const parent = threadDrawnParentOf(entry);
-        if (parent === null || deleted.has(entry.id) || !deleted.has(ThreadId.make(parent))) {
+      for (const thread of named) {
+        const parent = threadDrawnParentOf(thread);
+        if (parent === null || deleted.has(thread.id) || !deleted.has(ThreadId.make(parent))) {
           continue;
         }
-        if (entry.lineage.relationshipToParent === "fork") forks += 1;
-        else childSessions += 1;
+        if (thread.lineage.relationshipToParent === "fork") forks += 1;
+        else if (thread.lineage.relationshipToParent === null) childSessions += 1;
       }
     }
     return { subagents, sideChats, working, childSessions, forks };
@@ -17602,15 +17732,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.archive":
       case "thread.unarchive": {
         const parent = yield* findThread(command.threadId);
-        const workingSessionParents = yield* Effect.cached(
-          parentsOfWorkingSessions(command.threadId),
-        );
+        const check = yield* makeArchiveCheck(command.threadId);
         if (
           command.type === "thread.archive" &&
           parent?.archivedAt === null &&
           parent.deletedAt === null
         ) {
-          const blocker = yield* archiveBlocker(command.threadId, workingSessionParents);
+          const blocker = yield* archiveBlocker(command.threadId, check);
           if (blocker !== null) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
@@ -17619,6 +17747,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         }
+        // An archive from before archives recorded their command committed what it took with it.
+        const legacyArchiveCommandId =
+          command.type === "thread.unarchive" &&
+          parent?.archivedAt != null &&
+          parent.archiveCommandId === undefined
+            ? yield* lastArchiveCommandId(command.threadId)
+            : null;
         yield* dispatchThreadMutation(command, events, effects);
         // Archive takes the finished threads under it and records its command on each; unarchive
         // brings back only the threads still archived by that command.
@@ -17631,16 +17766,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? child.archivedAt === null &&
                 child.lineage.parentThreadId !== null &&
                 taken.has(child.lineage.parentThreadId) &&
-                (yield* archiveBlocker(threadId, workingSessionParents)) === null
+                (yield* archiveBlocker(threadId, check)) === null
               : child.archivedAt !== null &&
                 (parent?.archiveCommandId !== undefined
                   ? child.archiveCommandId === parent.archiveCommandId
-                  : // An archive with no recorded command took the side chats archived with or after it.
-                    child.lineage.sideChat === true &&
-                    child.lineage.parentThreadId === command.threadId &&
-                    parent?.archivedAt != null &&
-                    DateTime.toEpochMillis(child.archivedAt) >=
-                      DateTime.toEpochMillis(parent.archivedAt));
+                  : legacyArchiveCommandId !== null &&
+                    (yield* lastArchiveCommandId(threadId)) === legacyArchiveCommandId);
           if (!follows) continue;
           taken.add(threadId);
           yield* dispatchThreadMutation(
@@ -18405,6 +18536,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // Archive holds a parent's lock while it checks the parent's child sessions. A child session's
+  // message, or a thread taking a parent tag, takes that lock too, so neither commits in between.
+  const withSessionParentLock = <A, E, R>(
+    threadId: ThreadId,
+    parentId: string | null,
+    dispatch: Effect.Effect<A, E, R>,
+  ) =>
+    parentId === null || parentId === threadId
+      ? dispatch
+      : threadDispatch.withLock(ThreadId.make(parentId), dispatch);
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -18475,13 +18617,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // place ahead of later messages to the same thread.
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
-    if (message?.type === "message.dispatch")
+    if (message?.type === "message.dispatch") {
+      const thread = yield* findThread(message.threadId);
       return yield* messageIntake.withLock(
         message.threadId,
-        mayStartSubagentFollowup(message)
-          ? withSubagentParentLock(message.threadId, dispatch)
-          : dispatch,
+        withSessionParentLock(
+          message.threadId,
+          thread === null ? null : subSessionParentOf(thread),
+          mayStartSubagentFollowup(message)
+            ? withSubagentParentLock(message.threadId, dispatch)
+            : dispatch,
+        ),
       );
+    }
+    if (command.type === "thread.tag.set" && command.tagged) {
+      return yield* withSessionParentLock(
+        command.threadId,
+        threadParentTagOf([command.tag]),
+        dispatch,
+      );
+    }
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)

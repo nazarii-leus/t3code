@@ -97,6 +97,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   threadDrawnParentOf,
+  threadParentTag,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -711,6 +712,18 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
   ) => Effect.Effect<
     ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
+    ProjectionStoreV2Error
+  >;
+  /** Undeleted threads whose lineage or `parent:` tag names one of these threads, archived ones included. */
+  readonly listThreadsNamingParents: (threadIds: ReadonlyArray<ThreadId>) => Effect.Effect<
+    ReadonlyArray<{
+      readonly id: ThreadId;
+      readonly tags: ReadonlyArray<string>;
+      readonly lineage: {
+        readonly relationshipToParent: string | null;
+        readonly parentThreadId: string | null;
+      };
+    }>,
     ProjectionStoreV2Error
   >;
   readonly hasPendingDelegatedCompletion: (
@@ -8227,6 +8240,41 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
         Effect.mapError(controlReadError(threadId)),
       );
+    const listThreadsNamingParents: ProjectionStoreV2Shape["listThreadsNamingParents"] = (
+      threadIds,
+    ) =>
+      sql<{
+        readonly thread_id: string;
+        readonly relationship_to_parent: string | null;
+        readonly parent_thread_id: string | null;
+        readonly tags: string | null;
+      }>`SELECT
+          t.thread_id,
+          json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
+          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
+          json_extract(t.payload_json, '$.tags') AS tags
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL
+          AND json_valid(t.payload_json)
+          AND (json_extract(t.payload_json, '$.lineage.parentThreadId') IN (
+              SELECT value FROM json_each(${encodeIdList(threadIds)}))
+            OR EXISTS (SELECT 1 FROM json_each(t.payload_json, '$.tags') AS tag
+              WHERE tag.value IN (SELECT value FROM json_each(${encodeIdList(
+                threadIds.map(threadParentTag),
+              )}))))
+        ORDER BY t.thread_id`.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            id: ThreadId.make(row.thread_id),
+            tags: row.tags === null ? [] : decodeIndexTags(row.tags),
+            lineage: {
+              relationshipToParent: row.relationship_to_parent,
+              parentThreadId: row.parent_thread_id,
+            },
+          })),
+        ),
+        Effect.mapError(controlReadError(threadIds[0] ?? ThreadId.make(""))),
+      );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -12668,6 +12716,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
+      listThreadsNamingParents: readOnReader(listThreadsNamingParents),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),

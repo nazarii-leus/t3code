@@ -38,6 +38,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
   ProjectId,
   type PullRequestDetail,
   type PullRequestComment,
@@ -358,6 +359,192 @@ const moveProject = (projectId: ProjectId, workspaceRoot: string, updatedAt: str
       payload: { projectId, workspaceRoot, updatedAt },
     }),
   );
+
+/** A project and its threads for the archive tests, with the records those tests write. */
+const archiveFixture = (name: string) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const projectId = ProjectId.make(`${name}-project`);
+    yield* seedProject({
+      projectId,
+      title: name,
+      workspaceRoot: `/workspace/${name}`,
+      defaultModelSelection: null,
+      createdAt: "2026-09-07T00:00:00.000Z",
+    });
+    const id = (key: string) => ThreadId.make(`${name}-${key}`);
+    const create = (threadId: ThreadId, tags?: ReadonlyArray<string>) =>
+      orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        title: threadId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...(tags === undefined ? {} : { tags }),
+      });
+    const send = (
+      threadId: ThreadId,
+      key: string,
+      dispatchMode: { readonly type: "start_immediately" | "queue_after_active" } = {
+        type: "start_immediately",
+      },
+    ) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:${key}`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:${key}`),
+        text: "Work on it.",
+        attachments: [],
+        modelSelection,
+        dispatchMode,
+      });
+    const projection = (threadId: ThreadId) => orchestrator.getThreadProjection(threadId);
+    const write = (events: ReadonlyArray<OrchestrationV2DomainEvent>, commandId?: string) =>
+      sink.write({
+        ...(commandId === undefined ? {} : { commandId: CommandId.make(commandId) }),
+        events,
+      });
+    /** Ends the thread's first run that is not queued. */
+    const completeRun = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const run = (yield* projection(threadId)).runs.find((r) => r.status !== "queued")!;
+        const now = yield* DateTime.now;
+        yield* write([
+          {
+            id: EventId.make(`${run.id}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ]);
+      });
+    /** A question the thread's latest run asked, still unanswered after the run ended. */
+    const askQuestion = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const run = (yield* projection(threadId)).runs.at(-1)!;
+        const now = yield* DateTime.now;
+        yield* write([
+          {
+            id: EventId.make(`${threadId}:question`),
+            type: "runtime-request.updated",
+            threadId,
+            nodeId: run.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: RuntimeRequestId.make(`${threadId}:question`),
+              nodeId: run.rootNodeId!,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ]);
+      });
+    /** A delegated task of the parent's running turn, finished, its result in the given delivery. */
+    const finishedDelegatedTask = (
+      parentId: ThreadId,
+      key: string,
+      completionDelivery: NonNullable<OrchestrationV2Subagent["completionDelivery"]>,
+    ) =>
+      Effect.gen(function* () {
+        const parentRun = (yield* projection(parentId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`${parentId}:delegate-${key}`),
+          parentThreadId: parentId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: `Task ${key}.`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "settled_only",
+        });
+        const taskId = (yield* projection(parentId)).subagents.at(-1)!.id;
+        const sequence = yield* orchestrator.getThreadEventSequence(parentId);
+        yield* completeRun((yield* projection(parentId)).subagents.at(-1)!.childThreadId!);
+        // The server finishes the task once its run ends; its delivery is set after that.
+        yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId: parentId,
+            afterSequence: sequence,
+            eventType: "subagent.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "subagent.updated" &&
+                event.nodeId === taskId &&
+                event.payload.completedAt !== null,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+        const task = (yield* projection(parentId)).subagents.find((t) => t.id === taskId)!;
+        const now = yield* DateTime.now;
+        yield* write([
+          {
+            id: EventId.make(`${task.id}:delivery`),
+            type: "subagent.updated",
+            threadId: parentId,
+            nodeId: task.id,
+            occurredAt: now,
+            payload: { ...task, completionDelivery },
+          },
+        ]);
+        return task.childThreadId!;
+      });
+    const archive = (threadId: ThreadId, key = "archive") =>
+      orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`${threadId}:${key}`),
+        threadId,
+      });
+    /** The reason archive gives for refusing, after the thread's id. */
+    const refusal = (threadId: ThreadId, key = "archive") =>
+      archive(threadId, key).pipe(
+        Effect.flip,
+        Effect.map((error) => {
+          assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
+          return String(error.cause).replace(`Thread ${threadId} `, "");
+        }),
+      );
+    const archivedAt = (threadId: ThreadId) =>
+      Effect.map(projection(threadId), ({ thread }) => thread.archivedAt);
+    return {
+      orchestrator,
+      id,
+      create,
+      send,
+      projection,
+      write,
+      completeRun,
+      askQuestion,
+      finishedDelegatedTask,
+      archive,
+      refusal,
+      archivedAt,
+    };
+  });
 
 // Read-only oracle: projections still equal a replay of these unpruned test logs.
 const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
@@ -3850,6 +4037,98 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.deepEqual(deleted, ["parent", "child", "grandchild", "side-chat"]);
       assert.equal(deleted.length, 1 + preview.subagents + preview.sideChats);
     }),
+  );
+
+  it.effect(
+    "a deletion preview counts background work and archived survivors, in any selection order",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* archiveFixture("delete-preview-more");
+        const parentId = fixture.id("parent");
+        yield* fixture.create(parentId);
+        yield* fixture.send(parentId, "first");
+        const parent = yield* fixture.projection(parentId);
+        const run = parent.runs[0]!;
+        const providerThread = parent.providerThreads[0]!;
+        const now = yield* DateTime.now;
+        const created = (
+          key: string,
+          lineage: {
+            readonly relationshipToParent: "fork" | "subagent" | null;
+            readonly parentThreadId: ThreadId | null;
+          },
+          tags?: ReadonlyArray<string>,
+        ): OrchestrationV2DomainEvent => ({
+          id: EventId.make(`${fixture.id(key)}:created`),
+          type: "thread.created",
+          threadId: fixture.id(key),
+          occurredAt: now,
+          payload: {
+            ...parent.thread,
+            id: fixture.id(key),
+            archivedAt: key === "subagent" ? null : now,
+            ...(tags === undefined ? {} : { tags }),
+            lineage: {
+              ...lineage,
+              rootThreadId: lineage.parentThreadId === null ? fixture.id(key) : parentId,
+            },
+          },
+        });
+        yield* fixture.write([
+          created("subagent", { relationshipToParent: "subagent", parentThreadId: parentId }),
+          created("fork", { relationshipToParent: "fork", parentThreadId: parentId }),
+          created("session", { relationshipToParent: null, parentThreadId: null }, [
+            threadParentTag(parentId),
+          ]),
+          // The turn ended, and the agent it started still works in the provider session.
+          {
+            id: EventId.make(`${parentId}:background`),
+            type: "turn-item.updated",
+            threadId: parentId,
+            runId: run.id,
+            nodeId: run.rootNodeId!,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${parentId}:background`),
+              type: "subagent",
+              threadId: parentId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: providerThread.id,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "running",
+              title: "Review",
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              subagentId: NodeId.make(`${parentId}:background`),
+              origin: "provider_native",
+              driver: providerThread.driver,
+              providerInstanceId: providerThread.providerInstanceId,
+              childThreadId: null,
+              prompt: "Review the change",
+              result: null,
+            },
+          },
+        ]);
+        yield* fixture.completeRun(parentId);
+
+        const expected = { subagents: 1, sideChats: 0, working: 1, childSessions: 1, forks: 1 };
+        // A subagent selected along with its parent is not one more thread the delete takes.
+        const selected = { ...expected, subagents: 0 };
+        assert.deepEqual(
+          [
+            yield* fixture.orchestrator.previewThreadDeletion([parentId]),
+            yield* fixture.orchestrator.previewThreadDeletion([parentId, fixture.id("subagent")]),
+            yield* fixture.orchestrator.previewThreadDeletion([fixture.id("subagent"), parentId]),
+          ],
+          [expected, selected, selected],
+        );
+      }),
   );
 
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
@@ -7884,7 +8163,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("rejects archiving an idle parent until its delegated child completes", () =>
+  it.effect("rejects archiving an idle parent until its delegated child's result reaches it", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
@@ -7976,6 +8255,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       const childThreadId = task.childThreadId!;
       const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      const sequence = yield* orchestrator.getThreadEventSequence(threadId);
       yield* sink.write({
         events: [
           {
@@ -7996,6 +8276,51 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           },
         ],
       });
+      // The server finishes the task once its run ends and owes the parent its result.
+      yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: sequence,
+          eventType: "subagent.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "subagent.updated" &&
+              event.nodeId === task.id &&
+              event.payload.completionDelivery?.state === "claimed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      const undelivered = yield* orchestrator
+        .dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive-delegated-undelivered"),
+          threadId,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(undelivered, Orchestrator.OrchestratorDispatchError);
+      assert.equal(
+        undelivered.cause,
+        `Thread ${threadId} has delegated task results it has not received yet. Wait for them to arrive, or stop the thread, then archive.`,
+      );
+      const finished = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("archive-delegated-child-delivered"),
+            type: "subagent.updated",
+            threadId,
+            nodeId: task.id,
+            occurredAt: now,
+            payload: {
+              ...finished,
+              completionDelivery: { state: "delivered", observedByRunId: null },
+            },
+          },
+        ],
+      });
       yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("archive-delegated-allowed"),
@@ -8006,8 +8331,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { work: "running", reason: "is still running. Stop it before archiving." },
-    { work: "preparing", reason: "is still running. Stop it before archiving." },
+    {
+      work: "running",
+      reason: "is still running. Wait for it to finish or stop it, then archive.",
+    },
+    {
+      work: "preparing",
+      reason: "is still running. Wait for it to finish or stop it, then archive.",
+    },
     {
       work: "queued",
       reason: "has a queued message. Send it or remove it from the queue before archiving.",
@@ -8028,7 +8359,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     {
       work: "child-session",
       reason:
-        "has child sessions still working, whose answers would not reach it once archived. Wait for them or stop them before archiving.",
+        "has child sessions with unfinished work, whose answers would not reach it once archived. Let them finish or stop them before archiving.",
     },
   ] as const)("refuses to archive a thread with $work work", ({ work, reason }) =>
     Effect.gen(function* () {
@@ -8247,123 +8578,300 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   it.effect("archives a parent's finished subagents with it and brings back only those", () =>
     Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const threadId = ThreadId.make("archive-cascade-parent");
-      yield* seedProject({
-        projectId: ProjectId.make("archive-cascade-project"),
-        title: "Archive cascade",
-        workspaceRoot: "/workspace/archive-cascade",
-        defaultModelSelection: null,
-        createdAt: "2026-09-07T00:00:00.000Z",
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("archive-cascade-create"),
-        threadId,
-        projectId: ProjectId.make("archive-cascade-project"),
-        title: "Archive cascade",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("archive-cascade-message"),
-        threadId,
-        messageId: MessageId.make("archive-cascade-message"),
-        text: "Delegate two tasks.",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-      });
-      const parentRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-      for (const key of ["one", "two"]) {
-        yield* orchestrator.dispatch({
-          type: "delegated_task.request",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make(`archive-cascade-request-${key}`),
-          parentThreadId: threadId,
-          parentRunId: parentRun.id,
-          parentNodeId: parentRun.rootNodeId!,
-          task: `Task ${key}.`,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          completionWake: "always",
-        });
-      }
-      const delegated = yield* orchestrator.getThreadProjection(threadId);
-      const now = yield* DateTime.now;
-      const childEvents = yield* Effect.forEach(delegated.subagents, (task) =>
-        Effect.gen(function* () {
-          const childRun = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
-          return [
-            {
-              id: EventId.make(`${task.id}:run-completed`),
-              type: "run.updated" as const,
-              threadId: task.childThreadId!,
-              runId: childRun.id,
-              occurredAt: now,
-              payload: { ...childRun, status: "completed" as const, completedAt: now },
-            },
-            {
-              id: EventId.make(`${task.id}:completed`),
-              type: "subagent.updated" as const,
-              threadId,
-              nodeId: task.id,
-              occurredAt: now,
-              payload: { ...task, status: "completed" as const, result: "Done", completedAt: now },
-            },
-          ];
-        }),
-      );
-      yield* sink.write({
-        events: [
-          ...childEvents.flat(),
-          {
-            id: EventId.make("archive-cascade-parent-completed"),
-            type: "run.updated",
-            threadId,
-            runId: parentRun.id,
-            occurredAt: now,
-            payload: {
-              ...delegated.runs[0]!,
-              status: "completed",
-              completedAt: now,
-            },
-          },
-        ],
-      });
-      const [first, second] = delegated.subagents.map((task) => task.childThreadId!);
-      const archivedAt = (id: ThreadId) =>
-        orchestrator.getThreadProjection(id).pipe(Effect.map((p) => p.thread.archivedAt));
+      const fixture = yield* archiveFixture("archive-cascade");
+      const threadId = fixture.id("parent");
+      yield* fixture.create(threadId);
+      yield* fixture.send(threadId, "first");
+      const delivered = { state: "delivered", observedByRunId: null } as const;
+      const first = yield* fixture.finishedDelegatedTask(threadId, "one", delivered);
+      const second = yield* fixture.finishedDelegatedTask(threadId, "two", delivered);
+      yield* fixture.completeRun(threadId);
       const lifecycle = (type: "thread.archive" | "thread.unarchive", id: ThreadId, key: string) =>
-        orchestrator.dispatch({
+        fixture.orchestrator.dispatch({
           type,
           commandId: CommandId.make(`archive-cascade-${key}`),
           threadId: id,
         });
 
       yield* lifecycle("thread.archive", threadId, "parent-archive");
-      assert.isNotNull(yield* archivedAt(threadId));
-      assert.isNotNull(yield* archivedAt(first!));
-      assert.isNotNull(yield* archivedAt(second!));
+      assert.isNotNull(yield* fixture.archivedAt(threadId));
+      assert.isNotNull(yield* fixture.archivedAt(first));
+      assert.isNotNull(yield* fixture.archivedAt(second));
 
       // Archived again on its own, the second child no longer belongs to the parent's archive.
-      yield* lifecycle("thread.unarchive", second!, "second-unarchive");
-      yield* lifecycle("thread.archive", second!, "second-archive");
+      yield* lifecycle("thread.unarchive", second, "second-unarchive");
+      yield* lifecycle("thread.archive", second, "second-archive");
       yield* lifecycle("thread.unarchive", threadId, "parent-unarchive");
-      assert.isNull(yield* archivedAt(threadId));
-      assert.isNull(yield* archivedAt(first!));
-      assert.isNotNull(yield* archivedAt(second!));
+      assert.isNull(yield* fixture.archivedAt(threadId));
+      assert.isNull(yield* fixture.archivedAt(first));
+      assert.isNotNull(yield* fixture.archivedAt(second));
+    }),
+  );
+
+  it.effect.each([
+    { work: "held-child", reason: "sessions" },
+    { work: "grandchild", reason: "sessions" },
+    { work: "child-question", reason: "sessions" },
+    { work: "subagent-question", reason: "subagents" },
+  ] as const)("refuses to archive a parent whose $work would lose its answer", ({ work, reason }) =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture(`archive-under-${work}`);
+      const parentId = fixture.id("parent");
+      const childId = fixture.id("child");
+      yield* fixture.create(parentId);
+      if (work === "held-child") {
+        yield* fixture.create(childId, [threadParentTag(parentId)]);
+        yield* fixture.send(childId, "first");
+        yield* fixture.send(childId, "second", { type: "queue_after_active" });
+        const queued = (yield* fixture.projection(childId)).runs.find(
+          (r) => r.status === "queued",
+        )!;
+        const now = yield* DateTime.now;
+        yield* fixture.write([
+          {
+            id: EventId.make(`${childId}:held`),
+            type: "run.updated",
+            threadId: childId,
+            runId: queued.id,
+            occurredAt: now,
+            payload: { ...queued, queueHeld: true },
+          },
+        ]);
+        yield* fixture.completeRun(childId);
+      }
+      if (work === "grandchild") {
+        const grandchildId = fixture.id("grandchild");
+        yield* fixture.create(childId, [threadParentTag(parentId)]);
+        yield* fixture.create(grandchildId, [threadParentTag(childId)]);
+        yield* fixture.send(grandchildId, "first");
+      }
+      if (work === "child-question") {
+        yield* fixture.create(childId, [threadParentTag(parentId)]);
+        yield* fixture.send(childId, "first");
+        yield* fixture.askQuestion(childId);
+        yield* fixture.completeRun(childId);
+      }
+      if (work === "subagent-question") {
+        yield* fixture.send(parentId, "first");
+        const taskThreadId = yield* fixture.finishedDelegatedTask(parentId, "check", {
+          state: "delivered",
+          observedByRunId: null,
+        });
+        yield* fixture.completeRun(parentId);
+        yield* fixture.askQuestion(taskThreadId);
+      }
+
+      assert.equal(
+        yield* fixture.refusal(parentId),
+        reason === "sessions"
+          ? "has child sessions with unfinished work, whose answers would not reach it once archived. Let them finish or stop them before archiving."
+          : "has subagents with unfinished work, whose results would not reach it once archived. Let them finish or stop them before archiving.",
+      );
+      assert.isNull(yield* fixture.archivedAt(parentId));
+    }),
+  );
+
+  it.effect("refuses to archive a thread whose delegated results have not reached it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("archive-undelivered");
+      const parentId = fixture.id("parent");
+      yield* fixture.create(parentId);
+      yield* fixture.send(parentId, "first");
+      const taskThreadId = yield* fixture.finishedDelegatedTask(parentId, "check", {
+        state: "claimed",
+        observedByRunId: null,
+      });
+      yield* fixture.completeRun(parentId);
+      assert.equal(
+        yield* fixture.refusal(parentId),
+        "has delegated task results it has not received yet. Wait for them to arrive, or stop the thread, then archive.",
+      );
+      const { subagents } = yield* fixture.projection(parentId);
+      assert.equal(subagents[0]!.completionDelivery?.state, "claimed");
+      assert.isNull(yield* fixture.archivedAt(taskThreadId));
+    }),
+  );
+
+  it.effect("keeps a run-less native subagent and its parent active while its task runs", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("archive-native-child");
+      const parentId = fixture.id("parent");
+      const childId = fixture.id("child");
+      yield* fixture.create(parentId);
+      yield* fixture.send(parentId, "first");
+      const parent = yield* fixture.projection(parentId);
+      const run = parent.runs[0]!;
+      const providerThread = parent.providerThreads[0]!;
+      const now = yield* DateTime.now;
+      const taskId = NodeId.make(`${parentId}:native`);
+      yield* fixture.write([
+        {
+          id: EventId.make(`${childId}:created`),
+          type: "thread.created",
+          threadId: childId,
+          occurredAt: now,
+          payload: {
+            ...parent.thread,
+            id: childId,
+            lineage: {
+              parentThreadId: parentId,
+              rootThreadId: parentId,
+              relationshipToParent: "subagent",
+            },
+          },
+        },
+        {
+          id: EventId.make(`${taskId}:running`),
+          type: "subagent.updated",
+          threadId: parentId,
+          nodeId: taskId,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId: parentId,
+            runId: run.id,
+            parentNodeId: run.rootNodeId!,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver: providerThread.driver,
+            providerInstanceId: run.providerInstanceId,
+            providerThreadId: providerThread.id,
+            childThreadId: childId,
+            nativeTaskRef: null,
+            prompt: "Review the change.",
+            title: null,
+            model: null,
+            status: "running",
+            result: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          },
+        },
+      ]);
+      yield* fixture.completeRun(parentId);
+
+      assert.equal(
+        yield* fixture.refusal(childId),
+        "is a subagent still working for its parent thread. Wait for it to finish, or stop the parent thread, then archive.",
+      );
+      assert.equal(
+        yield* fixture.refusal(parentId),
+        "is still running background agents or commands, and archiving would end them. Wait for them to finish, or stop the thread, then archive.",
+      );
+      assert.isNull(yield* fixture.archivedAt(childId));
+      assert.isNull(yield* fixture.archivedAt(parentId));
+    }),
+  );
+
+  it.effect.each(["message", "parent tag"] as const)(
+    "a child session's %s waits for its parent's lock, which archive holds while it checks",
+    (change) =>
+      Effect.gen(function* () {
+        const fixture = yield* archiveFixture(`archive-lock-${change.replace(" ", "-")}`);
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const parentId = fixture.id("parent");
+        const childId = fixture.id("child");
+        yield* fixture.create(parentId);
+        yield* fixture.create(childId, change === "message" ? [threadParentTag(parentId)] : []);
+
+        const lockHeld = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const holder = yield* executor
+          .withLock(
+            parentId,
+            Deferred.succeed(lockHeld, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          )
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(lockHeld);
+        const parentLockRequested = yield* Deferred.make<void>();
+        const withLock = executor.withLock;
+        const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+          key,
+          effect,
+        ) =>
+          key === parentId
+            ? Deferred.succeed(parentLockRequested, undefined).pipe(
+                Effect.andThen(withLock(key, effect)),
+              )
+            : withLock(key, effect);
+        const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+        yield* Effect.gen(function* () {
+          const change$ =
+            change === "message"
+              ? fixture.send(childId, "first")
+              : fixture.orchestrator.dispatch({
+                  type: "thread.tag.set",
+                  commandId: CommandId.make(`${childId}:adopt`),
+                  threadId: childId,
+                  tag: threadParentTag(parentId),
+                  tagged: true,
+                });
+          const changeFiber = yield* change$.pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.raceFirst(
+            Deferred.await(parentLockRequested),
+            Fiber.join(changeFiber).pipe(
+              Effect.andThen(Effect.die("The child changed without its parent's lock.")),
+            ),
+          );
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(holder);
+          yield* Fiber.join(changeFiber);
+        }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
+      }),
+  );
+
+  it.effect("unarchives only the side chats an archive from before recorded commands took", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("archive-legacy");
+      const parentId = fixture.id("parent");
+      yield* fixture.create(parentId);
+      const parent = (yield* fixture.projection(parentId)).thread;
+      const now = yield* DateTime.now;
+      const later = DateTime.add(now, { minutes: 1 });
+      const sideChat = (key: string) => ({
+        ...parent,
+        id: fixture.id(key),
+        lineage: {
+          parentThreadId: parentId,
+          rootThreadId: parentId,
+          relationshipToParent: "fork" as const,
+          sideChat: true,
+        },
+      });
+      const event = (
+        type: "thread.created" | "thread.archived",
+        thread: typeof parent,
+        archivedAt: DateTime.Utc | null,
+      ): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`${thread.id}:${type}`),
+        type,
+        threadId: thread.id,
+        occurredAt: archivedAt ?? now,
+        payload: { ...thread, archivedAt },
+      });
+      yield* fixture.write([
+        event("thread.created", sideChat("taken"), null),
+        event("thread.created", sideChat("own"), null),
+      ]);
+      // Archived before archives recorded their command on the threads they took.
+      yield* fixture.write(
+        [event("thread.archived", parent, now), event("thread.archived", sideChat("taken"), now)],
+        "archive-legacy-parent-archive",
+      );
+      yield* fixture.write(
+        [event("thread.archived", sideChat("own"), later)],
+        "archive-legacy-own-archive",
+      );
+
+      yield* fixture.orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("archive-legacy-unarchive"),
+        threadId: parentId,
+      });
+      assert.isNull(yield* fixture.archivedAt(parentId));
+      assert.isNull(yield* fixture.archivedAt(fixture.id("taken")));
+      assert.isNotNull(yield* fixture.archivedAt(fixture.id("own")));
     }),
   );
 
