@@ -12636,14 +12636,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ? {
                         environmentId: EnvironmentId.make(task.remote_environment_id!),
                         environmentLabel: task.remote_label ?? "",
+                        archiveAndSettlementKnown: false as const,
                       }
                     : {}),
                   parentThreadId: parentId,
                   depth: current,
                   title: child?.title ?? task.remote_title ?? task.title ?? "",
                   finished: false,
-                  settled: linked ? null : child?.settled_override === "settled",
-                  archived: linked ? null : child?.archived_at != null,
+                  settled: child?.settled_override === "settled",
+                  archived: child?.archived_at != null,
                 },
                 taskStatus: task.status,
                 taskCompletedAt: task.completed_at,

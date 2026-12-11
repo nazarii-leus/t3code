@@ -194,6 +194,46 @@ it.effect("names a tool the linked environment does not have", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("guides a model-only launch rejected by an older linked host", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const legacy = Toolkit.make(
+        Tool.make("t3_thread_launch", {
+          parameters: Schema.Struct({
+            modelSelection: Schema.Struct({ instanceId: Schema.String, model: Schema.String }),
+          }),
+          success: Result,
+        }),
+      );
+      const handlers = McpToolAccess.toLayer(legacy, {
+        t3_thread_launch: McpToolAccess.reads(({ modelSelection }) =>
+          Effect.succeed({ modes: modelSelection.instanceId }),
+        ),
+      });
+      const box = descriptorOf("environment-box", "Box");
+      const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(legacy, handlers));
+      const context = yield* Layer.build(
+        layerLinkingEnvironment(descriptorOf("environment-a", "A")),
+      );
+      yield* linkTo(Context.get(context, PeerLinks.PeerLinks), b);
+      const client = Context.get(context, PeerMcpClient.PeerMcpClient);
+      const launch = (modelSelection: { model: string; instanceId?: string }) =>
+        client.call({
+          environmentId: box.environmentId,
+          tool: "t3_thread_launch",
+          arguments: { modelSelection },
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          success: Result,
+        });
+      const failure = yield* launch({ model: "fixture-model" }).pipe(Effect.flip);
+      expect(failure.message).toMatch(/Retry with `modelSelection.instanceId`/);
+      expect(yield* launch({ model: "fixture-model", instanceId: "fixture-instance" })).toEqual({
+        modes: "fixture-instance",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("keeps the expiry the peer answers with, so a used link outlives its first 30 days", () =>
   Effect.scoped(
     Effect.gen(function* () {

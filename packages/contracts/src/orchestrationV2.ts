@@ -2857,10 +2857,12 @@ export const OrchestrationV2ThreadFamilyEntry = Schema.Struct({
    * task), or it finished after the user last opened its thread (never opened counts as read).
    */
   unreadResult: Schema.Boolean,
-  /** Null for a linked task, whose thread is in the other environment. */
+  /** False when a linked task's thread flags are unknown. Older responses can use null. */
   settled: Schema.NullOr(Schema.Boolean),
-  /** Null for a linked task, whose thread is in the other environment. */
+  /** False when a linked task's thread flags are unknown. Older responses can use null. */
   archived: Schema.NullOr(Schema.Boolean),
+  /** False for linked tasks, where archived and settled are unknown. */
+  archiveAndSettlementKnown: Schema.optionalKey(Schema.Literal(false)),
   /** Its own children, archived ones only when asked for; null where unknown (a linked task). */
   children: Schema.NullOr(NonNegativeInt),
 });

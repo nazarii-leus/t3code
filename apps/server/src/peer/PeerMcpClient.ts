@@ -334,6 +334,16 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const modelOnlyLaunchRefusal = (message: string) =>
+        input.tool === "t3_thread_launch" &&
+        message.startsWith("Invalid parameters for tool 't3_thread_launch': Missing key") &&
+        message.includes('["modelSelection"]["instanceId"]')
+          ? new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "The linked environment requires a provider instance for this model selection. Retry with `modelSelection.instanceId` from that environment's `orchestrator_capabilities`.",
+            })
+          : undefined;
       if (body.error !== undefined) {
         // Effect's MCP server words an unknown or hidden tool exactly this way.
         const missing =
@@ -343,12 +353,13 @@ const make = Effect.gen(function* () {
             ? " If available, t3_thread_list with the same environmentId and subSessionOf set to the parent thread id lists only its direct, unarchived child sessions."
             : "";
         return Result.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: missing
-              ? `The linked environment has no ${input.tool} tool for this link: its T3 Code predates the tool, or does not offer it to linked environments. If it predates the tool, update T3 Code there.${fallback}`
-              : body.error.message,
-          }),
+          modelOnlyLaunchRefusal(body.error.message) ??
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: missing
+                ? `The linked environment has no ${input.tool} tool for this link: its T3 Code predates the tool, or does not offer it to linked environments. If it predates the tool, update T3 Code there.${fallback}`
+                : body.error.message,
+            }),
         );
       }
       if (body.result === undefined) {
@@ -367,10 +378,11 @@ const make = Effect.gen(function* () {
                 code: refused.value.code,
                 message: refused.value.message,
               })
-            : new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message: text || "The linked environment refused the call.",
-              }),
+            : (modelOnlyLaunchRefusal(text) ??
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: text || "The linked environment refused the call.",
+                })),
         );
       }
       const success = Schema.fromJsonString(input.success);

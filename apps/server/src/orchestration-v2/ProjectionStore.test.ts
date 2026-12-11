@@ -2716,6 +2716,11 @@ it.effect("reads a thread's family of every kind, nested and archived on request
       depth: 1,
       includeArchived: false,
     })).find((entry) => entry.kind === "linked_task");
+    const roundOneFlags = Schema.Struct({ settled: Schema.Boolean, archived: Schema.Boolean });
+    assert.deepEqual(yield* Schema.decodeUnknownEffect(roundOneFlags)(linked), {
+      settled: false,
+      archived: false,
+    });
     assert.deepEqual(
       [
         linked?.environmentId,
@@ -2724,14 +2729,16 @@ it.effect("reads a thread's family of every kind, nested and archived on request
         linked?.taskId,
         linked?.settled,
         linked?.archived,
+        linked?.archiveAndSettlementKnown,
       ],
       [
         EnvironmentId.make("environment:family-linked"),
         "Other machine",
         "Remote work",
         NodeId.make("node:family:linked"),
-        null,
-        null,
+        false,
+        false,
+        false,
       ],
     );
   }).pipe(Effect.provide(layerTest)),
