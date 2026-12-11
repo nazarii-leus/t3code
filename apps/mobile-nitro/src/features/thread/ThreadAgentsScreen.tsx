@@ -28,7 +28,6 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadFamilyEntry,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -81,9 +80,7 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
-const NO_FAMILY_READ = Atom.make(
-  AsyncResult.initial<ReadonlyArray<OrchestrationV2ThreadFamilyEntry>>(),
-);
+const NO_FAMILY_READ = Atom.make(AsyncResult.initial<boolean>());
 
 function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolean {
   return (shell?.runningSubagentCount ?? 0) > 0;
@@ -128,12 +125,10 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
   const familyRead = useAtomValue(
     threadRef === null || loaded
       ? NO_FAMILY_READ
-      : orchestrationEnvironment.threadChildren(threadChildrenReadTarget(threadRef)),
+      : orchestrationEnvironment.threadFamilyLauncher(threadRef),
   );
   return (
-    loaded ||
-    (AsyncResult.getOrElse(familyRead, () => null)?.length ?? 0) > 0 ||
-    AsyncResult.isFailure(familyRead)
+    loaded || AsyncResult.getOrElse(familyRead, () => false) || AsyncResult.isFailure(familyRead)
   );
 }
 

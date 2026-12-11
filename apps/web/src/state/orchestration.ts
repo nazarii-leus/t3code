@@ -5,9 +5,11 @@ import { threadChildrenReadTarget } from "@t3tools/client-runtime/state/thread-s
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentShell } from "./shell";
+import { serverEnvironment } from "./server";
 
 export const orchestrationEnvironment = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
 export const threadTitlesRead = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -17,3 +19,5 @@ export const threadTitlesRead = createEnvironmentRpcCommand(connectionAtomRuntim
 
 export const threadChildrenRead = (ref: ScopedThreadRef) =>
   orchestrationEnvironment.threadChildren(threadChildrenReadTarget(ref));
+
+export const threadFamilyLauncher = orchestrationEnvironment.threadFamilyLauncher;

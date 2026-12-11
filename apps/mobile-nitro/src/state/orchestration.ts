@@ -2,8 +2,10 @@ import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/sta
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentShell } from "./environments.ts";
+import { serverEnvironment } from "./server.ts";
 
 /** Thread reads beyond the live projection: a work row's full output, as apps/mobile fetches it. */
 export const orchestrationEnvironment = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
 });

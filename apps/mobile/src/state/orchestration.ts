@@ -3,8 +3,10 @@ import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/sta
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentShell } from "./shell";
 import { recordReviewTurnDiffAnswer } from "./reviewTurnDiffs";
+import { serverEnvironment } from "./server";
 
 export const orchestrationEnvironment = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
   shellState: environmentShell.stateValueAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
   onCheckpointDiffAnswer: recordReviewTurnDiffAnswer,
 });

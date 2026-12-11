@@ -311,7 +311,7 @@ import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "../lib/composerContextReferences";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
-import { threadChildrenRead } from "../state/orchestration";
+import { threadFamilyLauncher } from "../state/orchestration";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -2387,12 +2387,12 @@ export default function ChatView(props: ChatViewProps) {
   const familyRead = useEnvironmentQuery(
     subagentsOwnerRef === null || familyLoaded || !rightPanelOpen
       ? null
-      : threadChildrenRead(subagentsOwnerRef),
+      : threadFamilyLauncher(subagentsOwnerRef),
   );
   const subagentsSurfaceAvailable =
     isServerThread &&
     activeThreadId !== null &&
-    (familyLoaded || (familyRead.data?.length ?? 0) > 0 || familyRead.error !== null);
+    (familyLoaded || familyRead.data === true || familyRead.error !== null);
   const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
     (acc, shell) => {
       if (acc === "approval") return acc;

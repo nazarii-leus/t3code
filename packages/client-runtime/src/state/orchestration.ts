@@ -6,6 +6,8 @@ import {
   type OrchestrationV2ThreadShell,
   type EnvironmentId,
   type ThreadId,
+  type ScopedThreadRef,
+  type ServerConfig,
   type OrchestrationV2ThreadLinkMetadata,
   type OrchestrationGetTurnDiffResult,
   type OrchestrationV2GetTurnItemInput,
@@ -36,7 +38,9 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ManagedRelayDpopSigner from "../relay/managedRelay.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
+import { parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+import { threadChildrenReadTarget } from "./threadSubagents.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 
 export function createOrchestrationEnvironmentAtoms<R, E>(
@@ -44,6 +48,9 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   options: {
     /** Re-checks `threadTitles` when one of their threads leaves the shell, and the archive on any removal. */
     readonly shellState?: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
+    readonly serverConfigValueAtom?: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<ServerConfig | null>;
     /** Runs on each turn-range and full-thread diff the server answers. */
     readonly onCheckpointDiffAnswer?: QueryAnswerHandler<
       { readonly ignoreWhitespace?: boolean },
@@ -107,7 +114,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       return Math.max(-1, ...input.threadIds.map((threadId) => removedAt.get(threadId) ?? -1));
     });
   };
-  return {
+  const atoms = {
     threadTitles: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-titles",
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadTitles,
@@ -374,4 +381,62 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       idleTtlMs: 0,
     }),
   };
+  const presence = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:orchestration:thread-family-presence",
+    tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamilyPresence,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+    refreshTrigger: ({ environmentId, input }, query) => {
+      if (shellState === undefined) return undefined;
+      const state = shellState(environmentId);
+      const refresh = Atom.make((get) => {
+        const { generation, removedAt } = get(state);
+        const { byId, byParent } = get(shellFamilyIndex(environmentId));
+        const hasChildren =
+          AsyncResult.getOrElse(get.once(query), () => null)?.hasChildren === true;
+        return {
+          generation,
+          revision: byId.get(input.threadId)?.familyTaskRevision,
+          directCount: byParent.get(input.threadId)?.length ?? 0,
+          // A positive presence answer may represent an archived child omitted from the shell.
+          removals: hasChildren && removedAt.size > 0 ? removedAt : undefined,
+        };
+      });
+      return Atom.withEquality(
+        refresh,
+        (a, b) =>
+          a.generation === b.generation &&
+          a.revision === b.revision &&
+          a.directCount === b.directCount &&
+          a.removals === b.removals,
+      );
+    },
+  });
+  const { serverConfigValueAtom } = options;
+  const supportsPresence = Atom.family((environmentId: EnvironmentId) => {
+    const config = serverConfigValueAtom?.(environmentId);
+    return config === undefined
+      ? Atom.make(false)
+      : Atom.map(config, (current) =>
+          current === null ? null : current.environment.capabilities.threadFamilyPresence === true,
+        );
+  });
+  const launcher = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      const supported = get(supportsPresence(ref.environmentId));
+      if (supported === null) return AsyncResult.initial<boolean>(true);
+      if (supported) {
+        return AsyncResult.map(
+          get(presence({ environmentId: ref.environmentId, input: { threadId: ref.threadId } })),
+          ({ hasChildren }) => hasChildren,
+        );
+      }
+      return AsyncResult.map(
+        get(atoms.threadChildren(threadChildrenReadTarget(ref))),
+        (rows) => rows.length > 0,
+      );
+    });
+  });
+  return { ...atoms, threadFamilyLauncher: (ref: ScopedThreadRef) => launcher(threadKey(ref)) };
 }

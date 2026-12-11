@@ -142,7 +142,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
-import { threadChildrenRead } from "../state/orchestration";
+import { threadFamilyLauncher } from "../state/orchestration";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
@@ -651,7 +651,7 @@ function OpenCommandPaletteDialog(props: {
   const activeFamilyRead = useEnvironmentQuery(
     activeThreadRefForSubagents === null || activeFamilyLoaded
       ? null
-      : threadChildrenRead(activeThreadRefForSubagents),
+      : threadFamilyLauncher(activeThreadRefForSubagents),
   );
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
@@ -1835,9 +1835,7 @@ function OpenCommandPaletteDialog(props: {
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     const hasSubagents =
-      activeFamilyLoaded ||
-      (activeFamilyRead.data?.length ?? 0) > 0 ||
-      activeFamilyRead.error !== null;
+      activeFamilyLoaded || activeFamilyRead.data === true || activeFamilyRead.error !== null;
     actionItems.push({
       kind: "action",
       value: "action:open-thread-subagents",

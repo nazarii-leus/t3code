@@ -825,6 +825,63 @@ it("a delegated thread names its source by the environment's current name in bot
     .toHaveTextContent("From Render scenarios");
 });
 
+it.each([true, false])(
+  "chooses the family launcher read for presence capability %s",
+  async (threadFamilyPresence) => {
+    const thread = threadWithHistory(`thread-family-presence-${threadFamilyPresence}`, 1);
+    using _environment = installFakeEnvironment([thread], { threadFamilyPresence });
+    const readPresence = vi.fn(() => Effect.succeed({ hasChildren: true }));
+    const readChildren = vi.fn(() =>
+      Effect.succeed([
+        {
+          kind: "child_session",
+          threadId: ThreadId.make("archived-child"),
+          taskId: null,
+          parentThreadId: thread.id,
+          depth: 1,
+          title: "Archived child",
+          state: "completed",
+          finished: true,
+          unreadResult: false,
+          settled: false,
+          archived: true,
+          children: 0,
+        },
+      ] as const),
+    );
+    using _presence = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadFamilyPresence, readPresence);
+    using _children = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadChildren, readChildren);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await page.viewport(1600, 1000);
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    act(() => useRightPanelStore.getState().show(scopeThreadRef(ENVIRONMENT_ID, thread.id)));
+
+    await expect.element(page.getByRole("button", { name: /^Subagents/ })).toBeVisible();
+    if (threadFamilyPresence) {
+      expect(readPresence).toHaveBeenCalledWith({ threadId: thread.id });
+      expect(readChildren).not.toHaveBeenCalled();
+    } else {
+      expect(readPresence).not.toHaveBeenCalled();
+      expect(readChildren).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: thread.id, includeArchived: true }),
+      );
+    }
+    await page.getByRole("button", { name: /^Subagents/ }).click();
+    await expect.element(page.getByRole("button", { name: "Show archived" })).toBeVisible();
+  },
+);
+
 it("keeps the family launcher on a failed children read and retries that read", async () => {
   const thread = threadWithHistory("thread-archived-family", 1);
   using _environment = installFakeEnvironment([thread]);

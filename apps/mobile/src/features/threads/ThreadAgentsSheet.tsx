@@ -119,11 +119,9 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
       }));
   // Archived children are not loaded here, so a thread with no other child asks the family read.
   const familyRead = useEnvironmentQuery(
-    target === null || loaded
-      ? null
-      : orchestrationEnvironment.threadChildren(threadChildrenReadTarget(target)),
+    target === null || loaded ? null : orchestrationEnvironment.threadFamilyLauncher(target),
   );
-  return loaded || (familyRead.data?.length ?? 0) > 0 || familyRead.error !== null;
+  return loaded || familyRead.data === true || familyRead.error !== null;
 }
 
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
