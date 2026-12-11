@@ -1968,4 +1968,34 @@ describe("sidebar folders", () => {
       expect(dismiss.contains(hit)).toBe(true);
     });
   });
+  it("opens a folder row's menu from its ⋯", async () => {
+    const { stack, show } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Asks for approval", { tags: ["in:Team"], hasPendingApprovals: true }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await using screen = await renderSidebar();
+    for (const index of [1, 2]) {
+      const row = await vi.waitFor(() => {
+        const element = screen.container.querySelector<HTMLElement>(
+          `[data-sidebar-row="${ENV}:thread-${index}"]`,
+        );
+        expect(element).not.toBeNull();
+        return element!;
+      });
+      await userEvent.hover(row);
+      const menu = row.closest("li")!.querySelector<HTMLElement>('[aria-label="Thread actions"]')!;
+      show.mockClear();
+      await userEvent.click(menu);
+      await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    }
+  });
 });

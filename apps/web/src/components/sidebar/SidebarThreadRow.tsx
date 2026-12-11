@@ -2226,7 +2226,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
                     // In a folder row ⋯ takes the mark's place.
-                    !wokeLabel && "group-any-hover/sidebar-row:opacity-0",
+                    // Faded, it is still painted over ⋯, so it must not take the click.
+                    !wokeLabel &&
+                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:opacity-0",
                     rowHoverActions &&
                       "group-has-[[data-row-menu]:focus-visible]/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
