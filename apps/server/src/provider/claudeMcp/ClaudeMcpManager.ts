@@ -744,6 +744,17 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
         }
         if (enabled) yield* runCheck(project, key);
         yield* reloadConfigured(project, ref);
+        // Checking a server starts it, so a server turned off is shown off without one.
+        if (!enabled) {
+          yield* SubscriptionRef.update(ref, (snapshot) => ({
+            ...snapshot,
+            servers: snapshot.servers.map((candidate) =>
+              candidate.key === key
+                ? { ...candidate, state: "disabled" as const, error: null, tools: null }
+                : candidate,
+            ),
+          }));
+        }
         return yield* SubscriptionRef.get(ref);
       }),
     );
