@@ -346,9 +346,15 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
 
   /**
    * A manager whose Claude CLI is a script that logs each call; an `add-json` whose config names
-   * "bad" fails, and one waits `addDelay` seconds first.
+   * "bad" fails, one waits `addDelay` seconds first, and one writes `afterAdd` as the profile.
    */
-  const withFakeCli = Effect.fn("withFakeCli")(function* (addDelay = 0) {
+  const withFakeCli = Effect.fn("withFakeCli")(function* (
+    options: {
+      readonly addDelay?: number;
+      readonly afterAdd?: object;
+      readonly failChecks?: boolean;
+    } = {},
+  ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-mcp-cli-" });
@@ -369,15 +375,20 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
         "#!/bin/sh",
         "config=$(/bin/cat)",
         'if [ "$2" = add-json ]; then',
-        `  /bin/sleep ${addDelay}`,
+        `  /bin/sleep ${options.addDelay ?? 0}`,
         `  echo "add-json $3 secret=\${MCP_CLIENT_SECRET:-none} $config" >> ${calls}`,
         '  case "$config" in *bad*) exit 1;; esac',
+        ...(options.afterAdd
+          ? [`  /bin/cp ${path.join(root, "after-add.json")} ${profileFile}`]
+          : []),
         "  exit 0",
         "fi",
         `echo "$*" >> ${calls}`,
       ].join("\n"),
       { mode: 0o755 },
     );
+    if (options.afterAdd)
+      NodeFS.writeFileSync(path.join(root, "after-add.json"), JSON.stringify(options.afterAdd));
     const manager = yield* makeClaudeMcpManager({
       instanceId: ProviderInstanceId.make("claude"),
       folder: root,
@@ -385,7 +396,12 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
       neutralCwd: root,
       binaryPath: cli,
       environment: { CLAUDE_CONFIG_DIR: root },
-      query: () => Effect.succeed([] as never),
+      query: () =>
+        options.failChecks
+          ? Effect.fail(
+              new ClaudeMcpQueryError({ detail: "Claude capability probe initialize failed." }),
+            )
+          : Effect.succeed([] as never),
       activeAccountName: Effect.succeed(null),
     });
     const called = () =>
@@ -418,7 +434,7 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
 
   it.effect("finishes an edit it has started when the caller leaves", () =>
     Effect.gen(function* () {
-      const { manager, called } = yield* withFakeCli(1);
+      const { manager, called } = yield* withFakeCli({ addDelay: 1 });
       const input = { scope: "user", name: "jira", transport: "http", url: "https://jira/v2" };
 
       const saving = yield* Effect.forkChild(manager.save(null, input as never, "replace"));
@@ -430,6 +446,27 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
         "mcp remove jira --scope user",
         "add-json jira secret=old-secret",
       ]);
+    }),
+  );
+
+  it.effect("lists a server it added even when its first check fails", () =>
+    Effect.gen(function* () {
+      const notes = { type: "http", url: "https://notes/mcp" };
+      const { manager } = yield* withFakeCli({
+        afterAdd: { mcpServers: { jira, notes } },
+        failChecks: true,
+      });
+      const input = { scope: "user", name: "notes", transport: "http", url: notes.url };
+      // Settings is open: the list was read before the server was added.
+      yield* Stream.runHead(manager.subscribe(null));
+
+      const saved = yield* manager.save(null, input as never, "add");
+
+      expect(saved.servers.find((server) => server.name === "notes")).toMatchObject({
+        state: "unknown",
+        checking: false,
+        error: "Claude capability probe initialize failed.",
+      });
     }),
   );
 });

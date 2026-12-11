@@ -759,7 +759,15 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
         }),
       )
       .pipe(
-        Effect.tap((key) => lock.withPermits(1)(runCheck(project, key))),
+        // The saved server is listed first, so a check that fails says so on its row.
+        Effect.tap((key) =>
+          lock.withPermits(1)(
+            refOf(project).pipe(
+              Effect.flatMap((ref) => reloadConfigured(project, ref)),
+              Effect.andThen(runCheck(project, key)),
+            ),
+          ),
+        ),
         Effect.andThen(refOf(project)),
         Effect.flatMap(SubscriptionRef.get),
       );
