@@ -105,6 +105,21 @@ it("advertises target.options and modelSelection.options as an object map, not a
   }
 });
 
+it("advertises that t3_thread_launch takes a model without its provider instance", () => {
+  expect(
+    advertisedOptions(ProjectToolkit.tools.t3_thread_launch, ["modelSelection"]),
+  ).toMatchObject({
+    properties: {
+      instanceId: {
+        type: "string",
+        description: expect.stringContaining("Omit it to run `model` on your own provider"),
+      },
+      model: { type: "string" },
+    },
+    required: ["model"],
+  });
+});
+
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
   const schema = advertisedJsonSchema(ThreadToolkit.tools.t3_queue) as {
     properties: Record<string, unknown>;

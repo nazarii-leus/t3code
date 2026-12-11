@@ -3,6 +3,8 @@ import {
   clampedPositiveInt,
   NonNegativeInt,
   ModelSelection,
+  ProviderInstanceId,
+  ProviderOptionSelections,
   TrimmedNonEmptyString,
   ThreadId,
   RunId,
@@ -135,6 +137,16 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+const LaunchModelSelection = Schema.Struct({
+  instanceId: Schema.optional(ProviderInstanceId).annotate({
+    description:
+      "Provider instance, as `orchestrator_capabilities` lists them. Omit it to run `model` on your own provider; outside a thread, on the provider of the project's default model.",
+  }),
+  provider: Schema.optional(ProviderInstanceId).annotate({ description: "Same as `instanceId`." }),
+  model: TrimmedNonEmptyString,
+  options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
+});
+
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
@@ -150,7 +162,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     title: TrimmedNonEmptyString,
     generateTitle: Schema.optional(Schema.Boolean),
-    modelSelection: Schema.optional(ModelSelection),
+    modelSelection: Schema.optional(LaunchModelSelection),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(

@@ -844,6 +844,103 @@ it.effect("a child session in its parent's project works in its parent's checkou
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect(
+  "a launch that names only a model runs it on its caller's provider, else the project's",
+  () =>
+    Effect.gen(function* () {
+      const providers: ServerProvider[] = (
+        [
+          ["claudeAgent", ["claude-opus", "claude-sonnet"]],
+          ["codex", ["gpt-5.4", "gpt-5.5"]],
+        ] as const
+      ).map(([driver, models]) => ({
+        instanceId: ProviderInstanceId.make(driver),
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+        slashCommands: [],
+        skills: [],
+      }));
+      const launcher = (callerThread?: OrchestrationV2ThreadShell) =>
+        Effect.gen(function* () {
+          const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+          const harness = clientLaunchHarness({
+            runtimeModeCeiling: "full-access",
+            launched,
+            providers,
+            ...(callerThread === undefined ? {} : { callerThread }),
+          });
+          const toolkit = yield* ProjectToolkit.pipe(
+            Effect.provide(
+              McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+                Layer.provide(harness.dependencies),
+              ),
+            ),
+          );
+          const launch = (model: string, clientRequestId?: string) =>
+            toolkit
+              .handle("t3_thread_launch", {
+                title: "Work",
+                projectId: harness.projectId,
+                modelSelection: { model },
+                ...(clientRequestId === undefined ? {} : { clientRequestId }),
+              })
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.map((result) => result.at(-1)?.result),
+                Effect.provide(harness.dependencies),
+              );
+          return { launch, launched, projectDefaults: harness.projectDefaults };
+        });
+
+      const fromThread = yield* launcher({
+        id: ThreadId.make("thread:codex-caller"),
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        activeRunId: "run:codex-caller",
+        lineage: { relationshipToParent: null, parentThreadId: null },
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell);
+      expect(yield* fromThread.launch("gpt-5.5")).toMatchObject({
+        modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+      });
+
+      // Outside a thread the project's default model, claudeAgent's claude-opus, names it.
+      const client = yield* launcher();
+      const sonnet = yield* client.launch("claude-sonnet", "sonnet");
+      expect(sonnet).toMatchObject({
+        modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet" },
+      });
+      expect(yield* client.launch("gpt-5.5")).toMatchObject({
+        code: "model_unavailable",
+        message:
+          "Model gpt-5.5 is not advertised by provider claudeAgent. Advertised models: claude-opus, claude-sonnet. Without `modelSelection.instanceId` a launch uses provider claudeAgent; providers that advertise gpt-5.5: codex.",
+      });
+      client.projectDefaults.model = null;
+      expect(yield* client.launch("gpt-5.4")).toMatchObject({
+        code: "invalid_request",
+        message:
+          "Pass `modelSelection.instanceId`: the project has no default model whose provider a launch could use. Providers that advertise gpt-5.4: codex.",
+      });
+      // An accepted launch keeps its receipt, though its provider could no longer be found now.
+      expect(yield* client.launch("claude-sonnet", "sonnet")).toEqual(sonnet);
+      expect(client.launched.map((input) => input.modelSelection.instanceId)).toEqual([
+        "claudeAgent",
+        "claudeAgent",
+      ]);
+    }),
+);
+
 it.effect("a launch retried with the same clientRequestId replays the first one", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
