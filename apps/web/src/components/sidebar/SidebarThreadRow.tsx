@@ -1171,7 +1171,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : ask === "request"
             ? gt`Has a guest request`
             : null;
-  const childAsks = gt`A session below asks you`;
+  const childAsks = gt`One of its sessions asks you`;
   // The counters keep a child's ask on this row: its mark is hollow, the ask said as theirs.
   const hollowAsk = attentionClass === "needsYou" && askedBelow && ask === null;
   const limitResetAt = ask === "limited" ? (thread.runtime?.usageLimitResetAt ?? null) : undefined;

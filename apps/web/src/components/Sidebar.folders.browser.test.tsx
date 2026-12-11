@@ -1339,9 +1339,9 @@ describe("sidebar folders", () => {
     await using screen = await renderSidebar();
     await expect.element(screen.getByRole("button", { name: "Needs you2" })).toBeInTheDocument();
     for (const name of [
-      /^Lead, A session below asks you/,
+      /^Lead, One of its sessions asks you/,
       /^Sub, Waits for your approval/,
-      /^Task lead, A session below asks you/,
+      /^Task lead, One of its sessions asks you/,
     ]) {
       await expect.element(screen.getByRole("button", { name })).toBeInTheDocument();
     }
@@ -1361,7 +1361,7 @@ describe("sidebar folders", () => {
     await expect
       .element(
         screen.getByRole("button", {
-          name: /^Lead, Asks you a question, A session below asks you/,
+          name: /^Lead, Asks you a question, One of its sessions asks you/,
         }),
       )
       .toBeInTheDocument();
