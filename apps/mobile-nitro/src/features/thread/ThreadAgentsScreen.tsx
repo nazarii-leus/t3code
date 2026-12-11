@@ -44,6 +44,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -293,10 +294,12 @@ function AgentRow(props: {
   readonly target: SubagentThreadTarget | null;
   readonly nowMs: number;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
+  readonly onOpenArchive: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { row, target } = props;
+  const archived = row.childShell === null && row.entry?.archived === true;
   const title = rowTitle(row, m);
   const color = toneColor(theme, row.status);
   const detail = row.subagent === null ? null : subagentDetailPreview(row.subagent);
@@ -344,7 +347,7 @@ function AgentRow(props: {
               {m(msg`on ${{ label: row.remoteChild.label }}`)}
             </Text>
           )}
-          {row.childShell === null && row.entry?.archived === true ? (
+          {archived ? (
             <Text fontSize={12} color={theme.muted}>
               {m(msg("Archived"))}
             </Text>
@@ -355,7 +358,7 @@ function AgentRow(props: {
               {elapsed}
             </Text>
           )}
-          {target === null ? null : (
+          {archived || target === null ? null : (
             <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
           )}
         </View>
@@ -375,20 +378,28 @@ function AgentRow(props: {
     <View layout={{ paddingLeft: row.depth > 0 ? Math.min(row.depth, 4) * 16 : 0 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <View layout={{ flex: 1 }}>
-          {target === null ? (
+          {archived || target === null ? (
             body
           ) : (
             <Pressable onPress={() => props.onOpen(target, title)}>{body}</Pressable>
           )}
         </View>
-        <StopButton
-          environmentId={props.environmentId}
-          subagent={row.rawSubagent ?? row.subagent}
-          childThreadId={row.childThreadId}
-          childShell={row.childShell}
-          active={row.active}
-          stopTarget={row.stopTarget}
-        />
+        {archived ? (
+          <Pressable onPress={props.onOpenArchive} layout={{ padding: 8 }}>
+            <Text fontSize={13} color={theme.primaryText}>
+              {m(msg("View in Archive"))}
+            </Text>
+          </Pressable>
+        ) : (
+          <StopButton
+            environmentId={props.environmentId}
+            subagent={row.rawSubagent ?? row.subagent}
+            childThreadId={row.childThreadId}
+            childShell={row.childShell}
+            active={row.active}
+            stopTarget={row.stopTarget}
+          />
+        )}
       </View>
       <View layout={{ height: 1 }} style={{ background: theme.border }} />
     </View>
@@ -507,6 +518,15 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     navigation.push("Thread", threadParams);
   };
 
+  const openArchive = () => {
+    const open = () => openAppLink({ kind: "settings", screen: { name: "Archive" } });
+    if (inspector !== undefined && inspectorPane?.presentedInSheet) {
+      inspectorPane.closeAndRun(open);
+    } else {
+      open();
+    }
+  };
+
   const resolveRowTarget = (row: ThreadSubagentOverviewRow): SubagentThreadTarget | null =>
     subagentThreadTarget(row, threadRef.environmentId, reach.ownConnection, reach.isLinked);
 
@@ -558,6 +578,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
                       target={resolveRowTarget(descendant)}
                       nowMs={nowMs}
                       onOpen={open}
+                      onOpenArchive={openArchive}
                     />
                   </View>
                 )}
@@ -580,6 +601,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
                 target={resolveRowTarget(row)}
                 nowMs={nowMs}
                 onOpen={open}
+                onOpenArchive={openArchive}
               />
             ),
           )

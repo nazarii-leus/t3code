@@ -30,7 +30,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -522,6 +522,7 @@ function SubagentRowItem(props: {
     stopTarget?.kind === "workflow"
       ? stopTarget.input.subagentId
       : (childThreadId ?? subagent?.id ?? row.key);
+  const archived = childShell === null && row.entry?.archived === true;
   const openTrigger = (id: ThreadId | null) =>
     id !== null
       ? trigger((intent) =>
@@ -650,7 +651,7 @@ function SubagentRowItem(props: {
         titleBadge={
           <>
             {openDot(childThreadId)}
-            {childShell === null && row.entry?.archived === true ? (
+            {archived ? (
               <span className="shrink-0 text-2xs text-muted-foreground">{gt`Archived`}</span>
             ) : null}
             {row.childCount > 0 ? (
@@ -693,7 +694,7 @@ function SubagentRowItem(props: {
           ) : null
         }
         updatedAt={!active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}
-        triggerProps={openTrigger(childThreadId)}
+        triggerProps={archived ? null : openTrigger(childThreadId)}
         tooltip={
           subagent && providerInstanceId ? (
             <ThreadHoverCardPopup side="left">
@@ -726,7 +727,14 @@ function SubagentRowItem(props: {
           )
         }
         endAccessory={
-          workflowGroup !== null ? (
+          archived ? (
+            <Link
+              to="/settings/archived"
+              className="shrink-0 rounded px-1.5 py-1 text-xs text-primary hover:underline"
+            >
+              <T>View in Archive</T>
+            </Link>
+          ) : workflowGroup !== null ? (
             <Button
               variant="ghost"
               size="icon-micro"
@@ -747,7 +755,7 @@ function SubagentRowItem(props: {
           ) : null
         }
         actions={
-          stopTarget !== null || childThreadId !== null ? (
+          !archived && (stopTarget !== null || childThreadId !== null) ? (
             <>
               {stopTarget !== null ? (
                 <RowActionButton

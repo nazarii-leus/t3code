@@ -38,6 +38,7 @@ import {
   threadFamilies,
 } from "../../state/threads";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { openSettings } from "../settings/settings-navigation";
 import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
@@ -209,6 +210,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     );
   };
 
+  const openArchive = () => {
+    const open = () => openSettings(navigation, "SettingsArchive");
+    if (closeInspectorSheet === null) open();
+    else closeInspectorSheet(open);
+  };
+
   const renderOverviewRow = (row: ThreadSubagentOverviewRow) => (
     <View
       key={row.key}
@@ -221,6 +228,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
         reach={reach}
         tickSeconds={hasLiveAgent}
         onOpen={openChildThread}
+        onOpenArchive={openArchive}
       />
     </View>
   );
@@ -266,6 +274,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
                     reach={reach}
                     tickSeconds={hasLiveAgent}
                     onOpen={openChildThread}
+                    onOpenArchive={openArchive}
                   />
                 </View>
               )}
@@ -304,6 +313,7 @@ function AgentRow(props: {
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly tickSeconds: boolean;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
+  readonly onOpenArchive: () => void;
 }) {
   const { row, reach } = props;
   const gt = useGT();
@@ -335,12 +345,10 @@ function AgentRow(props: {
         : null);
   if (displaySubagent === null) return null;
 
-  const target = subagentThreadTarget(
-    row,
-    props.environmentId,
-    reach.ownConnection,
-    reach.isLinked,
-  );
+  const archived = row.childShell === null && row.entry?.archived === true;
+  const target = archived
+    ? null
+    : subagentThreadTarget(row, props.environmentId, reach.ownConnection, reach.isLinked);
 
   const rowView = (
     <View className="flex-row items-stretch py-3.5">
@@ -352,7 +360,7 @@ function AgentRow(props: {
           canOpenRemote={target !== null}
           elapsed={
             <>
-              {row.childShell === null && row.entry?.archived === true ? (
+              {archived ? (
                 <Text className="shrink-0 text-xs text-foreground-muted">
                   <T>Archived</T>
                 </Text>
@@ -365,41 +373,50 @@ function AgentRow(props: {
     </View>
   );
 
-  const content =
-    target === null ? (
-      <View
-        accessible
-        className="min-w-0 flex-1"
-        accessibilityHint={gt`Provider-managed agent. Its work appears in the transcript.`}
-      >
-        {rowView}
-      </View>
-    ) : (
-      <Pressable
-        accessibilityRole="link"
-        accessibilityHint={
-          target.linked === undefined
-            ? gt`Opens this agent's thread`
-            : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
-        }
-        onPress={() => props.onOpen(target, displaySubagent.title)}
-        className="min-w-0 flex-1 active:opacity-70"
-      >
-        {rowView}
-      </Pressable>
-    );
+  const content = archived ? (
+    <View className="min-w-0 flex-1">{rowView}</View>
+  ) : target === null ? (
+    <View
+      accessible
+      className="min-w-0 flex-1"
+      accessibilityHint={gt`Provider-managed agent. Its work appears in the transcript.`}
+    >
+      {rowView}
+    </View>
+  ) : (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityHint={
+        target.linked === undefined
+          ? gt`Opens this agent's thread`
+          : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
+      }
+      onPress={() => props.onOpen(target, displaySubagent.title)}
+      className="min-w-0 flex-1 active:opacity-70"
+    >
+      {rowView}
+    </Pressable>
+  );
 
   return (
     <View className="flex-row items-center">
       {content}
-      <SubagentStopButton
-        environmentId={props.environmentId}
-        subagent={row.rawSubagent ?? row.subagent}
-        childThreadId={row.childThreadId}
-        childShell={row.childShell}
-        active={row.active}
-        stopTarget={row.stopTarget}
-      />
+      {archived ? (
+        <Pressable accessibilityRole="link" onPress={props.onOpenArchive} className="p-2">
+          <Text className="text-sm text-accent">
+            <T>View in Archive</T>
+          </Text>
+        </Pressable>
+      ) : (
+        <SubagentStopButton
+          environmentId={props.environmentId}
+          subagent={row.rawSubagent ?? row.subagent}
+          childThreadId={row.childThreadId}
+          childShell={row.childShell}
+          active={row.active}
+          stopTarget={row.stopTarget}
+        />
+      )}
     </View>
   );
 }

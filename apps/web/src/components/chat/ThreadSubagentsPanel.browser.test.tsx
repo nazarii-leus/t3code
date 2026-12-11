@@ -129,6 +129,10 @@ it("lists child sessions and forks, and archived ones on request", async () => {
   await screen.getByRole("button", { name: "Show archived" }).click();
   await expect.element(list.getByText("Old attempt")).toBeVisible();
   await expect.element(list.getByText("Archived", { exact: true })).toBeVisible();
+  const archive = list.getByRole("link", { name: "View in Archive" });
+  await expect.element(archive).toHaveAttribute("href", "/settings/archived");
+  await archive.click();
+  expect(screen.router?.history.location.pathname).toBe("/settings/archived");
 });
 
 it("says when every child is archived, and offers the switch only then", async () => {
