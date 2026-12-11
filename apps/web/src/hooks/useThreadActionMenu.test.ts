@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
+  relationshipToParent: null as string | null,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -64,7 +65,7 @@ vi.mock("../state/entities", () => ({
     title: "Thread",
     branch: "main",
     worktreePath: null,
-    lineage: { relationshipToParent: null },
+    lineage: { relationshipToParent: state.relationshipToParent },
     runtime: null,
     latestRun: state.latestRun,
   }),
@@ -183,6 +184,7 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
+  state.relationshipToParent = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -197,5 +199,19 @@ describe("thread menu permissions", () => {
     choice.resolve(action);
     await state.completed.promise;
     expect(state.effects).toEqual([]);
+  });
+});
+
+describe("thread menu items", () => {
+  it.each([
+    [null, true],
+    ["subagent", false],
+  ] as const)("a thread related to its parent as %s offers Snooze: %s", (relationship, offered) => {
+    state.granted.add("secondary");
+    state.relationshipToParent = relationship;
+    createMenu().openMenu(position);
+    const ids = state.show.mock.lastCall?.[0].map((item) => item.id);
+    expect(ids).toContain("pin");
+    expect(ids?.includes("snooze")).toBe(offered);
   });
 });

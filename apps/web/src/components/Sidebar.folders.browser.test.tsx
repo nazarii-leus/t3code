@@ -516,6 +516,50 @@ describe("sidebar folders", () => {
     expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain("Settle (2)");
   });
 
+  it("offers no Snooze on a delegated task, which follows the thread it works for", async () => {
+    const { stack, show } = setup({
+      threads: [
+        thread(7, "Lead", { tags: ["in:Team"] }),
+        thread(8, "Worker", { tags: ["in:Team"], childOf: { parent: 7, by: "mcp" }, live: true }),
+      ],
+      layout: [],
+      routeThread: 7,
+    });
+    using _stack = stack;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          ENV,
+          {
+            scratchWorkspaceRoot: null,
+            environment: { capabilities: {} },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    await using screen = await renderSidebar();
+    const menuOf = async (title: string) => {
+      show.mockClear();
+      await userEvent.click(screen.getByText(title, { exact: true }), { button: "right" });
+      await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+      return JSON.stringify(show.mock.calls[0]![0]);
+    };
+    expect(await menuOf("Lead")).toContain('"id":"snooze"');
+    expect(await menuOf("Worker")).not.toContain('"id":"snooze"');
+
+    // Nor on a selection that holds one.
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    await userEvent.click(screen.getByText("Lead", { exact: true }), { modifiers: ["Control"] });
+    await userEvent.click(screen.getByText("Worker", { exact: true }), { modifiers: ["Control"] });
+    await vi.waitFor(() =>
+      expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(2),
+    );
+    const selection = await menuOf("Worker");
+    expect(selection).toContain("(2)");
+    expect(selection).not.toContain('"id":"snooze"');
+  });
+
   it("acts on a delegated child a counter's filter draws in a folded folder", async () => {
     const { stack, show } = setup({
       threads: [

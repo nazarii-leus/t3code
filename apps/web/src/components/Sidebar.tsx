@@ -3628,9 +3628,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const settlingThreads = selectedThreads.filter(
         (thread) => thread.settledOverride !== "settled",
       );
+      // A delegated task follows the thread it works for, so a selection with one has no Snooze.
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
           serverConfigs.has(thread.environmentId) &&
+          thread.lineage.relationshipToParent !== "subagent" &&
           canSnooze(thread, { now: selectionNow.toISOString() }),
       );
       const titleRegenerationThreads = selectedThreads.filter((thread) =>
@@ -4056,7 +4058,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
-                snooze: configLoaded,
+                // A delegated task is where the thread it works for is: snoozing that one parks both.
+                snooze: configLoaded && thread.lineage.relationshipToParent !== "subagent",
                 pinning: configLoaded,
                 titleRegeneration: configLoaded,
               },
@@ -5184,7 +5187,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           settlementSupported={serverConfigs.has(thread.environmentId)}
                           settleInMenu={unfiled !== null}
-                          snoozeSupported={serverConfigs.has(thread.environmentId)}
+                          snoozeSupported={
+                            serverConfigs.has(thread.environmentId) &&
+                            thread.lineage.relationshipToParent !== "subagent"
+                          }
                           pinningSupported={serverConfigs.has(thread.environmentId)}
                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
                           isPinned={thread.pinnedAt != null}

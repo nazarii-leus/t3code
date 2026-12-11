@@ -143,7 +143,7 @@ export function useThreadActionMenu(input: {
     const supports = {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
-      snooze: configLoaded,
+      snooze: configLoaded && thread.lineage.relationshipToParent !== "subagent",
       pinning: configLoaded,
       titleRegeneration: configLoaded,
     };
