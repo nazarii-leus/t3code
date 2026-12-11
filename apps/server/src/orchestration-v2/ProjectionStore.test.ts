@@ -2860,6 +2860,47 @@ it.effect("a family entry with a task reads its thread's own work and unseen res
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("reads a thread's family in one transaction", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parentId = ThreadId.make("thread:family-transaction");
+    yield* store.apply(recordsThreadCreated(parentId));
+    const created = recordsThreadCreated(ThreadId.make("thread:family-transaction:child")) as {
+      readonly payload: Record<string, unknown>;
+    };
+    yield* store.apply({
+      ...created,
+      payload: { ...created.payload, tags: [`parent:${parentId}`] },
+    } as never);
+    // The outermost transaction of each statement; the shell read nests a savepoint in it.
+    const transactions: Array<string | null> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          if (typeof span.attributes.get("db.query.text") !== "string") return;
+          let outermost: string | null = null;
+          for (let parent = Option.getOrUndefined(span.parent); parent?._tag === "Span";) {
+            if (parent.name === "sql.transaction") outermost = parent.spanId;
+            parent = Option.getOrUndefined(parent.parent);
+          }
+          transactions.push(outermost);
+        };
+        return span;
+      },
+    });
+    const family = yield* store
+      .getThreadChildren({ threadId: parentId, depth: 1, includeArchived: false })
+      .pipe(Effect.withTracer(tracer));
+    assert.equal(family.length, 1);
+    assert.isAbove(transactions.length, 2);
+    assert.isTrue(transactions.every((transaction) => transaction !== null));
+    assert.equal(new Set(transactions).size, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads a cyclic tag family once", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
