@@ -82,7 +82,8 @@ const make = Effect.gen(function* () {
         messages.flatMap((message) => {
           if (message.role !== "user" || message.runId !== run.id) return [];
           const request = replies.byMessage.get(message.id);
-          if (request?.reply === true) return [request.sender];
+          // A thread's answer to itself is its own turn; a card would wake it again without end.
+          if (request?.reply === true) return request.sender === thread.id ? [] : [request.sender];
           return request === undefined && parentId !== null && message.senderThreadId === parentId
             ? [parentId]
             : [];

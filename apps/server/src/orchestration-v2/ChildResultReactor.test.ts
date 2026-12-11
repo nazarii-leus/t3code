@@ -579,6 +579,28 @@ it.effect("answers a thread that asked for a reply, once, and nobody who did not
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect(
+  "never answers a thread's own message to itself, so its turns do not wake each other",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
+      const runs = [run("r1", "completed"), run("r2", "completed")];
+      const messages = [
+        { ...fromLead("m1", "r1"), senderThreadId: "child" },
+        answer("r1", "Noted."),
+        // What a card to itself would start.
+        fromApp("m2", "r2"),
+        answer("r2", "Noted again."),
+      ];
+      const { dispatched, asked, ended } = harness(runs, messages, { tags: [], stateDir });
+      yield* asked({ messageId: "m1", sender: "child", reply: true });
+      yield* ended("r1", "completed");
+      yield* ended("r2", "completed");
+      expect(dispatched).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("sends a parent nothing for a message it sent with reply: false", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
