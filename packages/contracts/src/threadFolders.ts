@@ -384,9 +384,6 @@ const mergeFolderSettings = (
     : {}),
   ...(target.icon === undefined && source.icon !== undefined ? { icon: source.icon } : {}),
   ...(target.sort === undefined && source.sort !== undefined ? { sort: source.sort } : {}),
-  ...(target.hideSettled === undefined && source.hideSettled !== undefined
-    ? { hideSettled: source.hideSettled }
-    : {}),
 });
 
 /** Renames the folder and its subfolders; one that meets an existing folder merges into it. */
