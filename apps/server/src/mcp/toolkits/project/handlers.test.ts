@@ -58,6 +58,8 @@ const clientLaunchHarness = (input: {
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly overrideScripts?: readonly ProjectScript[];
+  /** Provider instances the project turns off. Not with `overrideModel`. */
+  readonly disabledInProject?: ReadonlyArray<ProviderInstanceId>;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
@@ -99,6 +101,17 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+      ...(input.disabledInProject === undefined
+        ? {}
+        : {
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: Object.fromEntries(
+                  input.disabledInProject.map((instanceId) => [instanceId, { enabled: false }]),
+                ),
+              },
+            },
+          }),
       ...(input.overrideModel === undefined
         ? {}
         : {
@@ -866,7 +879,10 @@ it.effect(
         slashCommands: [],
         skills: [],
       }));
-      const launcher = (callerThread?: OrchestrationV2ThreadShell) =>
+      const launcher = (
+        callerThread?: OrchestrationV2ThreadShell,
+        disabledInProject?: ReadonlyArray<ProviderInstanceId>,
+      ) =>
         Effect.gen(function* () {
           const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
           const harness = clientLaunchHarness({
@@ -874,6 +890,7 @@ it.effect(
             launched,
             providers,
             ...(callerThread === undefined ? {} : { callerThread }),
+            ...(disabledInProject === undefined ? {} : { disabledInProject }),
           });
           const toolkit = yield* ProjectToolkit.pipe(
             Effect.provide(
@@ -924,13 +941,20 @@ it.effect(
       expect(yield* client.launch("gpt-5.5")).toMatchObject({
         code: "model_unavailable",
         message:
-          "Model gpt-5.5 is not advertised by provider claudeAgent. Advertised models: claude-opus, claude-sonnet. Without `modelSelection.instanceId` a launch uses provider claudeAgent; providers that advertise gpt-5.5: codex.",
+          "Model gpt-5.5 is not advertised by provider claudeAgent. Advertised models: claude-opus, claude-sonnet. Without `modelSelection.instanceId` a launch uses provider claudeAgent; providers known to advertise gpt-5.5: codex.",
+      });
+      // An instance the project turns off is not offered.
+      const codexOff = yield* launcher(undefined, [ProviderInstanceId.make("codex")]);
+      expect(yield* codexOff.launch("gpt-5.5")).toMatchObject({
+        code: "model_unavailable",
+        message:
+          "Model gpt-5.5 is not advertised by provider claudeAgent. Advertised models: claude-opus, claude-sonnet.",
       });
       client.projectDefaults.model = null;
       expect(yield* client.launch("gpt-5.4")).toMatchObject({
         code: "invalid_request",
         message:
-          "Pass `modelSelection.instanceId`: the project has no default model whose provider a launch could use. Providers that advertise gpt-5.4: codex.",
+          "Pass `modelSelection.instanceId`: the project has no default model whose provider a launch could use. Providers known to advertise gpt-5.4: codex.",
       });
       // An accepted launch keeps its receipt, though its provider could no longer be found now.
       expect(yield* client.launch("claude-sonnet", "sonnet")).toEqual(sonnet);

@@ -7,6 +7,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
+  resolveProjectProviderInstanceEnabled,
   resolveThreadPlacement,
   sidebarFolderProject,
   threadFolderOf,
@@ -462,20 +463,30 @@ const launchesThread = McpToolAccess.startsThreads(
           workspaceStrategy?.type === "existing_worktree"
             ? workspaceStrategy.worktreePath
             : project?.workspaceRoot;
-        const advertisedBy = (providers: ReadonlyArray<ServerProvider>) =>
-          OrchestrationMcp.withWorkspaceModels(providers, cwd)
+        // Only instances a launch in this project may use: the launch refuses the others.
+        const advertisedBy = Effect.fn("mcp.launchModelChoices")(function* (
+          providers: ReadonlyArray<ServerProvider>,
+        ) {
+          const settings = yield* ServerSettings.ServerSettingsService.pipe(
+            Effect.flatMap((service) => service.getSettings),
+            Effect.mapError(unavailable),
+          );
+          return OrchestrationMcp.withWorkspaceModels(providers, cwd)
             .filter(
               (provider) =>
-                provider.enabled && OrchestrationMcp.advertisedModel(provider, model) !== undefined,
+                provider.enabled &&
+                resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId) &&
+                OrchestrationMcp.advertisedModel(provider, model) !== undefined,
             )
             .map((provider) => provider.instanceId);
+        });
         const namedInstanceId = named.instanceId ?? named.provider;
         const instanceId = namedInstanceId ?? (yield* inheritedSelection)?.instanceId;
         if (instanceId === undefined) {
-          const offering = advertisedBy(yield* registry.getProviders);
+          const offering = yield* advertisedBy(yield* registry.getProviders);
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
-            message: `Pass \`modelSelection.instanceId\`: the project has no default model whose provider a launch could use. ${offering.length === 0 ? "orchestrator_capabilities lists providers and models." : `Providers that advertise ${model}: ${offering.join(", ")}.`}`,
+            message: `Pass \`modelSelection.instanceId\`: the project has no default model whose provider a launch could use. ${offering.length === 0 ? "orchestrator_capabilities lists providers and models." : `Providers known to advertise ${model}: ${offering.join(", ")}.`}`,
           });
         }
         const requestedSelection: ModelSelection = {
@@ -539,17 +550,19 @@ const launchesThread = McpToolAccess.startsThreads(
           Effect.catchIf(
             (error) => error.code === "model_unavailable" && namedInstanceId === undefined,
             (error) =>
-              Effect.flatMap(registry.getProviders, (providers) => {
-                const offering = advertisedBy(providers);
-                return Effect.fail(
-                  offering.length === 0
-                    ? error
-                    : new OrchestratorMcpFailure({
-                        code: error.code,
-                        message: `${error.message} Without \`modelSelection.instanceId\` a launch uses provider ${instanceId}; providers that advertise ${model}: ${offering.join(", ")}.`,
-                      }),
-                );
-              }),
+              registry.getProviders.pipe(
+                Effect.flatMap(advertisedBy),
+                Effect.flatMap((offering) =>
+                  Effect.fail(
+                    offering.length === 0
+                      ? error
+                      : new OrchestratorMcpFailure({
+                          code: error.code,
+                          message: `${error.message} Without \`modelSelection.instanceId\` a launch uses provider ${instanceId}; providers known to advertise ${model}: ${offering.join(", ")}.`,
+                        }),
+                  ),
+                ),
+              ),
           ),
         );
       }

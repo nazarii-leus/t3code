@@ -140,9 +140,11 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const LaunchModelSelection = Schema.Struct({
   instanceId: Schema.optional(ProviderInstanceId).annotate({
     description:
-      "Provider instance, as `orchestrator_capabilities` lists them. Omit it to run `model` on your own provider; outside a thread, on the provider of the project's default model.",
+      "Provider instance, as `orchestrator_capabilities` lists them. Omit it to run `model` on your own provider; outside a thread, on the provider of the project's default model, or of the fallback model while the default is at a usage limit.",
   }),
-  provider: Schema.optional(ProviderInstanceId).annotate({ description: "Same as `instanceId`." }),
+  provider: Schema.optional(ProviderInstanceId).annotate({
+    description: "Same as `instanceId`, which wins when both are given.",
+  }),
   model: TrimmedNonEmptyString,
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
 });
