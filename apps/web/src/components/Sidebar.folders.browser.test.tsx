@@ -56,6 +56,7 @@ vi.mock(import("../state/server"), async (original) => {
     { key: "f8", command: "thread.nextAttention", when: "!terminalFocus" },
     { key: "alt+m", command: "thread.moveToFolder", when: "!terminalFocus && !editableFocus" },
     { key: "mod+alt+c", command: "thread.newSubSession", when: "!terminalFocus" },
+    { key: "mod+1", command: "thread.jump.1", when: "!terminalFocus" },
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -441,6 +442,21 @@ describe("sidebar folders", () => {
 
     expect(handleNewThread).not.toHaveBeenCalled();
     expect(show).not.toHaveBeenCalled();
+  });
+
+  it("jumps with Ctrl+1 to the first row a counter's filter shows, also from a folded folder", async () => {
+    const { stack } = setup({ threads: THREADS, layout: [], routeThread: 6 });
+    using _stack = stack;
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:Customers": false } });
+    await using screen = await renderSidebar();
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Needs you · 1 thread")).toBeInTheDocument();
+
+    await userEvent.keyboard("{Control>}1{/Control}");
+
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/thread-4"));
   });
 
   it("filters the tree by a counter, keeps answered rows, and shows all again on Esc", async () => {

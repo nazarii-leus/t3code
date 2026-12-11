@@ -2090,6 +2090,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : [];
           }),
         );
+  // Jumps and next/previous go over what a counter's filter shows, in its order.
+  const shownThreadKeys =
+    attentionFilterKeys === null
+      ? orderedThreadKeys
+      : selectableThreadKeys.filter((key) => listedThreadByKey.has(key));
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
   // since any of them would bring the group back to Pinned.
   const pinnedThreadsByGroup = threadGroups(
@@ -2216,6 +2221,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
+  const shownThreadKeysRef = useRef(shownThreadKeys);
   const selectableThreadKeysRef = useRef(selectableThreadKeys);
   const listedThreadByKeyRef = useRef(listedThreadByKey);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
@@ -2233,7 +2239,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Search hides them, so they drop out while it is open.
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
-  const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
+  const orderedRowKeys =
+    attentionFilterKeys === null
+      ? [...draftIdByRowKey.keys(), ...orderedThreadKeys]
+      : shownThreadKeys;
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
@@ -2457,10 +2466,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
-    const orderedKeys = orderedThreadKeysRef.current;
     const settledKeys = settledThreadKeysRef.current;
     const snoozedKeys = snoozedThreadKeysRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
+    // Under a counter's filter the next row is the next one it shows, while the open row is shown.
+    const shownKeys = shownThreadKeysRef.current;
+    const orderedKeys = shownKeys.includes(anchorKey ?? threadKey)
+      ? shownKeys
+      : orderedThreadKeysRef.current;
     const currentIndex = orderedKeys.indexOf(anchorKey ?? threadKey);
     const nextCardRefs =
       currentIndex === -1
@@ -2469,7 +2482,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ...orderedKeys.slice(currentIndex + 1),
             ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
           ].flatMap((key) => {
-            const thread = threadByKeyRef.current.get(key);
+            const thread = listedThreadByKeyRef.current.get(key) ?? threadByKeyRef.current.get(key);
             return thread &&
               !settledKeys.has(key) &&
               !snoozedKeys.has(key) &&
@@ -2942,6 +2955,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
+    shownThreadKeysRef.current = shownThreadKeys;
     selectableThreadKeysRef.current = selectableThreadKeys;
     listedThreadByKeyRef.current = listedThreadByKey;
     threadByKeyRef.current = threadByKey;
@@ -4485,7 +4499,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
-        const targetThread = threadByKey.get(targetRowKey);
+        const targetThread = listedThreadByKey.get(targetRowKey) ?? threadByKey.get(targetRowKey);
         if (targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
@@ -4531,6 +4545,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     recentOpen,
     draftIdByRowKey,
     keybindings,
+    listedThreadByKey,
     navigateToDraft,
     navigateToThread,
     startSubSessionFor,
