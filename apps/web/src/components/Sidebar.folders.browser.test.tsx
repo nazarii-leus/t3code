@@ -2061,54 +2061,87 @@ describe("sidebar folders", () => {
           updatedAt: "2026-11-20T10:00:00.000Z",
         },
       }) as never;
+    const threads = [
+      running(thread(1, "Running lead", { tags: ["in:Team"] })),
+      running(thread(2, "Running child", { tags: ["in:Team", "parent:thread-1"] })),
+      thread(3, "Grandchild asks", {
+        tags: ["in:Team", "parent:thread-2"],
+        hasPendingApprovals: true,
+      }),
+      thread(4, "Other lead", { tags: ["in:Team"] }),
+      // A read delegated task its usage limit stopped: muted under its parent, counted by no
+      // counter.
+      thread(5, "Task lead", { tags: ["in:Team"] }),
+      {
+        ...thread(6, "Limited task", { tags: ["in:Team"], childOf: { parent: 5, by: "mcp" } }),
+        runtime: {
+          status: "failed",
+          activeRunId: null,
+          providerInstanceId: "claudeAgent",
+          providerName: null,
+          lastError: "usage limit",
+          lastErrorClass: "usage_limit",
+          updatedAt: "2026-11-20T10:00:00.000Z",
+        },
+        lastVisitedAt: "2026-11-20T11:00:00.000Z",
+      } as never,
+    ];
+    // Opening the read task does not make it counted again.
+    for (const routeThread of [4, 6]) {
+      const { stack } = setup({ threads, layout: [], routeThread });
+      using _stack = stack;
+      await using screen = await renderSidebar();
+      await expect.element(screen.getByText("Limited task")).toBeInTheDocument();
+      // The counter beside each mark shape, and the rows' marks of that shape.
+      const counted = (shape: string) => {
+        const buttons = screen.container.querySelectorAll(
+          "[data-testid=sidebar-attention-strip] button",
+        );
+        const button = [...buttons].find((entry) => entry.querySelector(`svg.lucide-${shape}`));
+        return button ? Number(/\d+/.exec(button.textContent ?? "")?.[0] ?? 0) : 0;
+      };
+      const drawn = (shape: string) =>
+        screen.container.querySelectorAll(`[data-testid=sidebar-row-state] svg.lucide-${shape}`)
+          .length;
+      await vi.waitFor(() => expect(counted("diamond"), `open ${routeThread}`).toBe(1));
+      expect(drawn("diamond"), `open ${routeThread}`).toBe(counted("diamond"));
+      expect(counted("circle-dashed")).toBe(2);
+      expect(drawn("circle-dashed")).toBe(counted("circle-dashed"));
+      expect(drawn("circle")).toBe(counted("circle"));
+    }
+  });
+
+  it("says a thread in the Working section is running, outside folders too", async () => {
     const { stack } = setup({
       threads: [
-        running(thread(1, "Running lead", { tags: ["in:Team"] })),
-        running(thread(2, "Running child", { tags: ["in:Team", "parent:thread-1"] })),
-        thread(3, "Grandchild asks", {
-          tags: ["in:Team", "parent:thread-2"],
-          hasPendingApprovals: true,
-        }),
-        thread(4, "Other lead", { tags: ["in:Team"] }),
-        // A read delegated task its usage limit stopped: muted under its parent, counted by no
-        // counter.
-        thread(5, "Task lead", { tags: ["in:Team"] }),
         {
-          ...thread(6, "Limited task", { tags: ["in:Team"], childOf: { parent: 5, by: "mcp" } }),
+          ...thread(1, "Busy"),
           runtime: {
-            status: "failed",
-            activeRunId: null,
+            status: "running",
+            activeRunId: RunId.make("run-busy"),
             providerInstanceId: "claudeAgent",
             providerName: null,
-            lastError: "usage limit",
-            lastErrorClass: "usage_limit",
+            lastError: null,
             updatedAt: "2026-11-20T10:00:00.000Z",
           },
-          lastVisitedAt: "2026-11-20T11:00:00.000Z",
         } as never,
+        thread(2, "Open"),
       ],
       layout: [],
-      routeThread: 4,
+      routeThread: 2,
     });
     using _stack = stack;
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      sidebarWorkingShelfEnabled: true,
+    });
     await using screen = await renderSidebar();
-    await expect.element(screen.getByText("Limited task")).toBeInTheDocument();
-    // The counter beside each mark shape, and the rows' marks of that shape.
-    const counted = (shape: string) => {
-      const buttons = screen.container.querySelectorAll(
-        "[data-testid=sidebar-attention-strip] button",
-      );
-      const button = [...buttons].find((entry) => entry.querySelector(`svg.lucide-${shape}`));
-      return button ? Number(/\d+/.exec(button.textContent ?? "")?.[0] ?? 0) : 0;
-    };
-    const drawn = (shape: string) =>
-      screen.container.querySelectorAll(`[data-testid=sidebar-row-state] svg.lucide-${shape}`)
-        .length;
-    await vi.waitFor(() => expect(counted("diamond")).toBe(1));
-    expect(drawn("diamond")).toBe(counted("diamond"));
-    expect(counted("circle-dashed")).toBe(2);
-    expect(drawn("circle-dashed")).toBe(counted("circle-dashed"));
-    expect(drawn("circle")).toBe(counted("circle"));
+    const shelf = screen.getByRole("button", { name: /^Working/ });
+    if (shelf.element().getAttribute("aria-expanded") !== "true") await userEvent.click(shelf);
+    await expect
+      .element(screen.getByRole("button", { name: /^Busy, Running/ }))
+      .toBeInTheDocument();
   });
 
   it("keeps a woke outline row's label clickable on hover", async () => {

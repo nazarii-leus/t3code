@@ -719,18 +719,19 @@ function useSidebarThreads(input: {
   // A finished task stays under its parent; read and not open, it is muted like a settled thread.
   // Under a settled parent only the parent's Subagents tab lists it.
   const settledKeys = new Set(settledThreads.map(threadShellKey));
+  const unseen = (thread: EnvironmentThreadShell) =>
+    hasUnseenCompletion({
+      ...thread,
+      lastVisitedAt: resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        localLastVisitedAtById[threadShellKey(thread)],
+      ),
+    });
   const unreadDelegated = delegatedChildren.filter(
     (thread) =>
       !isLiveSubagentShell(thread.source) &&
       !settledKeys.has(`${thread.environmentId}:${thread.lineage.parentThreadId}`) &&
-      (threadShellKey(thread) === routeThreadKey ||
-        hasUnseenCompletion({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[threadShellKey(thread)],
-          ),
-        })),
+      (threadShellKey(thread) === routeThreadKey || unseen(thread)),
   );
   const unreadDelegatedSet = new Set(unreadDelegated);
   // An open task drawn under its parent is the open row itself; one not drawn has its parent stand in.
@@ -779,17 +780,23 @@ function useSidebarThreads(input: {
       },
     );
   };
+  // An open task already read is drawn, muted, but counted no more than a closed one.
   const classByKey = new Map<string, SidebarAttentionClass>(
-    [...pinnedThreads, ...activeThreads, ...liveDelegated, ...unreadDelegated].map((thread) => {
-      const key = threadShellKey(thread);
-      const asksBelow = asksBelowKeys.has(key) && (activeKeySet.has(key) || taskByKey.has(key));
-      return [key, classFor(thread, asksBelow)] as const;
-    }),
+    [...pinnedThreads, ...activeThreads, ...liveDelegated, ...unreadDelegated.filter(unseen)].map(
+      (thread) => {
+        const key = threadShellKey(thread);
+        const asksBelow = asksBelowKeys.has(key) && (activeKeySet.has(key) || taskByKey.has(key));
+        return [key, classFor(thread, asksBelow)] as const;
+      },
+    ),
   );
-  // A row's mark says what the counters count it as: a muted row they skip (settled with its live
-  // family, a read task) has none.
-  const classOf = (thread: EnvironmentThreadShell) =>
-    classByKey.get(threadShellKey(thread)) ?? "idle";
+  // A row's mark says what the counters count it as: a muted row they skip (settled, a read task)
+  // has none. Rows of the Working and Snoozed sections keep their state for their card.
+  const mutedKeys = new Set([...settledKeys, ...delegatedChildren.map(threadShellKey)]);
+  const classOf = (thread: EnvironmentThreadShell) => {
+    const key = threadShellKey(thread);
+    return classByKey.get(key) ?? (mutedKeys.has(key) ? "idle" : classFor(thread, false));
+  };
   // The held order belongs to the layout it was taken under: a new sort or order applies at once.
   const [held, setHeld] = useState<{
     readonly layout: ReadonlyArray<SidebarFolderEntry>;
