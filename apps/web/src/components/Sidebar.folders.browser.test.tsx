@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type LocalApi,
   ProjectId,
@@ -11,7 +12,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -30,7 +31,12 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { toastManager } from "./ui/toast";
 import { readLocalApi } from "../localApi";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
+import {
+  readThreadShell,
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigs,
+} from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -451,6 +457,58 @@ describe("sidebar folders", () => {
 
     expect(handleNewThread).not.toHaveBeenCalled();
     expect(show).not.toHaveBeenCalled();
+  });
+
+  it("refuses a child session under a task a linked machine delegated here", async () => {
+    const task: EnvironmentThreadShell = {
+      ...thread(1, "Linked task", { tags: ["in:Team"] }),
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("laptop"),
+        threadId: ThreadId.make("thread-laptop"),
+        title: "Coordinator",
+      },
+    };
+    const { stack, handleNewThread } = setup({ threads: [task], layout: [], routeThread: 1 });
+    using _stack = stack;
+    using toast = vi.spyOn(toastManager, "add");
+    await using screen = await renderSidebar();
+    await vi.waitFor(() => expect(screen.container.querySelector("[aria-current]")).not.toBeNull());
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "A delegated task cannot have child sessions" }),
+      ),
+    );
+    expect(handleNewThread).not.toHaveBeenCalled();
+  });
+
+  it("starts a child session as deep as the thread's own machine allows", async () => {
+    // Five levels deep already, past the default limit; the thread's machine allows ten.
+    const chain = [1, 2, 3, 4, 5, 6].map((index) =>
+      thread(index, `Level ${index}`, index === 1 ? {} : { tags: [`parent:thread-${index - 1}`] }),
+    );
+    const { stack, handleNewThread } = setup({ threads: chain, layout: [], routeThread: 6 });
+    using _stack = stack;
+    vi.mocked(readThreadShell).mockImplementation(
+      (ref) => chain.find((shell) => shell.id === ref.threadId) ?? null,
+    );
+    stack.defer(() => vi.mocked(readThreadShell).mockReset());
+    const settingsOf = serverEnvironment.settingsValueAtom;
+    const deeper = Atom.make({ ...DEFAULT_SERVER_SETTINGS, childSessionMaxDepth: 10 });
+    using _settings = vi
+      .spyOn(serverEnvironment, "settingsValueAtom")
+      .mockImplementation((environmentId) =>
+        environmentId === ENV ? deeper : settingsOf(environmentId),
+      );
+    await using screen = await renderSidebar();
+    await vi.waitFor(() => expect(screen.container.querySelector("[aria-current]")).not.toBeNull());
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
+    await vi.waitFor(() => expect(handleNewThread).toHaveBeenCalledOnce());
+    expect(handleNewThread.mock.lastCall![1]).toMatchObject({ tags: ["parent:thread-6"] });
   });
 
   it("jumps with Ctrl+1 to the first row a counter's filter shows, also from a folded folder", async () => {

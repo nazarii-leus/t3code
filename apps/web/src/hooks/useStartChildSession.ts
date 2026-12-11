@@ -2,7 +2,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   childSessionDepth,
-  DEFAULT_CHILD_SESSION_MAX_DEPTH,
+  isDelegatedAppThread,
   ThreadId,
   threadFolderTag,
   threadParentTag,
@@ -12,8 +12,10 @@ import { useGT } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { resolveFolderProjectRef } from "~/lib/chatThreadActions";
 import { listedThreadFolder } from "~/lib/threadFolderState";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readThreadShell, useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { serverEnvironment } from "~/state/server";
 import type { NewThreadHandler } from "./useHandleNewThread";
 import { usePrimarySettings } from "./useSettings";
 
@@ -29,11 +31,13 @@ export function useStartChildSession(
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const layout = usePrimarySettings((settings) => settings.sidebarFolders) ?? [];
-  const maxDepth =
-    usePrimarySettings((settings) => settings.childSessionMaxDepth) ??
-    DEFAULT_CHILD_SESSION_MAX_DEPTH;
   return (thread) => {
-    if (thread.lineage.relationshipToParent === "subagent") {
+    if (
+      isDelegatedAppThread({
+        lineage: thread.lineage,
+        delegatedFrom: thread.delegatedFrom ?? undefined,
+      })
+    ) {
       toastManager.add({
         type: "warning",
         title: gt`A delegated task cannot have child sessions`,
@@ -46,13 +50,18 @@ export function useStartChildSession(
       tags: shell.source.tags,
       lineage: shell.lineage,
     });
+    // The limit of the thread's own machine, read when asked as its shells are; while it is not
+    // known, that machine's server decides.
+    const maxDepth = appAtomRegistry.get(
+      serverEnvironment.settingsValueAtom(thread.environmentId),
+    )?.childSessionMaxDepth;
     const depth =
       childSessionDepth(asFiled(thread), (id) => {
         // Read when asked, so the chat header does not redraw with every thread.
         const parent = readThreadShell(scopeThreadRef(thread.environmentId, ThreadId.make(id)));
         return parent === null ? null : asFiled(parent);
       }) + 1;
-    if (depth > maxDepth) {
+    if (maxDepth !== undefined && depth > maxDepth) {
       toastManager.add({
         type: "warning",
         title: gt`Child sessions go ${{ max: maxDepth }} levels deep`,
