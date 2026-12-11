@@ -273,6 +273,7 @@ export interface ClaudeAccounts {
     expectedId: string | null,
   ) => Effect.Effect<string, ProviderAccountsError>;
   readonly activeId: Effect.Effect<string | null>;
+  readonly whileActive: ProviderAccountsController["whileActive"];
   readonly newScratchDir: Effect.Effect<string, ProviderAccountsError>;
   readonly removeScratchDir: (dir: string) => Effect.Effect<void>;
 }
@@ -1332,6 +1333,20 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     switchForLimit,
     adoptSignIn,
     activeId: activeLogin.pipe(Effect.map((login) => login?.accountId ?? null)),
+    // Claude's sign-out acts on whichever account is active: the one asked about, read under the
+    // lock that every switch and sign-in takes.
+    whileActive: (accountId, effect) =>
+      switchLock.withPermits(1)(
+        Effect.gen(function* () {
+          if ((yield* activeLogin)?.accountId !== accountId) {
+            return yield* failure(
+              "signOut",
+              "Another account is active now, so no account was signed out.",
+            );
+          }
+          return yield* effect;
+        }),
+      ),
     newScratchDir,
     removeScratchDir: (dir) =>
       fileSystem.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore),

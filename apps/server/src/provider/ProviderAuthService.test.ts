@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ProviderAccountsError,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -55,6 +56,7 @@ function makeInstance(input: {
   instanceId: ProviderInstanceId;
   enabled: boolean;
   auth?: ProviderAuthService.ProviderAuthController;
+  accounts?: NonNullable<ProviderInstance["accounts"]>;
 }): ProviderInstance {
   return {
     ...input,
@@ -129,6 +131,8 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
     sharedBusy?: boolean;
     sharedBusyEffect?: Effect.Effect<boolean>;
     responds?: boolean;
+    /** The account a multi-account instance has active. */
+    activeAccountId?: string;
     beforeLogout?: Effect.Effect<void>;
     beforeStop?: Effect.Effect<void>;
     beforeListSessions?: Effect.Effect<void>;
@@ -217,7 +221,27 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
     isLogoutPrompt: (text, hasAttachments) => !hasAttachments && text.trim() === "/logout",
   };
   const instances = [
-    makeInstance({ instanceId, enabled: input.enabled ?? true, auth }),
+    makeInstance({
+      instanceId,
+      enabled: input.enabled ?? true,
+      auth,
+      ...(input.activeAccountId === undefined
+        ? {}
+        : {
+            accounts: {
+              whileActive: <A, E, R>(accountId: string, effect: Effect.Effect<A, E, R>) =>
+                accountId === input.activeAccountId
+                  ? effect
+                  : Effect.fail(
+                      new ProviderAccountsError({
+                        instanceId,
+                        operation: "signOut",
+                        detail: "Another account is active now, so no account was signed out.",
+                      }),
+                    ),
+            } as unknown as NonNullable<ProviderInstance["accounts"]>,
+          }),
+    }),
     makeInstance({ instanceId: unsupportedInstanceId, enabled: true }),
     ...(input.sharedCredentials
       ? [
@@ -415,6 +439,21 @@ describe("ProviderAuthService", () => {
         assert.isBelow(actions.indexOf("stop:shared"), actions.indexOf("invalidate-shared"));
         assert.isBelow(actions.indexOf("invalidate-shared"), actions.indexOf("native-logout"));
       }),
+  );
+  it.effect("signs out only the account the user confirmed, while it is the active one", () =>
+    Effect.gen(function* () {
+      const { service, actions } = yield* makeHarness({ activeAccountId: "acct-a" });
+
+      const error = yield* Effect.flip(service.logout({ instanceId, accountId: "acct-b" }));
+      assert.strictEqual(
+        error.detail,
+        "Another account is active now, so no account was signed out.",
+      );
+      assert.deepStrictEqual(actions, []);
+
+      yield* service.logout({ instanceId, accountId: "acct-a" });
+      assert.include(actions, "native-logout");
+    }),
   );
   it.effect("rejects overlapping changes to a shared sign-in", () =>
     Effect.gen(function* () {

@@ -221,7 +221,9 @@ function AccountsSection({
           cancelText: gt`Cancel`,
           confirmText: gt`Sign out`,
           destructive: true,
-          onConfirm: () => void run(() => logout({ environmentId, input: { instanceId } })),
+          // The server signs out only while this account is still the active one.
+          onConfirm: () =>
+            void run(() => logout({ environmentId, input: { instanceId, accountId: account.id } })),
         });
       case "remove":
         return Dialog.confirm({

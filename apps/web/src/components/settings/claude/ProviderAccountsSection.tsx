@@ -164,8 +164,9 @@ export function ProviderAccountsSection({
           });
           return;
         }
+        // The server checks it again under the lock switches take, through the sign-out.
         await outcome(
-          await logout({ environmentId, input: { instanceId } }),
+          await logout({ environmentId, input: { instanceId, accountId: account.id } }),
           gt`Couldn't sign out`,
         );
         return;

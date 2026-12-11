@@ -831,6 +831,20 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
       }),
     );
 
+    it.effect("runs a sign-out only while the account asked about is the active one", () =>
+      Effect.gen(function* () {
+        const t = yield* service();
+        let ran = 0;
+        const signOut = Effect.sync(() => void ran++);
+
+        const error = yield* Effect.flip(t.accounts.whileActive("acct-b.org", signOut));
+        yield* t.accounts.whileActive("acct-a.org", signOut);
+
+        expect(error.detail).toBe("Another account is active now, so no account was signed out.");
+        expect(ran).toBe(1);
+      }),
+    );
+
     it.effect("a first sign-in writes Claude's profile when there is none yet", () =>
       Effect.gen(function* () {
         const oauthAccount = { accountUuid: "acct-a", organizationUuid: "org" };

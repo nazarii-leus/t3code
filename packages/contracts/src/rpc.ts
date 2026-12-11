@@ -93,6 +93,7 @@ import {
   ProviderInstallCancelInput,
   ProviderInstallState,
   ProviderSetupError,
+  ProviderAuthLogoutInput,
   ProviderSetupInput,
 } from "./providerSetup.ts";
 
@@ -968,7 +969,7 @@ const WsProviderAuthRemoveMethodRpc = Rpc.make(WS_METHODS.providerAuthRemoveMeth
 });
 
 const WsProviderAuthLogoutRpc = Rpc.make(WS_METHODS.providerAuthLogout, {
-  payload: ProviderSetupInput,
+  payload: ProviderAuthLogoutInput,
   success: ProviderAuthState,
   error: ProviderSetupRpcError,
 });

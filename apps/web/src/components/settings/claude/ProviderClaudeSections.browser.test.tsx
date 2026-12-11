@@ -256,7 +256,8 @@ it("signs out only when the account asked about is still the active one", async 
     await userEvent.click(screen.getByText("Personal", { exact: true }), { button: "right" });
     await expect
       .poll(() => commands.logout.mock.calls)
-      .toEqual([[{ environmentId, input: { instanceId } }]]);
+      // The server signs out only while this account is still the active one.
+      .toEqual([[{ environmentId, input: { instanceId, accountId: "a" } }]]);
 
     let answer!: (confirmed: boolean) => void;
     state.confirm.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));

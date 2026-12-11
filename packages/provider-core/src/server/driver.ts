@@ -147,6 +147,11 @@ export interface ProviderAccountsController {
     readonly modelsInUse: ReadonlyArray<string>;
   }) => Effect.Effect<{ readonly fromName: string; readonly toName: string } | undefined>;
   readonly activeId: Effect.Effect<string | null>;
+  /** Runs `effect` while `accountId` is the active account, with no switch until it ends. */
+  readonly whileActive: <A, E, R>(
+    accountId: string,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | ProviderAccountsError, R>;
 }
 
 export interface ProviderMcpProject {

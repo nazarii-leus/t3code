@@ -55,7 +55,7 @@ export class ProviderAuthService extends Context.Service<
       input: ProviderAuthTarget & { readonly methodId: string },
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
     readonly logout: (
-      input: ProviderAuthTarget,
+      input: ProviderAuthTarget & { readonly accountId?: string },
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
     readonly subscribe: (
       input: ProviderAuthTarget,
@@ -285,7 +285,25 @@ export const makeProviderAuthService = Effect.gen(function* () {
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "logout");
           yield* checkSharedBinding(input.instanceId, "logout", auth);
-          return yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
+          const signOut = auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
+          // With several accounts, only the one the user confirmed, and no switch until it is done.
+          const accounts =
+            input.accountId === undefined
+              ? undefined
+              : (yield* registry.getInstance(input.instanceId))?.accounts;
+          if (input.accountId === undefined || accounts === undefined) return yield* signOut;
+          return yield* accounts.whileActive(input.accountId, signOut).pipe(
+            Effect.catchTags({
+              ProviderAccountsError: (error) =>
+                Effect.fail(
+                  new ProviderSetupError({
+                    instanceId: input.instanceId,
+                    operation: "logout",
+                    detail: error.detail,
+                  }),
+                ),
+            }),
+          );
         }),
       );
     }),
