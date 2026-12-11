@@ -2689,7 +2689,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (members.length > 0)
       return members.map((member) => scopeThreadRef(member.environmentId, member.id));
     const selected = useThreadSelectionStore.getState().selectedThreadKeys;
-    const keys = selected.has(key) ? [...selected] : [key];
+    // As the selection's menu: only the selected rows drawn now, not one a fold hides.
+    const keys = selected.has(key)
+      ? [...selected].filter(
+          (candidate) => candidate === key || listedThreadByKeyRef.current.has(candidate),
+        )
+      : [key];
     return keys.flatMap((candidate) => {
       const ref = parseScopedThreadKey(candidate);
       return ref ? [ref] : [];

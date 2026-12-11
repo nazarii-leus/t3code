@@ -2182,6 +2182,57 @@ describe("sidebar folders", () => {
     expect(moveThreadToFolder).not.toHaveBeenCalled();
   });
 
+  it("drags only the selected rows still drawn, not one a folded folder hides", async () => {
+    const { stack, moveThreadToFolder } = setup({ threads: THREADS, layout: [], routeThread: 2 });
+    using _stack = stack;
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([ENV]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(useEnvironmentScope).mockRestore();
+      vi.mocked(readEnvironmentScope).mockRestore();
+    });
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Unfiled question")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Daily plan"), { modifiers: ["Control"] });
+    await userEvent.click(screen.getByText("Unfiled question"), { modifiers: ["Control"] });
+    // Team folds, hiding its selected row.
+    await userEvent.click(page.getByRole("button", { name: /^Team/, expanded: true }));
+    await expect.element(screen.getByText("Daily plan", { exact: true })).not.toBeInTheDocument();
+    const pointer = (type: string, x: number, y: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX: x,
+        clientY: y,
+      });
+    const row = screen.getByText("Unfiled question", { exact: true }).element();
+    const target = page.getByRole("button", { name: /^Customers/ }).element();
+    const from = row.getBoundingClientRect();
+    const to = target.getBoundingClientRect();
+    await act(() => {
+      row.dispatchEvent(pointer("pointerdown", from.x + 20, from.y + 5));
+      document.dispatchEvent(pointer("pointermove", from.x + 20, from.y + 20));
+      document.dispatchEvent(pointer("pointermove", to.x + 30, to.y + to.height / 2));
+      document.dispatchEvent(pointer("pointerup", to.x + 30, to.y + to.height / 2));
+    });
+
+    // The open thread joined the selection with the first Ctrl-click; Daily plan is not drawn.
+    expect(
+      moveThreadToFolder.mock.calls.map(([ref, folder]) => `${ref.threadId} ${folder}`).toSorted(),
+    ).toEqual(["thread-2 Customers", "thread-6 Customers"]);
+  });
+
   it("keeps Unfiled as a drop target even when every thread is filed", async () => {
     const { stack } = setup({ threads: THREADS.slice(0, 5), layout: [], routeThread: 1 });
     using _stack = stack;
