@@ -10211,7 +10211,47 @@
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
   "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
-  "c43e3d9053280d31": "T3 Code nie mógł sprawdzić, co jeszcze zostanie usunięte.",
+  "432e0a6abc880184": [
+    "T3 Code nie mógł sprawdzić, co jeszcze zostanie usunięte w środowisku ",
+    ["environment"],
+    "."
+  ],
+  "7afed12dc03908c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Na tym urządzeniu znaleziono ",
+          ["count"],
+          " sesję podrzędną, która pozostanie w środowisku ",
+          ["environment"],
+          "."
+        ],
+        "few": [
+          "Na tym urządzeniu znaleziono ",
+          ["count"],
+          " sesje podrzędne, które pozostaną w środowisku ",
+          ["environment"],
+          "."
+        ],
+        "many": [
+          "Na tym urządzeniu znaleziono ",
+          ["count"],
+          " sesji podrzędnych, które pozostaną w środowisku ",
+          ["environment"],
+          "."
+        ],
+        "other": [
+          "Na tym urządzeniu znaleziono ",
+          ["count"],
+          " sesji podrzędnych, które pozostaną w środowisku ",
+          ["environment"],
+          "."
+        ]
+      }
+    ]
+  ],
   "b6c7dd25977e045c": "Jedna z jego sesji podrzędnych nadal działa; jej odpowiedź do niego nie dotrze.",
   "a6f745030341d0d4": [
     "Jego sesje podrzędne, które nadal działają: ",

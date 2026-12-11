@@ -9272,7 +9272,29 @@
   "d1b05dce314d9c1e": "¿Desfijar el hilo \"este hilo\"?",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
   "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",
-  "c43e3d9053280d31": "T3 Code no pudo comprobar qué más se elimina con esto.",
+  "432e0a6abc880184": ["T3 Code no pudo comprobar qué más se eliminará en ", ["environment"], "."],
+  "7afed12dc03908c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Este dispositivo ha encontrado ",
+          ["count"],
+          " sesión secundaria que se conservará en ",
+          ["environment"],
+          "."
+        ],
+        "other": [
+          "Este dispositivo ha encontrado ",
+          ["count"],
+          " sesiones secundarias que se conservarán en ",
+          ["environment"],
+          "."
+        ]
+      }
+    ]
+  ],
   "b6c7dd25977e045c": "Una de sus sesiones secundarias sigue trabajando; su respuesta no le llegará.",
   "a6f745030341d0d4": [
     ["count"],

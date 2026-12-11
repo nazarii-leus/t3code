@@ -9304,7 +9304,33 @@
   "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
   "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
-  "c43e3d9053280d31": "O T3 Code não conseguiu verificar o que mais isto exclui.",
+  "432e0a6abc880184": [
+    "O T3 Code não conseguiu verificar o que mais será excluído em ",
+    ["environment"],
+    "."
+  ],
+  "7afed12dc03908c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Este dispositivo encontrou ",
+          ["count"],
+          " sessão filha que permanecerá em ",
+          ["environment"],
+          "."
+        ],
+        "other": [
+          "Este dispositivo encontrou ",
+          ["count"],
+          " sessões filhas que permanecerão em ",
+          ["environment"],
+          "."
+        ]
+      }
+    ]
+  ],
   "b6c7dd25977e045c": "Uma das sessões filhas ainda está em execução; a resposta dela não chegará a esta thread.",
   "a6f745030341d0d4": [
     ["count"],

@@ -1697,7 +1697,8 @@ describe("sidebar folders", () => {
       [
         'Delete thread "Parent"?',
         "This permanently clears conversation history for this thread.",
-        "1 child session stays, as a thread of its own.",
+        "T3 Code could not check what else this deletes on local.",
+        "This device found 1 child session that will stay on local.",
       ].join("\n"),
     );
     expect(preview).not.toHaveBeenCalled();
@@ -1717,7 +1718,8 @@ describe("sidebar folders", () => {
       [
         'Delete thread "Parent"?',
         "This permanently clears conversation history for this thread.",
-        "T3 Code could not check what else this deletes.",
+        "T3 Code could not check what else this deletes on local.",
+        "This device found 1 child session that will stay on local.",
       ].join("\n"),
     );
   });

@@ -23,6 +23,7 @@ import {
 const state = vi.hoisted(() => ({
   serverConfig: { shellThreadFamilies: false },
   familyLookupFails: false,
+  deletionPreviews: new Map<string, { childSessions: number }>(),
   scopes: new Map<string, Set<string>>(),
   threads: [] as {
     environmentId: EnvironmentId;
@@ -38,6 +39,7 @@ const state = vi.hoisted(() => ({
     };
     session: { status: "ready" | "stopped" } | null;
     latestTurn: null;
+    source?: { tags: string[] };
   }[],
   familyThreads: [] as {
     id: ThreadId;
@@ -90,24 +92,30 @@ vi.mock("../state/use-atom-command", () => ({
     },
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
-  useAtomQueryRunner: (family: unknown) => async (environmentId: string) =>
-    family === "threadFamily"
-      ? state.familyLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
-        : AsyncResult.success({ threads: state.familyThreads })
-      : family === "worktreeThreadIds"
-        ? AsyncResult.success({ threadIds: state.worktreeThreadIds })
-        : state.sessionLookupFails
-          ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
-          : AsyncResult.success({
-              authenticated: true,
-              scopes: [...(state.scopes.get(environmentId) ?? [])],
-              auth: { serverUpdateScope: "environment:maintain" },
-            }),
+  useAtomQueryRunner: (family: unknown) => async (target: string | ScopedThreadRef) => {
+    const environmentId = typeof target === "string" ? target : target.environmentId;
+    const preview = state.deletionPreviews.get(environmentId);
+    return family === "threadDeletionPreview"
+      ? AsyncResult.success({ subagents: 0, sideChats: 0, working: 0, forks: 0, ...preview })
+      : family === "threadFamily"
+        ? state.familyLookupFails
+          ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
+          : AsyncResult.success({ threads: state.familyThreads })
+        : family === "worktreeThreadIds"
+          ? AsyncResult.success({ threadIds: state.worktreeThreadIds })
+          : state.sessionLookupFails
+            ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
+            : AsyncResult.success({
+                authenticated: true,
+                scopes: [...(state.scopes.get(environmentId) ?? [])],
+                auth: { serverUpdateScope: "environment:maintain" },
+              });
+  },
 }));
 vi.mock("../state/orchestration", () => ({
   orchestrationEnvironment: {
     threadFamily: "threadFamily",
+    threadDeletionPreview: "threadDeletionPreview",
     worktreeThreadIds: "worktreeThreadIds",
   },
 }));
@@ -141,7 +149,7 @@ vi.mock("../state/vcs", () => ({
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
-  readEnvironmentPreviewsThreadDeletion: () => false,
+  readEnvironmentPreviewsThreadDeletion: (id: EnvironmentId) => state.deletionPreviews.has(id),
   readThreadShell: (ref: ScopedThreadRef) =>
     state.threads.find(
       (thread) => thread.environmentId === ref.environmentId && thread.id === ref.threadId,
@@ -303,6 +311,7 @@ beforeEach(() => {
       latestTurn: null,
     },
   ];
+  state.deletionPreviews.clear();
   state.requests = [];
   state.localEffects = [];
   state.confirm.mockReset().mockResolvedValue(true);
@@ -347,6 +356,28 @@ describe("thread action permissions", () => {
       { variant: "destructive" },
     );
     expect(state.requests).toEqual([]);
+  });
+
+  it("excludes selected local children and labels incomplete impact in a mixed-environment deletion", async () => {
+    const old = state.threads[0]!;
+    old.source = { tags: [] };
+    const selectedChild = ThreadId.make("selected-child");
+    state.threads.push(
+      { ...old, id: selectedChild, source: { tags: ["parent:thread"] } },
+      { ...old, id: ThreadId.make("survivor"), source: { tags: ["parent:thread"] } },
+    );
+    state.deletionPreviews.set(primary, { childSessions: 2 });
+    expect(
+      await useThreadActions().describeDeletion([
+        target,
+        scopeThreadRef(secondary, selectedChild),
+        scopeThreadRef(primary, ThreadId.make("survivor")),
+      ]),
+    ).toEqual([
+      "2 child sessions stay, as threads of their own.",
+      "T3 Code could not check what else this deletes on secondary.",
+      "This device found 1 child session that will stay on secondary.",
+    ]);
   });
 
   it("deletes an archived thread only with its own environment's grant", async () => {

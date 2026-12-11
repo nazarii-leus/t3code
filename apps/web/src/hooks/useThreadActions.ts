@@ -18,19 +18,21 @@ import {
   ThreadId,
   sessionGrantsScope,
   planThreadFolderTagChanges,
+  subSessionParentOf,
   threadFolderOf,
 } from "@t3tools/contracts";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, part, plural } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readEnvironment } from "../state/environments";
 import { environmentServerConfigsAtom } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
@@ -1199,43 +1201,53 @@ export function useThreadActions() {
     );
   };
 
-  /**
-   * Confirm lines saying what deleting the threads takes with them and what stays. A server from
-   * before the preview counts nothing; this device counts the child sessions it has loaded there.
-   */
   const describeDeletion = async (targets: ReadonlyArray<ScopedThreadRef>) => {
-    const threadIds = new Map<EnvironmentId, Array<ThreadId>>();
+    const threadIds = new Map<EnvironmentId, Set<ThreadId>>();
     for (const { environmentId, threadId } of targets) {
-      threadIds.set(environmentId, [...(threadIds.get(environmentId) ?? []), threadId]);
+      const ids = threadIds.get(environmentId) ?? new Set<ThreadId>();
+      ids.add(threadId);
+      threadIds.set(environmentId, ids);
     }
     const total = { subagents: 0, sideChats: 0, working: 0, childSessions: 0, forks: 0 };
-    let unchecked = false;
-    await Promise.all(
+    const unchecked = await Promise.all(
       [...threadIds].map(async ([environmentId, ids]) => {
-        if (!readEnvironmentPreviewsThreadDeletion(environmentId)) {
-          const shells = readThreadShells();
-          for (const id of ids) {
-            total.childSessions += childSessionsOf({ environmentId, id }, shells).all;
+        if (readEnvironmentPreviewsThreadDeletion(environmentId)) {
+          const preview = await loadThreadDeletionPreview({
+            environmentId,
+            input: { threadIds: [...ids] },
+          });
+          if (preview._tag === "Success") {
+            for (const key of Object.keys(total) as Array<keyof typeof total>) {
+              total[key] += preview.value[key];
+            }
+            return [];
           }
-          return;
         }
-        const preview = await loadThreadDeletionPreview({
-          environmentId,
-          input: { threadIds: ids },
-        });
-        if (preview._tag !== "Success") {
-          unchecked = true;
-          return;
-        }
-        for (const key of Object.keys(total) as Array<keyof typeof total>) {
-          total[key] += preview.value[key];
-        }
+        const environment = readEnvironment(environmentId)?.label ?? environmentId;
+        const count = readThreadShells().filter((shell) => {
+          if (shell.environmentId !== environmentId || ids.has(shell.id)) return false;
+          const parent = subSessionParentOf({ tags: shell.source.tags, lineage: shell.lineage });
+          return parent !== null && ids.has(parent as ThreadId);
+        }).length;
+        return [
+          m(msg`T3 Code could not check what else this deletes on ${{ environment }}.`),
+          ...(count === 0
+            ? []
+            : [
+                m(
+                  msg`${plural(
+                    { count },
+                    {
+                      one: part`This device found ${{ count }} child session that will stay on ${{ environment }}.`,
+                      other: part`This device found ${{ count }} child sessions that will stay on ${{ environment }}.`,
+                    },
+                  )}`,
+                ),
+              ]),
+        ];
       }),
     );
-    return [
-      ...deletionPreviewLines(total),
-      ...(unchecked ? [m(msg("T3 Code could not check what else this deletes."))] : []),
-    ];
+    return [...deletionPreviewLines(total), ...unchecked.flat()];
   };
 
   /** A server from before the archive guard archives a thread whose child sessions still work. */
