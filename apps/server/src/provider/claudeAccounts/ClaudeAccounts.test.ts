@@ -110,6 +110,15 @@ describe("pickAccountSwitchTarget", () => {
     ).toBe("limited");
   });
 
+  it("prefers an account whose last usage check worked, and takes a failed one only last", () => {
+    const failed = account("failed", [{ id: "five_hour", kind: "session", used: 0 }], {
+      usageError: "timed out",
+    });
+    const checked = account("checked", [{ id: "five_hour", kind: "session", used: 50 }]);
+    expect(pick([failed, checked])).toBe("checked");
+    expect(pick([failed])).toBe("failed");
+  });
+
   it("treats an exhausted per-model window as no room", () => {
     const fableOut = account("fable-out", [
       { id: "five_hour", kind: "session", used: 0 },
@@ -566,6 +575,21 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           expect(row("acct-b.org")?.limitedUntil).toBeUndefined();
           expect(row("acct-c.org")?.limitedUntil).toBe("2026-12-12T19:00:00.000Z");
         }),
+    );
+
+    it.effect("a usage check of one account says why it failed, the active one's too", () =>
+      Effect.gen(function* () {
+        const stored = yield* Effect.flip((yield* service()).accounts.checkUsage("acct-c.org"));
+        expect(stored.detail).toBe("timed out");
+
+        const t = yield* service({}, undefined, {
+          checkedAt: "2026-11-21T12:00:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        });
+        const active = yield* Effect.flip(t.accounts.checkUsage("acct-a.org"));
+        expect(active.detail).toBe("Claude returned no usage.");
+      }),
     );
 
     it.effect("says a stored account's usage could not be read when its probe brings none", () =>

@@ -196,17 +196,25 @@ export const pickAccountSwitchTarget = (input: {
     const window = windows.find((candidate) => candidate.id === input.windowId) ?? windows[0];
     return window ? 100 - window.usedPercent : 0;
   };
-  return input.accounts
-    .filter((account) => {
-      if (account.active || !account.autoSwitch || account.state !== "ready") return false;
-      if (!account.usageLimits || account.usageLimits.windows.length === 0) return false;
-      if (limitInForce(input.limitedUntil[account.id], input.now)) return false;
-      if (exhaustedWindow(account.usageLimits, input.now)) return false;
-      const models = account.models;
-      return !models || input.modelsInUse.every((model) => models.includes(model));
-    })
-    .toSorted((a, b) => weeklyReset(a) - weeklyReset(b) || room(b) - room(a))
-    .at(0);
+  return (
+    input.accounts
+      .filter((account) => {
+        if (account.active || !account.autoSwitch || account.state !== "ready") return false;
+        if (!account.usageLimits || account.usageLimits.windows.length === 0) return false;
+        if (limitInForce(input.limitedUntil[account.id], input.now)) return false;
+        if (exhaustedWindow(account.usageLimits, input.now)) return false;
+        const models = account.models;
+        return !models || input.modelsInUse.every((model) => models.includes(model));
+      })
+      // An account whose last check failed has room only as far as an older reading says.
+      .toSorted(
+        (a, b) =>
+          Number(a.usageError !== null) - Number(b.usageError !== null) ||
+          weeklyReset(a) - weeklyReset(b) ||
+          room(b) - room(a),
+      )
+      .at(0)
+  );
 };
 
 export interface ClaudeAccountsOptions {
@@ -255,7 +263,9 @@ export interface ClaudeAccounts {
     accountId: string,
     enabled: boolean,
   ) => Effect.Effect<ProviderAccountsSnapshot, ProviderAccountsError>;
-  readonly checkUsage: (accountId: string | null) => Effect.Effect<ProviderAccountsSnapshot>;
+  readonly checkUsage: (
+    accountId: string | null,
+  ) => Effect.Effect<ProviderAccountsSnapshot, ProviderAccountsError>;
   readonly resumeAutoSwitch: Effect.Effect<ProviderAccountsSnapshot, ProviderAccountsError>;
   readonly switchForLimit: ProviderAccountsController["switchForLimit"];
   readonly adoptSignIn: (
@@ -930,7 +940,16 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
       { concurrency: MAX_PARALLEL_PROBES },
     );
     yield* publish;
-    return yield* render();
+    const snapshot = yield* render();
+    // The rows show a stored account's failed check, not the active one's; a check of one says why.
+    const row = snapshot.accounts.find((account) => account.id === accountId);
+    const failed =
+      row?.usageError ??
+      (row?.usageLimits?.unavailable
+        ? (row.usageLimits.unavailable.message ?? "Claude returned no usage.")
+        : null);
+    if (failed) return yield* failure("checkUsage", failed);
+    return snapshot;
   });
 
   const resumeAutoSwitch = Effect.gen(function* () {

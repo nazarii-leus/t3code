@@ -129,7 +129,9 @@ export interface ProviderAccountsController {
     accountId: string,
     enabled: boolean,
   ) => Effect.Effect<ProviderAccountsSnapshot, ProviderAccountsError>;
-  readonly checkUsage: (accountId: string | null) => Effect.Effect<ProviderAccountsSnapshot>;
+  readonly checkUsage: (
+    accountId: string | null,
+  ) => Effect.Effect<ProviderAccountsSnapshot, ProviderAccountsError>;
   readonly resumeAutoSwitch: Effect.Effect<ProviderAccountsSnapshot, ProviderAccountsError>;
   /**
    * After a usage-limit failure at `failedAt` (null: a turn about to start now). Returns the account
