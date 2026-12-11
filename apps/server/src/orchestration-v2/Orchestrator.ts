@@ -372,7 +372,13 @@ export class OrchestratorChildSessionRefusedError extends Schema.TaggedError<Orc
   {
     commandId: CommandId,
     parentThreadId: ThreadId,
-    refused: Schema.Literals(["delegated_task", "depth", "cycle", "parent_change"]),
+    refused: Schema.Literals([
+      "delegated_task",
+      "depth",
+      "cycle",
+      "parent_change",
+      "parent_missing",
+    ]),
     depth: Schema.optional(Schema.Number),
     maxDepth: Schema.optional(Schema.Number),
   },
@@ -387,6 +393,8 @@ export class OrchestratorChildSessionRefusedError extends Schema.TaggedError<Orc
         return "A thread cannot be a child session of itself or of a thread listed under it.";
       case "parent_change":
         return "A thread gets its parent when it is created. Changing its tags can only detach it from that parent.";
+      case "parent_missing":
+        return `Parent thread ${this.parentThreadId} does not exist. Use an existing parent thread or start an ordinary thread.`;
     }
   }
 }
@@ -4733,16 +4741,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     parentThreadId: ThreadId,
   ) {
     const parent = yield* findThread(parentThreadId);
+    if (parent === null) {
+      return yield* new OrchestratorChildSessionRefusedError({
+        commandId: command.commandId,
+        parentThreadId,
+        refused: parentThreadId === command.threadId ? "cycle" : "parent_missing",
+      });
+    }
     const seen = new Set<string>([parentThreadId]);
     let depth = 1;
-    let id = parent === null ? null : threadDrawnParentOf(parent);
+    let id = threadDrawnParentOf(parent);
     while (id !== null && id !== command.threadId && !seen.has(id)) {
       seen.add(id);
       depth += 1;
       const ancestor = yield* findThread(ThreadId.make(id));
       id = ancestor === null ? null : threadDrawnParentOf(ancestor);
     }
-    if (parentThreadId === command.threadId || id === command.threadId) {
+    if (id === command.threadId) {
       return yield* new OrchestratorChildSessionRefusedError({
         commandId: command.commandId,
         parentThreadId,
@@ -4750,7 +4765,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const maxDepth = (yield* serverSettings.getSettings.pipe(Effect.orDie)).childSessionMaxDepth;
-    const delegated = parent !== null && isDelegatedAppThread(parent);
+    const delegated = isDelegatedAppThread(parent);
     if (delegated || depth > maxDepth) {
       return yield* new OrchestratorChildSessionRefusedError({
         commandId: command.commandId,

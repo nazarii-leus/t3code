@@ -8971,6 +8971,40 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("rejects reciprocal child session creates", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("archive-parent-create");
+      const a = fixture.id("a");
+      const b = fixture.id("b");
+      const results = yield* Effect.all(
+        [
+          fixture.create(a, [threadParentTag(b)]).pipe(Effect.result),
+          fixture.create(b, [threadParentTag(a)]).pipe(Effect.result),
+        ],
+        { concurrency: "unbounded" },
+      );
+      for (const result of results) {
+        assert.equal(result._tag, "Failure");
+        if (result._tag === "Failure") {
+          assert.instanceOf(result.failure, Orchestrator.OrchestratorChildSessionRefusedError);
+          assert.include(result.failure.message, "does not exist");
+        }
+      }
+    }),
+  );
+
+  it.effect("rejects a child session create with an unknown parent", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("archive-orphan-create");
+      const parentId = fixture.id("missing");
+      const error = yield* fixture
+        .create(fixture.id("orphan"), [threadParentTag(parentId)])
+        .pipe(Effect.flip);
+      assert.instanceOf(error, Orchestrator.OrchestratorChildSessionRefusedError);
+      assert.include(error.message, "does not exist");
+    }),
+  );
+
   it.effect("unarchives only the side chats an archive from before recorded commands took", () =>
     Effect.gen(function* () {
       const fixture = yield* archiveFixture("archive-legacy");
