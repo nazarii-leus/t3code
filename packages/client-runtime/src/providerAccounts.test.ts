@@ -474,6 +474,12 @@ describe("mcpServerRowModel", () => {
       { status: "Not checked yet", action: null },
     ],
     [
+      "its last check failed",
+      server({ state: "unknown", signedIn: false, error: "Check timed out after 45 s." }),
+      false,
+      { status: "Couldn't check: Check timed out after 45 s.", action: "retry" },
+    ],
+    [
       "plugin",
       server({ scope: "plugin", scopeDetail: "docs", canEdit: false, canRemove: false }),
       false,

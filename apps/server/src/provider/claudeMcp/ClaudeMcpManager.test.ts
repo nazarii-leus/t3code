@@ -119,6 +119,8 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
     readonly profile: Profile;
     readonly mcpJson?: object;
     readonly failChecks?: boolean;
+    /** Servers a plugin brings: they show up only in a check. */
+    readonly plugins?: ReadonlyArray<string>;
   }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -134,10 +136,13 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
     const query = (only?: { readonly name: string }): ClaudeMcpQuery => ({
       mcpServerStatus: async () => {
         const names = only ? [only.name] : Object.keys(read().mcpServers ?? {});
-        return names.map((name) => ({
-          name,
-          status: !only && disabledHere().includes(name) ? "disabled" : "connected",
-          scope: "user",
+        const plugins = only ? [] : (input.plugins ?? []);
+        return [
+          ...names.map((name) => ({ name, scope: "user" })),
+          ...plugins.map((name) => ({ name, scope: "dynamic", source: "plugin" })),
+        ].map((server) => ({
+          ...server,
+          status: !only && disabledHere().includes(server.name) ? "disabled" : "connected",
         })) as never;
       },
       toggleMcpServer: async (name, enabled) => {
@@ -192,6 +197,29 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
     }),
   );
 
+  it.effect(
+    "shows a plugin's server turned off or on in Claude itself when Settings opens again",
+    () =>
+      Effect.gen(function* () {
+        const { manager, project, read, write, root } = yield* setUp({
+          profile: {},
+          plugins: ["docs"],
+        });
+        expect(stateOf((yield* manager.check(project, null)).servers)).toEqual([
+          "plugin docs connected",
+        ]);
+        const reopen = Effect.map(Stream.runHead(manager.subscribe(project)), (snapshot) =>
+          stateOf(Option.getOrThrow(snapshot).servers),
+        );
+
+        write({ ...read(), projects: { [root]: { disabledMcpServers: ["docs"] } } });
+        expect(yield* reopen).toEqual(["plugin docs disabled"]);
+
+        write({ ...read(), projects: { [root]: { disabledMcpServers: [] } } });
+        expect(yield* reopen).toEqual(["plugin docs unknown"]);
+      }),
+  );
+
   it.effect("does not start a server that is off to check it", () =>
     Effect.gen(function* () {
       const { manager, project, checkedAlone } = yield* setUp({
@@ -219,6 +247,7 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
       const after = yield* manager.setEnabled(project, key, true);
 
       expect(stateOf(after.servers)).toEqual(["user jira unknown"]);
+      expect(after.servers[0]!.error).toBe("Check timed out after 45 s.");
     }),
   );
 

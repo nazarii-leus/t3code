@@ -486,9 +486,11 @@ export function mcpServerRowModel(input: {
       };
     default:
       return {
-        status: resolve(msg("Not checked yet")),
-        tone: "muted",
-        action: null,
+        status: server.error
+          ? resolve(msg`Couldn't check: ${{ error: server.error }}`)
+          : resolve(msg("Not checked yet")),
+        tone: server.error ? "warning" : "muted",
+        action: server.error ? "retry" : null,
         menu: [
           "check",
           ...(server.signedIn ? (["sign-out"] as const) : []),

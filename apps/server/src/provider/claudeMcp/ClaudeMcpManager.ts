@@ -282,10 +282,23 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
         : fresh;
     });
     const fileKeys = new Set(fromFiles.map((server) => server.key));
-    // Plugin, claude.ai and managed servers come only from a check; keep them between checks.
-    const others = current.servers.filter(
-      (server) => !fileKeys.has(server.key) && !["user", "local", "project"].includes(server.scope),
-    );
+    // Plugin, claude.ai and managed servers come only from a check; keep them between checks, off
+    // or on as Claude's profile says.
+    const others = current.servers
+      .filter(
+        (server) =>
+          !fileKeys.has(server.key) && !["user", "local", "project"].includes(server.scope),
+      )
+      .map((server) =>
+        !server.canToggle || disabled.has(server.name) === (server.state === "disabled")
+          ? server
+          : {
+              ...server,
+              state: disabled.has(server.name) ? ("disabled" as const) : ("unknown" as const),
+              error: null,
+              tools: null,
+            },
+      );
     yield* SubscriptionRef.set(ref, { ...current, servers: [...fromFiles, ...others] });
   });
 
@@ -392,11 +405,22 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
     const checkedAt = yield* nowIso;
     const after = yield* SubscriptionRef.get(ref);
     if (statuses._tag === "Failure") {
+      // The row of a server whose check failed says why, also after a turn-on or a reconnect.
       yield* SubscriptionRef.set(ref, {
         ...after,
         checking: false,
         error: key === null ? "Couldn't check the servers. Try again." : after.error,
-        servers: after.servers.map((server) => ({ ...server, checking: false })),
+        servers: after.servers.map((server) =>
+          server.key === target?.key
+            ? {
+                ...server,
+                checking: false,
+                state: "unknown" as const,
+                error: statuses.failure.detail,
+                tools: null,
+              }
+            : { ...server, checking: false },
+        ),
       });
       return target ? `Couldn't check ${target.name}: ${statuses.failure.detail}` : null;
     }
@@ -759,8 +783,8 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
             `Claude couldn't turn ${server.name} ${enabled ? "on" : "off"}.`,
           );
         }
-        if (enabled) yield* runCheck(project, key);
         yield* reloadConfigured(project, ref);
+        if (enabled) yield* runCheck(project, key);
         // Checking a server starts it, so a server turned off is shown off without one. Claude turns
         // off a name, so every row of that name is off.
         if (!enabled) {
