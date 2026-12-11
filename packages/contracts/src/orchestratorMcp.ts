@@ -41,6 +41,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
   OrchestrationV2ThreadFamilyEntry,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
@@ -481,8 +482,8 @@ export const OrchestratorMcpThreadFamilyInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   /** Default: your thread. */
   threadId: Schema.optional(ThreadId),
-  depth: Schema.optional(clampedPositiveInt(5)).annotate({
-    description: "Levels below the thread. Default 1, max 5.",
+  depth: Schema.optional(clampedPositiveInt(ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH)).annotate({
+    description: `Levels below the thread. Default 1, max ${ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH}.`,
   }),
   include: Schema.optional(
     Schema.Struct({

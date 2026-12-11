@@ -4599,6 +4599,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
+  getThreadChildren: "orchestration.getThreadChildren",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getThreadDeletionPreview: "orchestration.getThreadDeletionPreview",
@@ -4808,6 +4809,17 @@ export const OrchestrationV2ThreadFamily = withCompactShellWire(
   }),
 );
 export type OrchestrationV2ThreadFamily = typeof OrchestrationV2ThreadFamily.Type;
+
+export const ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH = 5;
+
+/** The children of a thread, `depth` levels below it, as `t3_thread_family` lists them. */
+export const OrchestrationV2GetThreadChildrenInput = Schema.Struct({
+  threadId: ThreadId,
+  depth: Schema.Int.check(
+    Schema.isBetween({ minimum: 1, maximum: ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH }),
+  ),
+  includeArchived: Schema.Boolean,
+});
 
 export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
@@ -5425,6 +5437,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadFamily: {
     input: OrchestrationV2GetThreadFamilyInput,
     output: OrchestrationV2ThreadFamily,
+  },
+  getThreadChildren: {
+    input: OrchestrationV2GetThreadChildrenInput,
+    output: Schema.Array(OrchestrationV2ThreadFamilyEntry),
   },
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,

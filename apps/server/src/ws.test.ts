@@ -5084,6 +5084,7 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
 
 const omittableShellTags = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+  ORCHESTRATION_V2_WS_METHODS.getThreadChildren,
   ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
 ] as const;
 const omittableShellRpcs = WsRpcGroup.omit(
@@ -5207,6 +5208,15 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
           .readShellSnapshot(options)
           .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError)));
       },
+      getThreadChildren: (input) =>
+        projections
+          .getThreadChildren(input)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new Orchestrator.OrchestratorProjectionError({ threadId: input.threadId, cause }),
+            ),
+          ),
     }),
     Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
     Layer.succeed(SqlClient.SqlClient, sql),
@@ -5343,6 +5353,49 @@ it.effect(
         [activeChildId, rootId].toSorted(),
       );
     }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
+);
+
+it.effect("getThreadChildren lists a thread's children, archived ones only when asked", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:children");
+    const instanceId = ProviderInstanceId.make("codex-children-instance");
+    const rootId = ThreadId.make("thread:children-root");
+    const activeChildId = ThreadId.make("thread:children-active");
+    const archivedChildId = ThreadId.make("thread:children-archived");
+
+    yield* seedOmittableShellThread({ id: rootId, projectId, instanceId });
+    yield* seedOmittableShellThread({
+      id: activeChildId,
+      projectId,
+      instanceId,
+      parentThreadId: rootId,
+      rootThreadId: rootId,
+    });
+    yield* seedOmittableShellThread({
+      id: archivedChildId,
+      projectId,
+      instanceId,
+      parentThreadId: rootId,
+      rootThreadId: rootId,
+      archived: true,
+    });
+
+    const call = yield* makeOmittableShellWireCaller();
+    const read = (includeArchived: boolean) =>
+      call(ORCHESTRATION_V2_WS_METHODS.getThreadChildren, {
+        threadId: rootId,
+        depth: 1,
+        includeArchived,
+      }) as Effect.Effect<ReadonlyArray<{ threadId: string; archived: boolean }>>;
+    assert.deepEqual(
+      (yield* read(false)).map((entry) => [entry.threadId, entry.archived]),
+      [[activeChildId, false]],
+    );
+    assert.deepEqual(
+      (yield* read(true)).map((entry) => entry.threadId).toSorted(),
+      [activeChildId, archivedChildId].toSorted(),
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
 );
 
 it.effect("getWorktreeThreadIds returns both active and archived threads owning a worktree", () =>
