@@ -18,7 +18,7 @@ One Claude folder (`~/.claude`, or the provider's **Claude folder**) can hold se
 - **Use** makes an account active. When Claude threads are working, a confirmation names them: each finishes its current step, then continues on the new account.
 - Each row shows the account's plan, status and usage windows (5-hour, weekly, and each model's weekly window). **Check usage** reads them again, and says why when it cannot (an expired sign-in, for one). A sign-in lasts about 30 days; the row warns five days before it ends, and **Sign in again** renews it.
 - The menu also offers **Rename**, **Remove** (signs the account out on this machine; threads and their history stay) and, on the active account, **Sign out**, which signs out only that account: if another one became active in the meantime, nothing is signed out.
-- With **Switch accounts at usage limits** on, T3 Code makes the next account active when the active one runs out of usage and continues the stopped threads. It switches only to an account whose usage it has read. The Accounts section shows which account is next, or names the accounts whose usage is not known yet, and the last switches.
+- With **Switch accounts at usage limits** on, T3 Code tries to continue eligible stopped turns on another account with known usage left. The Accounts section shows which account is next, or names the accounts whose usage is not known yet, and the last switches.
 - Each account's own switch (on mobile, its menu) includes it in automatic switching or leaves it out. An account that came from a turned-off Claude provider arrives left out; when no included account has room, the Accounts section names the left-out accounts that have. An account that hit a usage limit says **Limited until** its reset and is not switched to before then; when a later usage check of that account, while another is active, shows room in every window and none of them resets at that time, the limit was another account's and is dropped.
 
 Switching needs Claude Code 2.1.328 or a later 2.1 release, on Linux. On macOS Claude keeps its login in the Keychain, and on Windows T3 Code can't sign Claude in yet, so there T3 Code manages one Claude account and the list shows why. On mobile, **Settings → Providers → Claude** offers the same list.
@@ -62,7 +62,7 @@ Then choose **Configure manually** when you add the Claude provider and set its 
 ## Steering, usage limits, and tasks
 
 - **Steering**: Steered messages wait until Claude finishes its active tool calls, then enter the same turn (or queue for the next turn if Claude exits or drops them).
-- **Usage limits**. If Claude stops a turn at a usage limit, the thread shows the limit and its reset time when Claude reports it. With **Switch accounts at usage limits** on, T3 Code tries to continue the turn on an eligible account with usage left.
+- **Usage limits**. If Claude stops a turn at a usage limit, the thread shows the limit and its reset time when known. With **Switch accounts at usage limits** on, T3 Code tries to continue eligible stopped turns on another account with known usage left.
 - **Task lists**: Add `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the instance's **Environment → Variables** to show Claude's task list progress in web and desktop threads.
 - **Auto mode**: Uses Claude Code's native auto mode (disabled if `disableAutoMode` is set in Claude's managed, user, or project settings). See [Permission modes](./permission-modes.md).
 

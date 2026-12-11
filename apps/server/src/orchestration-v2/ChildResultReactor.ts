@@ -190,7 +190,7 @@ const make = Effect.gen(function* () {
               : cancelledBeforeStart(result)
                 ? `[T3 Code: your message to ${name} was taken off its queue before it was read.]`
                 : limited
-                  ? `[T3 Code: The turn that read your message in the ${kind} (${thread.id}) stopped at a usage limit. ${usageLimitResetMessage(failure.resetAt)}]`
+                  ? `[T3 Code: The turn for your request in the ${kind} (${thread.id}) stopped at a usage limit. ${usageLimitResetMessage(failure.resetAt)}]`
                   : `[T3 Code: ${name} finished the turn that read your message: ${result.status}.]`,
             ...(answer === ""
               ? []

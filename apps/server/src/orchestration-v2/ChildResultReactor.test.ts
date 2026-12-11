@@ -259,7 +259,9 @@ it.effect("reports a stopped turn as a usage limit with the provider's reset tim
     yield* ended("r1", "failed");
     expect(dispatched).toEqual([
       expect.objectContaining({
-        text: expect.stringMatching(/stopped at a usage limit.*2026-12-17T01:00:00.000Z/s),
+        text: expect.stringMatching(
+          /The turn for your request.*stopped at a usage limit.*2026-12-17T01:00:00.000Z/s,
+        ),
       }),
     ]);
   }),
