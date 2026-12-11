@@ -12386,8 +12386,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "ProjectionStore.getThreadChildren",
     )(
       function* ({ threadId, depth, includeArchived }) {
-        // Every thread with a parent edge: a lineage parent or a `parent:` tag.
-        const threadRows = yield* sql<{
+        type ThreadRow = {
           readonly thread_id: string;
           readonly title: string;
           readonly created_at: string;
@@ -12398,31 +12397,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly tags: string | null;
           readonly creation_source: string | null;
           readonly settled_override: string | null;
-        }>`
-          SELECT
-            t.thread_id,
-            t.title,
-            t.created_at,
-            t.archived_at,
-            ${indexedField("$.lineage.relationshipToParent")} AS relationship_to_parent,
-            ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id,
-            ${indexedField("$.lineage.sideChat")} AS side_chat,
-            ${indexedField("$.tags")} AS tags,
-            ${indexedField("$.creationSource")} AS creation_source,
-            ${indexedField("$.settledOverride")} AS settled_override
-          FROM orchestration_v2_projection_threads t
-          WHERE t.deleted_at IS NULL${includeArchived ? sql`` : sql` AND t.archived_at IS NULL`}
-            AND (
-              ${indexedField("$.lineage.parentThreadId")} IS NOT NULL
-              OR ${indexedField("$.tags")} LIKE '%"parent:%'
-            )
-        `;
-        const threadsById = new Map<ThreadId, (typeof threadRows)[number]>();
-        const threadChildren = new Map<ThreadId, Array<(typeof threadRows)[number]>>();
-        for (const row of threadRows) {
+        };
+        const threadColumns = sql`
+          t.thread_id,
+          t.title,
+          t.created_at,
+          t.archived_at,
+          ${indexedField("$.lineage.relationshipToParent")} AS relationship_to_parent,
+          ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id,
+          ${indexedField("$.lineage.sideChat")} AS side_chat,
+          ${indexedField("$.tags")} AS tags,
+          ${indexedField("$.creationSource")} AS creation_source,
+          ${indexedField("$.settledOverride")} AS settled_override`;
+        const listed = includeArchived ? sql`` : sql` AND t.archived_at IS NULL`;
+        const threadsById = new Map<ThreadId, ThreadRow>();
+        const threadChildren = new Map<ThreadId, Array<ThreadRow>>();
+        const place = (row: ThreadRow) => {
           const id = ThreadId.make(row.thread_id);
+          if (threadsById.has(id)) return;
           threadsById.set(id, row);
-          if (row.side_chat === 1) continue;
+          if (row.side_chat === 1) return;
           const parent = threadDrawnParentOf({
             tags: row.tags === null ? undefined : decodeIndexTags(row.tags),
             lineage: {
@@ -12430,10 +12424,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               parentThreadId: row.parent_thread_id,
             },
           });
-          if (parent === null || parent === row.thread_id) continue;
+          if (parent === null || parent === row.thread_id) return;
           const siblings = threadChildren.get(ThreadId.make(parent)) ?? [];
           siblings.push(row);
           threadChildren.set(ThreadId.make(parent), siblings);
+        };
+        // A child session hangs on a `parent:` tag, which no index covers: one pass over the raw
+        // text leaves the JSON of threads without one unparsed. Each level then reads its rows.
+        const taggedChildIds = new Map<string, Array<string>>();
+        for (const row of yield* sql<{
+          readonly thread_id: string;
+          readonly relationship_to_parent: string | null;
+          readonly tags: string | null;
+        }>`
+          SELECT
+            t.thread_id,
+            ${indexedField("$.lineage.relationshipToParent")} AS relationship_to_parent,
+            ${indexedField("$.tags")} AS tags
+          FROM orchestration_v2_projection_threads t
+          WHERE t.deleted_at IS NULL${listed} AND instr(t.payload_json, '"parent:') > 0
+        `) {
+          const parent = threadDrawnParentOf({
+            tags: row.tags === null ? undefined : decodeIndexTags(row.tags),
+            lineage: { relationshipToParent: row.relationship_to_parent, parentThreadId: null },
+          });
+          if (parent === null) continue;
+          const children = taggedChildIds.get(parent) ?? [];
+          children.push(row.thread_id);
+          taggedChildIds.set(parent, children);
         }
 
         type Member = {
@@ -12513,15 +12531,49 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : `task:${task.subagent_id}`;
             latestTask.set(key, task);
           }
+          const tasksOf = new Map<string, Array<(typeof taskRows)[number]>>();
+          const taskThreadIds: Array<string> = [];
           for (const task of latestTask.values()) {
-            if (task.child_thread_id !== null) rolledBackOnly.delete(task.child_thread_id);
+            if (task.child_thread_id !== null) {
+              rolledBackOnly.delete(task.child_thread_id);
+              taskThreadIds.push(task.child_thread_id);
+            }
+            const tasks = tasksOf.get(task.thread_id) ?? [];
+            tasks.push(task);
+            tasksOf.set(task.thread_id, tasks);
+          }
+          // Forks and tasks share the lineage root of the thread they hang on.
+          const levelIds = encodeIdList(level);
+          const rowIds = [
+            ...taskThreadIds,
+            ...level.flatMap((parentId) => taggedChildIds.get(parentId) ?? []),
+          ];
+          for (const row of yield* sql<ThreadRow>`
+            SELECT ${threadColumns}
+            FROM orchestration_v2_projection_threads t
+            WHERE t.deleted_at IS NULL${listed}
+              AND (
+                (
+                  ${indexedField("$.lineage.rootThreadId")} IN (
+                    SELECT CASE WHEN json_valid(level.payload_json)
+                      THEN json_extract(level.payload_json, '$.lineage.rootThreadId') END
+                    FROM orchestration_v2_projection_threads level
+                    WHERE level.thread_id IN (SELECT value FROM json_each(${levelIds}))
+                  )
+                  AND ${indexedField("$.lineage.parentThreadId")} IN (
+                    SELECT value FROM json_each(${levelIds})
+                  )
+                )
+                OR t.thread_id IN (SELECT value FROM json_each(${encodeIdList(rowIds)}))
+              )
+          `) {
+            place(row);
           }
           const next: Array<ThreadId> = [];
           for (const parentId of level) {
             const members: Array<Member> = [];
             const tasked = new Set<string>();
-            for (const task of latestTask.values()) {
-              if (task.thread_id !== parentId) continue;
+            for (const task of tasksOf.get(parentId) ?? []) {
               const child =
                 task.child_thread_id === null
                   ? undefined

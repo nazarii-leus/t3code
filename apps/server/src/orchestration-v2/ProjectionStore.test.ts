@@ -2901,6 +2901,35 @@ it.effect("reads a thread's family in one transaction", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("finds a family's forks and tasks through the root thread index", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parentId = ThreadId.make("thread:family-plan");
+    const forkId = ThreadId.make("thread:family-plan:fork");
+    yield* store.apply(recordsThreadCreated(parentId));
+    const created = recordsThreadCreated(forkId) as { readonly payload: Record<string, unknown> };
+    yield* store.apply({
+      ...created,
+      payload: {
+        ...created.payload,
+        lineage: { parentThreadId: parentId, relationshipToParent: "fork", rootThreadId: parentId },
+      },
+    } as never);
+    const trace = traceSqlStatements();
+    const family = yield* store
+      .getThreadChildren({ threadId: parentId, depth: 1, includeArchived: false })
+      .pipe(Effect.withTracer(trace.tracer));
+    assert.deepEqual(
+      family.map((entry) => entry.threadId),
+      [forkId],
+    );
+    const plan = yield* queryPlan(
+      trace.statements.find((statement) => statement.includes("$.lineage.rootThreadId")),
+    );
+    assert.include(plan.join("\n"), "orchestration_v2_projection_threads_root_thread_idx");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads a cyclic tag family once", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
