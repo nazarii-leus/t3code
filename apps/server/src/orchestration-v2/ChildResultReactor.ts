@@ -6,6 +6,8 @@ import {
   subSessionParentOf,
   ThreadId,
 } from "@t3tools/contracts";
+import { usageLimitResetMessage } from "@t3tools/provider-core/server/failure";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -102,13 +104,24 @@ const make = Effect.gen(function* () {
     const byOrdinal = runs.toSorted((left, right) => left.ordinal - right.ordinal);
     // Back from the ended turn to the one that read the parent's message, over the app's wakes.
     const work: Array<OrchestrationV2Run> = [];
-    for (const run of byOrdinal.filter((run) => run.ordinal <= ended.ordinal).toReversed()) {
+    for (let index = byOrdinal.indexOf(ended); index >= 0;) {
+      const run = byOrdinal[index]!;
       work.unshift(run);
+      // The continuation resumed a specific turn, even if the queue ran other work in between.
+      const source = run.usageLimitContinuationOfRunId;
+      if (source !== undefined) {
+        index = byOrdinal.findIndex(
+          (candidate) => candidate.id === source && candidate.ordinal < run.ordinal,
+        );
+        continue;
+      }
       if (readsParent(run)) break;
       // The user's turn, or another thread's: nothing here answers the parent.
       if (!wokenByApp(run) && (run === ended || !cancelledBeforeStart(run))) return null;
+      index -= 1;
     }
-    if (work[0] === undefined || !readsParent(work[0])) return null;
+    const requesters = [...new Set(work.flatMap(requestersOf))];
+    if (requesters.length === 0 || work[0] === undefined) return null;
     // A held message waits for the user, who may never release it.
     const next = byOrdinal.find(
       (run) => run.ordinal > ended.ordinal && LIVE.has(run.status) && run.queueHeld !== true,
@@ -121,20 +134,42 @@ const make = Effect.gen(function* () {
       // The parent stopped its own request for a new one.
       if (stopped && !cancelledBeforeStart(result) && readsParent(next)) return null;
     }
+    const failure =
+      result.status === "failed"
+        ? latestRootProviderFailure(
+            result,
+            (yield* projections.getThreadRecords(thread.id, ["turnItems"], {
+              turnItemRunIds: [result.id],
+              turnItemTypes: ["error"],
+            })).turnItems,
+          )
+        : undefined;
+    const limited = failure?.class === "usage_limit";
     if (result.status !== "completed" && thread.deletedAt === null) {
-      if (runs.some((run) => run.restartContinuationOfRunId === result.id)) return null;
+      if (
+        runs.some(
+          (run) =>
+            run.ordinal > ended.ordinal &&
+            (run.restartContinuationOfRunId === result.id ||
+              run.usageLimitContinuationOfRunId === result.id),
+        )
+      )
+        return null;
       const mayContinue =
-        (yield* engine.restartContinuationPending(result)) ||
-        // T3 tries again when a continuation fails before the agent took its prompt.
+        // Even when the effect just settled, read the runs again after observing that fact.
+        limited ||
+        (yield* engine.runContinuationPending(result)) ||
+        // T3 tries again when a restart continuation fails before the agent took its prompt.
         (result.status === "failed" && result.restartContinuationOfRunId !== undefined);
       if (mayContinue && !decided) return result;
     }
-    const answer =
-      messages
-        .filter((message) => message.role === "assistant" && message.runId === result.id)
-        .at(-1)
-        ?.text.trim() ?? "";
-    for (const [index, requester] of requestersOf(work[0]).entries()) {
+    const answer = limited
+      ? ""
+      : (messages
+          .filter((message) => message.role === "assistant" && message.runId === result.id)
+          .at(-1)
+          ?.text.trim() ?? "");
+    for (const [index, requester] of requesters.entries()) {
       const parent = yield* projections.findThread(ThreadId.make(requester));
       if (parent === null || parent.archivedAt !== null || parent.deletedAt !== null) continue;
       const kind = requester === parentId ? "child session" : "thread";
@@ -154,7 +189,9 @@ const make = Effect.gen(function* () {
               ? `[T3 Code: ${name} was deleted before it answered your message.]`
               : cancelledBeforeStart(result)
                 ? `[T3 Code: your message to ${name} was taken off its queue before it was read.]`
-                : `[T3 Code: ${name} finished the turn that read your message: ${result.status}.]`,
+                : limited
+                  ? `[T3 Code: The turn that read your message in the ${kind} (${thread.id}) stopped at a usage limit. ${usageLimitResetMessage(failure.resetAt)}]`
+                  : `[T3 Code: ${name} finished the turn that read your message: ${result.status}.]`,
             ...(answer === ""
               ? []
               : [
@@ -172,8 +209,11 @@ const make = Effect.gen(function* () {
                 : result.status === "failed"
                   ? "failed"
                   : "cancelled",
-            summary:
-              requester === parentId ? `Result from ${thread.title}` : `Reply from ${thread.title}`,
+            summary: limited
+              ? "Turn stopped at a usage limit"
+              : requester === parentId
+                ? `Result from ${thread.title}`
+                : `Reply from ${thread.title}`,
           },
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
@@ -214,9 +254,11 @@ const make = Effect.gen(function* () {
       const run = yield* attempt(event, false);
       if (run === null) return;
       // The retry of a failed continuation is written in answer to this same event.
-      if (run.status === "failed") yield* Effect.sleep(CONTINUATION_RETRY_GRACE);
+      if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
+        yield* Effect.sleep(CONTINUATION_RETRY_GRACE);
+      }
       // Once it is decided, the continuation's own turn answers, or this one is final.
-      yield* engine.awaitRestartContinuation(run);
+      yield* engine.awaitRunContinuation(run);
       yield* attempt(event, true);
     },
   );

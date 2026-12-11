@@ -46,6 +46,7 @@ import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
+import { usageLimitSwitchEffectId } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
@@ -900,7 +901,18 @@ export const layer: Layer.Layer<
                     },
                   },
                 ]
-              : [],
+              : input.terminal.status === "failed" &&
+                  input.terminal.failure.class === "usage_limit" &&
+                  (yield* serverSettings.getSettings).switchAccountsAtUsageLimits
+                ? [
+                    {
+                      id: usageLimitSwitchEffectId(input.run.id),
+                      commandId: CommandId.make(`command:usage-limit-switch:${input.run.id}`),
+                      threadId: input.run.threadId,
+                      request: { type: "usage-limit.switch", sourceRunId: input.run.id },
+                    },
+                  ]
+                : [],
           events: [
             ...cascadedSubagentEvents,
             ...(yield* interruptLostToolCalls({

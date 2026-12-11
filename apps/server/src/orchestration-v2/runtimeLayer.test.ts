@@ -9780,7 +9780,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect.each(["switches", "armed", "stopped", "back", "same-folder"] as const)(
+  it.effect.each(["switches", "armed", "stopped", "back", "same-folder", "fork"] as const)(
     "continues a usage-limited thread on another account: %s",
     (scenario) =>
       Effect.gen(function* () {
@@ -9788,10 +9788,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const eventSink = yield* EventSink.EventSinkV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const threadId = ThreadId.make(`runtime-layer-limit-account-switch-${scenario}`);
+        const sourceId = scenario === "fork" ? ThreadId.make(`${threadId}:source`) : threadId;
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make(`${threadId}:create`),
-          threadId,
+          threadId: sourceId,
           createdBy: "user",
           creationSource: "web",
           projectId: ProjectId.make(`${threadId}:project`),
@@ -9802,6 +9803,42 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           branch: null,
           worktreePath: process.cwd(),
         });
+        if (scenario === "fork") {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${sourceId}:prompt`),
+            threadId: sourceId,
+            messageId: MessageId.make(`${sourceId}:prompt`),
+            text: "Write a report.",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          const source = (yield* orchestrator.getThreadProjection(sourceId)).runs[0]!;
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${sourceId}:completed`),
+                type: "run.updated",
+                threadId: sourceId,
+                runId: source.id,
+                occurredAt: now,
+                payload: { ...source, status: "completed", completedAt: now },
+              },
+            ],
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`${threadId}:fork`),
+            sourceThreadId: sourceId,
+            targetThreadId: threadId,
+            sourcePoint: { type: "run", runId: source.id },
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+        }
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`${threadId}:limited`),
@@ -9886,10 +9923,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             snooze: false,
             switchAccounts: true,
           })).find((thread) => thread.id === threadId)!;
-          const continuation = accountSwitchCommand(candidate, {
-            fromName: "Max 20x",
-            toName: "Team",
-          });
+          const continuation = accountSwitchCommand(candidate);
           assert(continuation?.type === "message.dispatch");
           yield* orchestrator.dispatch(continuation);
           const after = yield* orchestrator.getThreadProjection(threadId);
@@ -9900,7 +9934,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.equal(
             after.messages.find((message) => message.id === continuation.messageId)?.notification
               ?.summary,
-            "Max 20x ran out of usage. Continuing on Team.",
+            "Usage limit reached. Resuming the turn on another account.",
           );
           return;
         }
@@ -9990,7 +10024,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(
           switched.messages.find((message) => message.id === command.messageId)?.notification
             ?.summary,
-          "Codex Work ran out of usage. Continuing on Codex Personal.",
+          "Usage limit reached. Resuming the turn with another provider configuration.",
         );
 
         if (scenario === "back") {

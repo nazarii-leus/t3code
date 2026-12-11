@@ -13,6 +13,7 @@ import {
   ProviderTurnId,
   ThreadId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -49,7 +50,8 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
 const driver = ProviderDriverKind.make("claudeAgent");
 const instanceId = ProviderInstanceId.make("claudeAgent");
-const modelSelection = { instanceId, model: "claude-test" };
+const modelSelection = { instanceId, model: "claude-sonnet-5-5" };
+const alternateInstanceId = ProviderInstanceId.make("claude_alternate_test");
 
 type StartedTurn = {
   readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
@@ -60,9 +62,10 @@ const makeAdapter = (
   cwd: string,
   turns: Array<StartedTurn>,
   interrupt: () => Effect.Effect<void>,
+  providerInstanceId = instanceId,
 ) => {
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
-    instanceId,
+    instanceId: providerInstanceId,
     driver,
     getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
@@ -71,13 +74,13 @@ const makeAdapter = (
         const now = yield* DateTime.now;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         return {
-          instanceId,
+          instanceId: providerInstanceId,
           driver,
           providerSessionId: input.providerSessionId,
           providerSession: {
             id: input.providerSessionId,
             driver,
-            providerInstanceId: instanceId,
+            providerInstanceId,
             status: "ready",
             cwd,
             model: modelSelection.model,
@@ -91,7 +94,7 @@ const makeAdapter = (
             Effect.succeed({
               id: ProviderThreadId.make(`provider-thread:${threadId}`),
               driver,
-              providerInstanceId: instanceId,
+              providerInstanceId,
               providerSessionId: input.providerSessionId,
               appThreadId: threadId,
               ownerNodeId: null,
@@ -140,12 +143,49 @@ const makeAdapter = (
 const makeLayer = (
   adapter: ProviderAdapter.ProviderAdapterV2["Service"],
   sweeps: Map<string, Effect.Effect<void>>,
+  switching?: {
+    readonly getProvider: Effect.Effect<ServerProvider>;
+    readonly onSwitch: Effect.Effect<void>;
+    readonly alternate?: {
+      readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
+      readonly getProvider: Effect.Effect<ServerProvider>;
+    };
+  },
 ) => {
-  const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
+  const alternate = switching?.alternate;
+  const layerAdapters = ProviderAdapterRegistry.layerFromAdapters(
+    alternate === undefined ? [adapter] : [adapter, alternate.adapter],
+  );
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "task-cancel-usage-limit" },
     layerAdapters,
-    { runEffectWorker: false },
+    {
+      runEffectWorker: false,
+      switchAccountsAtUsageLimits: switching !== undefined,
+      ...(alternate === undefined
+        ? {}
+        : {
+            additionalProviderInstances: {
+              [alternateInstanceId]: { driver, config: {}, enabled: true },
+            },
+          }),
+      providerInstances: {
+        getInstance: () =>
+          Effect.succeed(
+            switching !== undefined && alternate === undefined
+              ? ({
+                  accounts: {
+                    switchForLimit: () =>
+                      switching.onSwitch.pipe(
+                        Effect.as({ fromName: "Original account", toName: "Replacement account" }),
+                      ),
+                  },
+                  snapshot: { getSnapshot: switching.getProvider },
+                } as never)
+              : undefined,
+          ),
+      },
+    },
   );
   const layerOrchestration = Layer.merge(
     layerOrchestrator,
@@ -182,7 +222,12 @@ const makeLayer = (
       Layer.mergeAll(
         layerAdapters,
         Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([]),
+          getProviders:
+            switching === undefined
+              ? Effect.succeed([])
+              : alternate === undefined
+                ? switching.getProvider.pipe(Effect.map((provider) => [provider]))
+                : Effect.all([switching.getProvider, alternate.getProvider]),
           streamChanges: Stream.never,
         }),
         Layer.mock(ProjectService.ProjectService)({}),
@@ -204,8 +249,11 @@ it.effect.each([
   { cancel: "after its limit", cancelStatus: "failed", resumed: false },
   { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
   { cancel: "never", cancelStatus: null, resumed: true },
+  { cancel: "when it can switch", cancelStatus: null, resumed: true },
+  { cancel: "with a known limit before the task starts", cancelStatus: null, resumed: true },
+  { cancel: "with a known limit across provider instances", cancelStatus: null, resumed: true },
 ] as const)(
-  "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
+  "recovers or stops a delegated child when its turn reaches a usage limit ($cancel)",
   ({ cancel, cancelStatus, resumed }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("task-cancel-usage-limit");
@@ -214,7 +262,71 @@ it.effect.each([
       const turns: Array<StartedTurn> = [];
       const adapter = makeAdapter(cwd, turns, () => limitInFlight);
       const sweeps = new Map<string, Effect.Effect<void>>();
-      const layerTest = makeLayer(adapter, sweeps);
+      const automaticSwitch = cancel === "when it can switch";
+      const acrossInstances = cancel === "with a known limit across provider instances";
+      const preflight = cancel === "with a known limit before the task starts" || acrossInstances;
+      let exhausted = false;
+      let switches = 0;
+      const provider = (id: ProviderInstanceId) =>
+        DateTime.now.pipe(
+          Effect.map(
+            (now) =>
+              ({
+                instanceId: id,
+                driver,
+                ...(!acrossInstances ? { accounts: { supported: true } } : {}),
+                enabled: true,
+                installed: true,
+                version: null,
+                status: "ready",
+                auth: { status: "authenticated" },
+                checkedAt: DateTime.formatIso(now),
+                models: [
+                  {
+                    slug: modelSelection.model,
+                    name: "Sonnet",
+                    isCustom: false,
+                    capabilities: null,
+                  },
+                ],
+                slashCommands: [],
+                skills: [],
+                usageLimits: {
+                  checkedAt: DateTime.formatIso(now),
+                  windows: [
+                    {
+                      id: "seven_day",
+                      kind: "weekly",
+                      label: "Weekly",
+                      usedPercent: exhausted && id === instanceId ? 100 : 10,
+                      resetsAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+                    },
+                  ],
+                },
+              }) as unknown as ServerProvider,
+          ),
+        );
+      const layerTest = makeLayer(
+        adapter,
+        sweeps,
+        automaticSwitch || preflight
+          ? {
+              getProvider: provider(instanceId),
+              onSwitch: Effect.sync(() => {
+                switches += 1;
+                exhausted = false;
+              }),
+              ...(acrossInstances
+                ? {
+                    alternate: {
+                      adapter: makeAdapter(cwd, turns, () => Effect.void, alternateInstanceId),
+                      getProvider: provider(alternateInstanceId),
+                    },
+                  }
+                : {}),
+            }
+          : undefined,
+      );
 
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -267,6 +379,7 @@ it.effect.each([
 
         const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
         const childRunning = yield* turnRunning();
+        exhausted = preflight;
         yield* orchestrator.dispatch({
           type: "delegated_task.request",
           commandId: CommandId.make("delegate"),
@@ -283,6 +396,18 @@ it.effect.each([
         });
         yield* worker.drain();
         yield* Fiber.join(childRunning);
+        if (preflight) {
+          if (acrossInstances) {
+            assert.equal(turns[1]?.turn.providerThread.providerInstanceId, alternateInstanceId);
+          } else {
+            assert.equal(
+              switches,
+              1,
+              "the spent account was switched before the child prompted it",
+            );
+          }
+          return;
+        }
         const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
         const childThreadId = task.childThreadId!;
         const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
@@ -353,12 +478,79 @@ it.effect.each([
           yield* hitLimit;
         }
         yield* Fiber.join(childFailed);
+        if (automaticSwitch) {
+          assert.isTrue(
+            yield* orchestrator.delegatedTaskResultPending(childThreadId, task.id),
+            "the task still owes work while its account switch is being decided",
+          );
+          const childBefore = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (row) => row.id === childThreadId,
+          );
+          assert.equal(childBefore?.status, "failed");
+          assert.equal(childBefore?.lastErrorClass, "usage_limit");
+          assert.equal(
+            childBefore?.usageLimitResetAt,
+            DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+          );
+          const continuedRunning = yield* turnRunning();
+          yield* worker.drain();
+          yield* Fiber.join(continuedRunning);
+          const continued = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+          assert.equal(continued.usageLimitContinuationOfRunId, child.turn.runId);
+          const childAfter = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (row) => row.id === childThreadId,
+          );
+          assert.equal(childAfter?.status, "running");
+          assert.isNull(childAfter?.usageLimitResetAt);
+          const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+          assert.deepEqual(
+            tasks.map((row) => [row.id, row.result]),
+            [[task.id, null]],
+          );
+          const next = turns.find((entry) => entry.turn.runId === continued.id)!;
+          const nextTurn = (yield* orchestrator.getThreadProjection(
+            childThreadId,
+          )).providerTurns.find((turn) => turn.runAttemptId === next.turn.attemptId)!;
+          const answerDelivered = yield* watch(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.payload.id === task.id &&
+              event.payload.status === "completed" &&
+              event.payload.result !== null,
+          );
+          yield* Queue.offer(next.events, {
+            type: "turn.terminal",
+            driver,
+            providerThreadId: nextTurn.providerThreadId,
+            providerTurnId: nextTurn.id,
+            runOrdinal: next.turn.runOrdinal,
+            status: "completed",
+            failure: null,
+            threadDisposition: "reusable",
+          });
+          yield* Fiber.join(answerDelivered);
+          assert.deepEqual(
+            (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.map(
+              (row) => row.id,
+            ),
+            [task.id],
+          );
+          return;
+        }
         yield* worker.drain();
 
         // The sweep runs every few seconds, so it arms the child before a parent reacts.
         yield* sweep;
         if (cancel === "after its limit") cancelled = yield* cancelTask;
         assert.equal(cancelled, cancelStatus);
+        if (cancel === "after its limit") {
+          const stopped = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+          assert.include(stopped.result ?? "", "stopped at a usage limit");
+          assert.include(
+            stopped.result ?? "",
+            DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+          );
+        }
 
         yield* TestClock.adjust("1 minute");
         yield* sweep;

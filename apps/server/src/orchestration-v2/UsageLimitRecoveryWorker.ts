@@ -1,11 +1,10 @@
 import {
   CommandId,
   MessageId,
-  PROVIDER_DISPLAY_NAMES,
+  type RunId,
+  type ThreadId,
   resolveProviderInstanceAlias,
   type OrchestrationV2Command,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
   type ServerProvider,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
@@ -119,7 +118,6 @@ function limitSwitchEligible(
 /** Continues a limited thread on the account the provider just switched to (one folder). */
 export function accountSwitchCommand(
   thread: ProjectionStore.ProjectionLimitSwitchCandidate,
-  names: { readonly fromName: string; readonly toName: string },
 ): OrchestrationV2Command | null {
   if (!thread.latestRunId) return null;
   const text = "Continue where you left off.";
@@ -135,7 +133,7 @@ export function accountSwitchCommand(
     notification: {
       source: { kind: "system" },
       outcome: "updated",
-      summary: `${names.fromName} ran out of usage. Continuing on ${names.toName}.`,
+      summary: "Usage limit reached. Resuming the turn on another account.",
       detail: text,
     },
     attachments: [],
@@ -162,11 +160,6 @@ export function limitSwitchCommand(
     excludedInstanceIds: thread.limitedInstanceIds,
   });
   if (selection === null) return null;
-  // A default instance's id is its driver kind.
-  const accountName = (id: ProviderInstanceId) =>
-    providers.find((provider) => provider.instanceId === id)?.displayName?.trim() ||
-    PROVIDER_DISPLAY_NAMES[id as string as ProviderDriverKind] ||
-    id;
   const text = "Continue where you left off.";
   const identity = `${thread.id}:${thread.latestRunId}`;
   return {
@@ -180,7 +173,7 @@ export function limitSwitchCommand(
     notification: {
       source: { kind: "system" },
       outcome: "updated",
-      summary: `${accountName(thread.modelSelection.instanceId)} ran out of usage. Continuing on ${accountName(selection.instanceId)}.`,
+      summary: "Usage limit reached. Resuming the turn with another provider configuration.",
       detail: text,
     },
     attachments: [],
@@ -199,43 +192,61 @@ const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("provider-session.") ||
   (event.type === "turn-item.updated" && event.payload.type === "error");
 
+/** Decides the account switch for the failure whose transaction queued this effect. */
+export const switchLimitedRun = Effect.fn("UsageLimitRecoveryWorker.switchLimitedRun")(function* (
+  threadId: ThreadId,
+  sourceRunId: RunId,
+  services: {
+    readonly projections: ProjectionStore.ProjectionStoreV2["Service"];
+    readonly threads: ThreadManagement.ThreadManagementService["Service"];
+    readonly settings: ServerSettings.ServerSettingsService["Service"];
+    readonly registry: Option.Option<ProviderRegistry.ProviderRegistry["Service"]>;
+    readonly instances: Option.Option<ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]>;
+  },
+) {
+  const { projections, threads, settings, registry, instances } = services;
+  if (Option.isNone(registry)) return;
+  const preferences = yield* settings.getSettings;
+  if (!preferences.switchAccountsAtUsageLimits) return;
+  const now = yield* DateTime.now;
+  const nowMs = DateTime.toEpochMillis(now);
+  const [thread] = yield* projections.getLimitRecoveryCandidates({
+    threadId,
+    now,
+    autoResume: false,
+    snooze: false,
+    switchAccounts: true,
+  });
+  if (thread?.latestRunId !== sourceRunId || !limitSwitchEligible(thread, preferences, nowMs))
+    return;
+  const providers = yield* registry.value.getProviders;
+  const instanceId = resolveProviderInstanceAlias(preferences, thread.modelSelection.instanceId);
+  const provider = providers.find((entry) => entry.instanceId === instanceId);
+  const accounts =
+    provider?.accounts?.supported === true && Option.isSome(instances)
+      ? (yield* instances.value.getInstance(instanceId))?.accounts
+      : undefined;
+  const command = accounts
+    ? (yield* accounts.switchForLimit({
+        failedAt: DateTime.formatIso(thread.latestRunCompletedAt ?? thread.updatedAt),
+        startedAt:
+          thread.latestRunStartedAt === null ? null : DateTime.formatIso(thread.latestRunStartedAt),
+        windowId: null,
+        windowLabel: null,
+        resetAt: thread.usageLimitResetAt ?? null,
+        modelsInUse: [thread.modelSelection.model],
+      }))
+      ? accountSwitchCommand(thread)
+      : null
+    : limitSwitchCommand(thread, providers, preferences, nowMs);
+  if (command !== null) yield* threads.dispatch(command);
+});
+
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const registry = yield* ProviderRegistry.ProviderRegistry;
-  const instances = yield* Effect.serviceOption(ProviderInstanceRegistry.ProviderInstanceRegistry);
-  // A provider that switches accounts in one folder (Claude) decides the switch itself.
-  const accountSwitch = Effect.fn("UsageLimitRecoveryWorker.accountSwitch")(function* (
-    thread: ProjectionStore.ProjectionLimitSwitchCandidate,
-    providers: ReadonlyArray<ServerProvider>,
-    preferences: ServerSettingsValue,
-    nowMs: number,
-  ) {
-    // A thread of a folded account instance runs on the instance its id now names.
-    const instanceId = resolveProviderInstanceAlias(preferences, thread.modelSelection.instanceId);
-    if (
-      Option.isNone(instances) ||
-      providers.find((provider) => provider.instanceId === instanceId)?.accounts?.supported !==
-        true ||
-      !limitSwitchEligible(thread, preferences, nowMs)
-    ) {
-      return undefined;
-    }
-    const accounts = (yield* instances.value.getInstance(instanceId))?.accounts;
-    if (!accounts) return undefined;
-    const names = yield* accounts.switchForLimit({
-      failedAt: DateTime.formatIso(thread.latestRunCompletedAt ?? thread.updatedAt),
-      startedAt:
-        thread.latestRunStartedAt === null ? null : DateTime.formatIso(thread.latestRunStartedAt),
-      windowId: null,
-      windowLabel: null,
-      resetAt: thread.usageLimitResetAt ?? null,
-      modelsInUse: [thread.modelSelection.model],
-    });
-    return names ? (accountSwitchCommand(thread, names) ?? undefined) : null;
-  });
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -243,8 +254,6 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
-  // Fresh usage readings can free an account for a thread that is waiting on its reset.
-  yield* forkParked(Stream.runForEach(registry.streamChanges, () => due.invalidate));
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -255,21 +264,23 @@ const makeSweep = Effect.gen(function* () {
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
-      switchAccounts: preferences.switchAccountsAtUsageLimits,
     });
-    const providers = candidates.length === 0 ? [] : yield* registry.getProviders;
     let acted = false;
     for (const thread of candidates) {
-      const switched = yield* accountSwitch(thread, providers, preferences, nowMs);
-      const command =
-        switched ??
-        (switched === null ? null : limitSwitchCommand(thread, providers, preferences, nowMs)) ??
-        limitRecoveryCommand(
-          thread,
-          preferences.autoResumeLimitedThreads,
-          nowMs,
-          preferences.snoozeLimitedThreads,
-        );
+      if (
+        thread.latestRunId !== null &&
+        (yield* orchestrator.runContinuationPending({ id: thread.latestRunId, status: "failed" }))
+      ) {
+        // Recheck on the next tick if the switch is declined without a run event.
+        acted = true;
+        continue;
+      }
+      const command = limitRecoveryCommand(
+        thread,
+        preferences.autoResumeLimitedThreads,
+        nowMs,
+        preferences.snoozeLimitedThreads,
+      );
       if (command === null) continue;
       acted = true;
       yield* Effect.gen(function* () {

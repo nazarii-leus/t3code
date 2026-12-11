@@ -163,16 +163,29 @@ function makeWindow(
   };
 }
 
+export function claudeRateLimitBlocks(info: SDKRateLimitInfo): boolean {
+  return (
+    info.status === "rejected" &&
+    info.overageStatus !== "allowed" &&
+    info.overageStatus !== "allowed_warning" &&
+    info.isUsingOverage !== true &&
+    info.overageInUse !== true
+  );
+}
+
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
   const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
-  }
-  const usedPercent = info.utilization * 100;
+  if (!type) return undefined;
+  const usedPercent = claudeRateLimitBlocks(info)
+    ? 100
+    : typeof info.utilization === "number"
+      ? info.utilization * 100
+      : undefined;
+  if (usedPercent === undefined) return undefined;
   const resetsAt = isoFromEpochSeconds(info.resetsAt);
   if (type in WINDOWS) {
     return { windows: [makeWindow(type, usedPercent, resetsAt)] };

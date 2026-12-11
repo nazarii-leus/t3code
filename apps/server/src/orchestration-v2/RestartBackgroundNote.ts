@@ -446,10 +446,15 @@ export function continuationStartRetryDelayMs(
 export function latestRestartContinuation(
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
+  options?: { readonly includeUsageLimit?: true },
 ): OrchestrationV2Run {
   let current = run;
   for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    const next =
+      runs.find((candidate) => candidate.restartContinuationOfRunId === current.id) ??
+      (options?.includeUsageLimit === true
+        ? runs.find((candidate) => candidate.usageLimitContinuationOfRunId === current.id)
+        : undefined);
     if (next === undefined) break;
     current = next;
   }

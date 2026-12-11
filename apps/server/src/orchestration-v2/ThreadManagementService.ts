@@ -39,7 +39,6 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
-  resolveProviderInstanceAlias,
   RunId,
   type ScheduledTaskId,
   ThreadId,
@@ -49,7 +48,7 @@ import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentPro
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
-import { exhaustedUsageWindow, resolveLimitSwitchForNewTurn } from "@t3tools/shared/usageLimits";
+import { resolveLimitSwitchForNewTurn } from "@t3tools/shared/usageLimits";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -81,7 +80,6 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
@@ -663,9 +661,6 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   // Optional so the many narrow test layers of this service need no registry; the server has one.
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
-  const providerInstances = yield* Effect.serviceOption(
-    ProviderInstanceRegistry.ProviderInstanceRegistry,
-  );
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
 
@@ -894,31 +889,14 @@ const make = Effect.gen(function* () {
     const selection = command.modelSelection ?? thread.modelSelection;
     const providers = yield* providerRegistry.value.getProviders;
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    // A thread of a folded account instance runs on the instance its id now names.
-    const instanceId = resolveProviderInstanceAlias(settings, selection.instanceId);
-    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
-    // A provider that switches accounts in one folder (Claude) moves its login, not the thread.
-    if (provider?.accounts?.supported === true) {
-      const exhausted = exhaustedUsageWindow(provider, nowMs, selection.model);
-      const accounts = Option.isSome(providerInstances)
-        ? (yield* providerInstances.value.getInstance(instanceId))?.accounts
-        : undefined;
-      if (exhausted && accounts) {
-        const names = yield* accounts.switchForLimit({
-          // The reading's time: a switch made since (another turn waited for it) is then seen.
-          failedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
-          windowId: exhausted.id,
-          windowLabel: exhausted.label,
-          resetAt: exhausted.resetsAt ?? null,
-          modelsInUse: [selection.model],
-        });
-        yield* Effect.logInfo("orchestration-v2.limit-switch.account", {
-          threadId: command.threadId,
-          switched: names !== undefined,
-        });
-      }
+    // A same-instance account is picked at provider start, including for turns that were queued.
+    if (
+      providers.some(
+        (provider) =>
+          provider.instanceId === selection.instanceId && provider.accounts?.supported === true,
+      )
+    )
       return command;
-    }
     const switched = resolveLimitSwitchForNewTurn({
       selection,
       providers,
@@ -1219,7 +1197,7 @@ const make = Effect.gen(function* () {
       getProjectThreadRecords(
         input,
         ["runs"],
-        runIds === undefined ? undefined : { runIds, includeRestartContinuations: true },
+        runIds === undefined ? undefined : { runIds, includeRunContinuations: true },
       ).pipe(Effect.map(({ runs }) => runs));
     // Send now cancels a queued run and moves its message into the running turn, which then
     // answers for it.
@@ -1253,8 +1231,7 @@ const make = Effect.gen(function* () {
     if (selectedRun === undefined) {
       return { threadId: input.threadId, run: null, timedOut: false };
     }
-    // A restart cuts a run and continues it as a new run. Follow that chain,
-    // so a cut run is not the answer while its continuation is pending.
+    // Follow runs continued after a restart or usage limit until the work they were asked for ends.
     // Runs per matching event and is already covered by the waitForThread span.
     let targetRunId = selectedRun.id;
     // Work counts from the run that answers, so sends queued after it are left out.
@@ -1276,9 +1253,9 @@ const make = Effect.gen(function* () {
             : found;
       if (current.id === steeredIntoRunId) anchorRun = current;
       targetRunId = current.id;
-      const run = latestRestartContinuation(runs, current);
+      const run = latestRestartContinuation(runs, current, { includeUsageLimit: true });
       const pending =
-        isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
+        isTerminalRunStatus(run.status) && (yield* orchestrator.runContinuationPending(run));
       const owesOutput =
         input.untilOutput === true &&
         run.status === "completed" &&
@@ -1313,20 +1290,22 @@ const make = Effect.gen(function* () {
       if (input.runId !== undefined) {
         const runsById = new Map(all.runs.map((run) => [run.id, run]));
         const continued = new Set<RunId>();
-        for (
-          let ancestor = anchorRun.restartContinuationOfRunId;
-          ancestor !== undefined && !continued.has(ancestor);
-          ancestor = runsById.get(ancestor)?.restartContinuationOfRunId
-        ) {
+        let source: OrchestrationV2Run | undefined = anchorRun;
+        while (source !== undefined) {
+          const ancestor: RunId | undefined =
+            source.restartContinuationOfRunId ?? source.usageLimitContinuationOfRunId;
+          if (ancestor === undefined || continued.has(ancestor)) break;
           continued.add(ancestor);
+          source = runsById.get(ancestor);
         }
         for (const run of all.runs) {
           if (run.ordinal < anchorRun.ordinal && !continued.has(run.id)) dropped.add(run.id);
         }
       }
       for (const run of laterRuns) {
-        if (run.restartContinuationOfRunId !== undefined) {
-          if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
+        const source = run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
+        if (source !== undefined) {
+          if (dropped.has(source)) dropped.add(run.id);
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
@@ -1372,7 +1351,7 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(loadError))
           : (yield* Effect.forEach(
               records.runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
-              orchestrator.restartContinuationPending,
+              orchestrator.runContinuationPending,
             )).includes(true);
       return pending ? undefined : resultRun;
     });
@@ -1396,48 +1375,55 @@ const make = Effect.gen(function* () {
       timedOut: !current.settled,
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
-    const initial = yield* evaluate(runs);
+    const refresh = readRuns.pipe(Effect.flatMap(evaluate));
+    const refreshFailure = (current: Effect.Success<ReturnType<typeof evaluate>>) =>
+      current.settled && current.run.status === "failed" ? refresh : Effect.succeed(current);
+    const initial = yield* evaluate(runs).pipe(Effect.flatMap(refreshFailure));
     if (initial.settled) return settledResult(initial);
 
-    // A declined continuation records no event, so its effect settling wakes
-    // the wait too.
-    const wait = Stream.merge(
-      Stream.mergeAll(
-        (
-          [
-            "run.updated",
-            "thread.deleted",
-            ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
-            // What delegated work reads besides runs: tasks and their
-            // deliveries, and a provider thread's background tasks.
-            ...(untilDelegatedWorkSettled
-              ? (["subagent.updated", "provider-thread.updated"] as const)
-              : []),
-          ] as const
-        ).map((eventType) =>
-          orchestrator.streamStoredEventsFrom({
-            threadId: input.threadId,
-            afterSequence,
-            eventType,
-          }),
-        ),
-        { concurrency: "unbounded" },
-      ).pipe(
-        Stream.mapError(loadError),
-        Stream.filter(
-          (stored) =>
-            untilDelegatedWorkSettled ||
-            stored.event.type !== "run.updated" ||
-            stored.event.payload.id === targetRunId ||
-            (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
-            stored.event.payload.restartContinuationOfRunId !== undefined,
-        ),
+    const changes = Stream.mergeAll(
+      (
+        [
+          "run.updated",
+          "thread.deleted",
+          ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
+          // What delegated work reads besides runs: tasks and their deliveries, and background tasks.
+          ...(untilDelegatedWorkSettled
+            ? (["subagent.updated", "provider-thread.updated"] as const)
+            : []),
+        ] as const
+      ).map((eventType) =>
+        orchestrator.streamStoredEventsFrom({
+          threadId: input.threadId,
+          afterSequence,
+          eventType,
+        }),
       ),
-      initial.pending
-        ? Stream.fromEffect(orchestrator.awaitRestartContinuation(initial.run))
-        : Stream.empty,
+      { concurrency: "unbounded" },
     ).pipe(
-      Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
+      Stream.mapError(loadError),
+      Stream.filter(
+        (stored) =>
+          untilDelegatedWorkSettled ||
+          stored.event.type !== "run.updated" ||
+          stored.event.payload.id === targetRunId ||
+          (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
+          stored.event.payload.restartContinuationOfRunId !== undefined ||
+          stored.event.payload.usageLimitContinuationOfRunId !== undefined,
+      ),
+      Stream.mapEffect(() => refresh.pipe(Effect.flatMap(refreshFailure))),
+    );
+    // An effect can decide against a continuation without writing another run event.
+    const wait = Stream.concat(Stream.make(initial), changes).pipe(
+      Stream.flatMap(
+        (current) =>
+          current.pending
+            ? Stream.fromEffect(
+                orchestrator.awaitRunContinuation(current.run).pipe(Effect.andThen(refresh)),
+              )
+            : Stream.make(current),
+        { concurrency: "unbounded" },
+      ),
       Stream.filter((current) => current.settled),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),

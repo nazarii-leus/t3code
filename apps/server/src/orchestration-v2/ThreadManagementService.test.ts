@@ -447,7 +447,7 @@ it.effect.each([
   }).pipe(Effect.provide(layerTest));
 });
 
-it.effect("waitForThread follows a restart continuation instead of the cut run", () =>
+it.effect("waitForThread follows a run continued after restart or an account switch", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
@@ -489,7 +489,10 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
       },
     });
     const putRun = (
-      run: Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "restartContinuationOfRunId">,
+      run: Pick<
+        OrchestrationV2Run,
+        "id" | "ordinal" | "status" | "restartContinuationOfRunId" | "usageLimitContinuationOfRunId"
+      >,
       type: "run.created" | "run.updated" = "run.created",
     ) =>
       store.apply({
@@ -541,8 +544,8 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: (run) => Effect.succeed(pending && run.id === runId),
-          awaitRestartContinuation: () => Effect.never,
+          runContinuationPending: (run) => Effect.succeed(pending && run.id === runId),
+          awaitRunContinuation: () => Effect.never,
           streamStoredEventsFrom: (input) =>
             input?.eventType === "run.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -625,6 +628,26 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
     expect(planDetails).toMatch(
       /SEARCH continuation USING INDEX orchestration_v2_projection_runs_restart_continuation_idx \(thread_id=\? AND <expr>=\?\)/,
     );
+    const failedRunId = RunId.make("run:wait-account-switch:failed");
+    const switchedRunId = RunId.make("run:wait-account-switch:continued");
+    yield* putRun({ id: failedRunId, ordinal: historySize + 4, status: "failed" });
+    yield* putRun({
+      id: switchedRunId,
+      ordinal: historySize + 5,
+      usageLimitContinuationOfRunId: failedRunId,
+      status: "completed",
+    });
+    const switched = yield* service.waitForThread({
+      projectId,
+      threadId,
+      runId: failedRunId,
+      timeoutMs: 1,
+    });
+    expect(switched).toMatchObject({
+      timedOut: false,
+      run: { id: switchedRunId, status: "completed" },
+    });
+    expect(yield* Queue.take(reads)).toBe(2);
   }).pipe(
     Effect.provide(
       ProjectionStore.layer.pipe(
@@ -662,7 +685,7 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: () => Effect.succeed(false),
+          runContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
@@ -752,7 +775,7 @@ it.effect("a run's delegated work does not include a message queued behind it", 
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: () => Effect.succeed(false),
+          runContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
@@ -836,7 +859,7 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: (pendingRun) =>
+          runContinuationPending: (pendingRun) =>
             Effect.sync(() => pendingRun.id === monitorRunId && monitorContinuationPending),
           streamStoredEventsFrom: () => Stream.never,
           getThreadRecords: () =>
@@ -913,7 +936,7 @@ it.effect("a run's delegated work follows its task results into later runs, not 
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: () => Effect.succeed(false),
+          runContinuationPending: () => Effect.succeed(false),
           delegatedTaskResultPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
@@ -996,7 +1019,7 @@ it.effect(
         Layer.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
             getThreadEventSequence: () => Effect.succeed(0),
-            restartContinuationPending: () => Effect.succeed(false),
+            runContinuationPending: () => Effect.succeed(false),
             streamStoredEventsFrom: (input) =>
               input?.eventType === "run.output-submitted"
                 ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -1234,7 +1257,7 @@ it.effect.each([
               if (followUp === "replayed-notification" && sequenceReads++ === 2) sequence = 1;
               return sequence;
             }),
-          restartContinuationPending: () => Effect.succeed(false),
+          runContinuationPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.throughSequence !== undefined
               ? Stream.empty
@@ -1357,7 +1380,7 @@ it.effect.each(["steer"] as const)(
         Layer.provide(
           Layer.mock(Orchestrator.OrchestratorV2)({
             getThreadEventSequence: () => Effect.succeed(0),
-            restartContinuationPending: () => Effect.succeed(false),
+            runContinuationPending: () => Effect.succeed(false),
             streamStoredEventsFrom: () => Stream.empty,
             getThreadRecords: () =>
               Effect.succeed({

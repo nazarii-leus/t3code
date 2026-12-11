@@ -23,6 +23,7 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { derive } from "./IdAllocator.ts";
+import { usageLimitResetMessage } from "./failure.ts";
 import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -369,9 +370,11 @@ function resultOfRun(
   const report = message?.text ?? turnItem?.text;
   const text =
     (failure?.type === "error"
-      ? reportBeforeFailure === undefined
-        ? failure.failure.message
-        : `${failure.failure.message}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
+      ? failure.failure.class === "usage_limit" && failure.nodeId === run.rootNodeId
+        ? `The child task stopped at a usage limit. ${usageLimitResetMessage(failure.failure.resetAt)}`
+        : reportBeforeFailure === undefined
+          ? failure.failure.message
+          : `${failure.failure.message}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
       : undefined) ??
     withStopNotice(
       projection,

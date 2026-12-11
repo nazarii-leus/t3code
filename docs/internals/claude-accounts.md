@@ -54,8 +54,8 @@ account. A new account becomes active only when no account is.
 
 `switchForLimit` picks the next account for automatic switching
 ([`pickAccountSwitchTarget`](../../apps/server/src/provider/claudeAccounts/ClaudeAccounts.ts)):
-an account that is ready, included in automatic switching, not marked limited, with no window
-used up, and offering every model in use; among them, the soonest weekly reset first. More than
+an account that is ready, included in automatic switching, not marked limited, with room in the windows
+that apply, and offering every model in use; among them, the soonest weekly reset first. More than
 five automatic switches in an hour pause automatic switching for the hour. An account is included
 when its index entry has `autoSwitch`; the per-account switch in the Accounts section sets it, and
 an account migrated from a separate provider takes that provider's `enabled`.
@@ -70,14 +70,12 @@ as `limitedUntil`, from the same rule the picker uses.
 
 ## Usage limits and continuing threads
 
-When a Claude run fails on a usage limit,
-[`ThreadManagementService`](../../apps/server/src/orchestration-v2/ThreadManagementService.ts) asks
-the accounts service to switch before a new turn starts, and the
-[`UsageLimitRecoveryWorker`](../../apps/server/src/orchestration-v2/UsageLimitRecoveryWorker.ts)
-continues stopped threads on the same instance. The continuation command carries
-`usageLimitSwitchedAccount`, so the orchestrator does not hold it for the old account's reset. The
-account a failed run used is derived from the switch history at the failure time; runs carry no
-account field.
+[`ProviderTurnStartService`](../../apps/server/src/orchestration-v2/ProviderTurnStartService.ts) checks
+the active account's known usage before a Claude prompt starts, including turns released from the
+queue. A mid-turn usage-limit failure commits the failed run and its account-switch effect together.
+A requester gets the continuation's result when a switch succeeds, or the usage-limit stop and reset
+time when T3 cannot continue. The account a failed run used is inferred from switch history and usage
+readings because runs carry no account field.
 
 ## Migration from account folders
 

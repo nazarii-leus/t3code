@@ -50,6 +50,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -431,6 +433,10 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const instances = yield* Effect.serviceOption(
+      ProviderInstanceRegistry.ProviderInstanceRegistry,
+    );
+    const settings = yield* ServerSettings.ServerSettingsService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const answerBack = yield* makeAnswerBackCheck;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -1264,6 +1270,28 @@ export const layer: Layer.Layer<
         checkpointScope,
         sourceOrdinalWithinScope,
       });
+      // Same-instance accounts can change after a turn is queued, while its model stays fixed.
+      if (
+        Option.isSome(instances) &&
+        (yield* settings.getSettings.pipe(Effect.orDie)).switchAccountsAtUsageLimits
+      ) {
+        const { instanceId, model } = run.modelSelection;
+        const instance = yield* instances.value.getInstance(instanceId);
+        if (instance?.accounts) {
+          const provider = yield* instance.snapshot.getSnapshot;
+          const now = yield* DateTime.now;
+          const exhausted = exhaustedUsageWindow(provider, DateTime.toEpochMillis(now), model);
+          if (exhausted) {
+            yield* instance.accounts.switchForLimit({
+              failedAt: provider.usageLimits?.checkedAt ?? DateTime.formatIso(now),
+              windowId: exhausted.id,
+              windowLabel: exhausted.label,
+              resetAt: exhausted.resetsAt ?? null,
+              modelsInUse: [model],
+            });
+          }
+        }
+      }
       const brokenNativeThread = providerThread.status === "error";
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =

@@ -462,3 +462,9 @@ export function makeProviderRetryTurnItem(input: {
     retry: input.retry,
   };
 }
+
+export function usageLimitResetMessage(resetAt: string | null | undefined): string {
+  return resetAt == null
+    ? "The provider did not report a reset time."
+    : `The provider reported a reset time of ${resetAt}.`;
+}

@@ -303,6 +303,8 @@ export function layerWithRegistry<Error>(
       ServerSettings.ServerSettingsService,
       ServerSettingsError
     >;
+    readonly switchAccountsAtUsageLimits?: boolean;
+    readonly additionalProviderInstances?: import("@t3tools/contracts").ServerSettings["providerInstances"];
     /** Lets a test hold a projection read open to order concurrent dispatches. */
     readonly wrapProjectionStore?: (
       store: ProjectionStore.ProjectionStoreV2Shape,
@@ -365,6 +367,12 @@ export function layerWithRegistry<Error>(
         ServerSettings.layerTest(
           {
             responseStreamingMode: "turn",
+            ...(options.additionalProviderInstances === undefined
+              ? {}
+              : { providerInstances: options.additionalProviderInstances }),
+            ...(options.switchAccountsAtUsageLimits === undefined
+              ? {}
+              : { switchAccountsAtUsageLimits: options.switchAccountsAtUsageLimits }),
             ...(options.continueThreadsAfterServerUpdate === undefined
               ? {}
               : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
@@ -405,12 +413,13 @@ export function layerWithRegistry<Error>(
   const layerCommandReceiptStoreProvided = CommandReceiptStore.layer.pipe(
     Layer.provide(layerDatabase),
   );
+  const layerProviderInstances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(
+    options.providerInstances ?? { getInstance: () => Effect.undefined },
+  );
   const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(
-          options.providerInstances ?? { getInstance: () => Effect.undefined },
-        ),
+        layerProviderInstances,
         layerStores,
         layerEventSinkProvided,
         IdAllocator.layer,
@@ -508,6 +517,7 @@ export function layerWithRegistry<Error>(
         layerRuntime,
         layerServerConfig,
         layerServerSettings,
+        layerProviderInstances,
         Layer.mock(ThreadWorktreeRestore)({
           markSetupPending: () => Effect.void,
           pendingSetup: () => Effect.undefined,
@@ -622,6 +632,7 @@ export function layerWithRegistry<Error>(
         layerProviderTurnStartServiceProvided,
         layerRuntimeRequestServiceProvided,
         layerThreadTitleRegenerationTest,
+        layerProviderInstances,
         layerServerSettings,
         layerThreadManagementProvided,
         layerStores,

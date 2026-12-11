@@ -501,7 +501,7 @@ export interface ProjectionRecordFilter {
   /** Stop keeps the live queue, latest runs, and older runs with work it still owns. */
   readonly stopRunIds?: ReadonlyArray<RunId>;
   /** For each run in `runIds`, follows its earliest restart continuation at each hop. */
-  readonly includeRestartContinuations?: true;
+  readonly includeRunContinuations?: true;
   /** Keeps only the run referenced by this message's current `run_id`. */
   readonly runForMessageId?: MessageId;
   /** Keeps only the earliest `user_message` turn item for this message, in ordinal then ID order. */
@@ -842,6 +842,7 @@ export interface ProjectionStoreV2Shape {
     readonly snooze: boolean;
     /** Also limited threads already armed or left waiting, while their reset is ahead. */
     readonly switchAccounts?: boolean;
+    readonly threadId?: ThreadId;
   }) => Effect.Effect<ReadonlyArray<ProjectionLimitSwitchCandidate>, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
@@ -4524,13 +4525,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT run_id FROM orchestration_v2_projection_runs
           WHERE +thread_id = ${threadId} AND run_id IN (${knownIds})
           UNION
-          SELECT (
-            SELECT continuation.run_id
-            FROM orchestration_v2_projection_runs AS continuation
-              INDEXED BY orchestration_v2_projection_runs_restart_continuation_idx
-            WHERE continuation.thread_id = ${threadId} AND json_valid(continuation.payload_json)
-              AND json_extract(continuation.payload_json, '$.restartContinuationOfRunId') = +run_chain.run_id
-            ORDER BY continuation.ordinal ASC LIMIT 1
+          SELECT COALESCE(
+            (
+              SELECT continuation.run_id
+              FROM orchestration_v2_projection_runs AS continuation
+                INDEXED BY orchestration_v2_projection_runs_restart_continuation_idx
+              WHERE continuation.thread_id = ${threadId} AND json_valid(continuation.payload_json)
+                AND json_extract(continuation.payload_json, '$.restartContinuationOfRunId') = +run_chain.run_id
+              ORDER BY continuation.ordinal ASC LIMIT 1
+            ),
+            (
+              SELECT continuation.run_id
+              FROM orchestration_v2_projection_runs AS source
+              CROSS JOIN orchestration_v2_projection_runs AS continuation
+                INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+              WHERE source.run_id = +run_chain.run_id AND source.status = 'failed'
+                AND continuation.thread_id = source.thread_id AND continuation.ordinal > source.ordinal
+                AND json_extract(continuation.payload_json, '$.usageLimitContinuationOfRunId') = +run_chain.run_id
+              ORDER BY continuation.ordinal ASC LIMIT 1
+            )
           ) FROM run_chain WHERE run_chain.run_id IS NOT NULL
         )
         SELECT run_id FROM run_chain WHERE run_id IS NOT NULL
@@ -5060,7 +5073,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     OR run_id IN (SELECT value FROM json_each(${recentRunIds}))
                   )`
               }
-              ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
+              ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRunContinuations)}
               ${
                 filter?.runForMessageId === undefined
                   ? sql``
@@ -6170,6 +6183,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
           WHERE t.deleted_at IS NULL
+            ${options.threadId === undefined ? sql`` : sql`AND t.thread_id = ${options.threadId}`}
             -- The sweep runs every scheduler tick. Without this list the latest-run
             -- lookup above sorts every run of every thread, tens of milliseconds
             -- for one long thread; only threads with a usage-limit failure qualify.

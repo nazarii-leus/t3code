@@ -144,10 +144,17 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     : {};
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
 
-const exhaustedWindow = (limits: ServerProviderUsageLimits | null | undefined, now: number) =>
+const exhaustedWindow = (
+  limits: ServerProviderUsageLimits | null | undefined,
+  now: number,
+  models: ReadonlyArray<string> = [],
+) =>
   (limits?.windows ?? []).find(
     (window) =>
       window.usedPercent >= 100 &&
+      (window.modelIds === undefined ||
+        models.length === 0 ||
+        models.some((model) => window.modelIds?.includes(model))) &&
       (window.resetsAt === undefined || Date.parse(window.resetsAt) > now),
   );
 
@@ -202,7 +209,7 @@ export const pickAccountSwitchTarget = (input: {
         if (account.active || !account.autoSwitch || account.state !== "ready") return false;
         if (!account.usageLimits || account.usageLimits.windows.length === 0) return false;
         if (limitInForce(input.limitedUntil[account.id], input.now)) return false;
-        if (exhaustedWindow(account.usageLimits, input.now)) return false;
+        if (exhaustedWindow(account.usageLimits, input.now, input.modelsInUse)) return false;
         const models = account.models;
         return !models || input.modelsInUse.every((model) => models.includes(model));
       })

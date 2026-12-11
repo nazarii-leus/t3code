@@ -151,3 +151,19 @@ describe("claudeRateLimitEventToUpdate", () => {
     });
   });
 });
+
+describe("rejected usage windows", () => {
+  it("reports a typed rejection without utilization as a full window", () => {
+    const info = {
+      status: "rejected",
+      rateLimitType: "seven_day",
+      resetsAt: 1_784_000_000,
+    } as const;
+    expect(claudeRateLimitEventToUpdate(info, noNames)?.windows).toEqual([
+      expect.objectContaining({ id: "seven_day", usedPercent: 100 }),
+    ]);
+    expect(
+      claudeRateLimitEventToUpdate({ ...info, overageStatus: "allowed" }, noNames),
+    ).toBeUndefined();
+  });
+});

@@ -62,7 +62,7 @@ Then choose **Configure manually** when you add the Claude provider and set its 
 ## Steering, usage limits, and tasks
 
 - **Steering**: Steered messages wait until Claude finishes its active tool calls, then enter the same turn (or queue for the next turn if Claude exits or drops them).
-- **Usage limits**: Mid-turn limit hits display the window and reset time; Claude holds the turn until reset, or you can stop and resume later. With **Switch accounts at usage limits** on, the thread continues on the next account with usage left instead.
+- **Usage limits**. If Claude stops a turn at a usage limit, the thread shows the limit and its reset time when Claude reports it. With **Switch accounts at usage limits** on, T3 Code tries to continue the turn on an eligible account with usage left.
 - **Task lists**: Add `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the instance's **Environment → Variables** to show Claude's task list progress in web and desktop threads.
 - **Auto mode**: Uses Claude Code's native auto mode (disabled if `disableAutoMode` is set in Claude's managed, user, or project settings). See [Permission modes](./permission-modes.md).
 

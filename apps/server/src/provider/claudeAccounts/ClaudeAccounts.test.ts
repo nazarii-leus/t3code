@@ -131,6 +131,8 @@ describe("pickAccountSwitchTarget", () => {
       },
     ]);
     expect(pick([fableOut])).toBeUndefined();
+    expect(pick([fableOut], { modelsInUse: ["claude-fable-5-2"] })).toBeUndefined();
+    expect(pick([fableOut], { modelsInUse: ["claude-sonnet-5-5"] })).toBe("fable-out");
   });
 });
 
@@ -274,7 +276,7 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           expect(yield* t.folderToken).toBe("rt-b");
           const after = yield* t.accounts.snapshot;
           expect(after.history[0]?.reason).toBe("usage_limit");
-          // The same failure seen again (another thread, the sweep): the thread continues on B.
+          // Another thread can report the same limit after T3 has switched to B.
           const second = yield* t.accounts.switchForLimit(input);
           expect(second).toEqual(first);
           expect(yield* t.folderToken).toBe("rt-b");

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,6 +24,7 @@ type Run = {
   userMessageId: string;
   startedAt?: string | null;
   restartContinuationOfRunId?: string;
+  usageLimitContinuationOfRunId?: string;
   queueHeld?: boolean;
 };
 type Message = {
@@ -88,6 +90,7 @@ const harness = (
     /** Runs whose restart continuation is not decided yet, and what deciding it does. */
     pending?: Set<string>;
     decide?: () => void;
+    awaitDecision?: Effect.Effect<void>;
     /** The continuation stays undecided for as long as this server runs. */
     undecided?: boolean;
     events?: ReadonlyArray<{ sequence: number; id: string; status: string }>;
@@ -96,6 +99,7 @@ const harness = (
     failures?: number;
     /** The thread's tags, a sub-session of `lead` unless given. */
     tags?: ReadonlyArray<string>;
+    turnItems?: ReadonlyArray<unknown>;
   } = {},
 ) => {
   const dispatched: Array<Record<string, unknown>> = [];
@@ -119,15 +123,16 @@ const harness = (
     Layer.provide(
       Layer.mock(Orchestrator.OrchestratorV2)({
         streamDomainEvents: Stream.empty,
-        restartContinuationPending: (candidate) =>
+        runContinuationPending: (candidate) =>
           Effect.sync(() => options.pending?.has(candidate.id) === true),
-        awaitRestartContinuation: (candidate) =>
-          options.undecided === true
+        awaitRunContinuation: (candidate) =>
+          options.awaitDecision ??
+          (options.undecided === true
             ? Effect.never
             : Effect.sync(() => {
                 options.pending?.delete(candidate.id);
                 options.decide?.();
-              }),
+              })),
         dispatch: (command) =>
           Effect.suspend(() => {
             if (failures > 0) {
@@ -172,7 +177,9 @@ const harness = (
           ),
         getThreadRecords: (threadId) =>
           Effect.succeed(
-            (threadId === "child" ? { thread, runs, messages } : { thread: lead }) as never,
+            (threadId === "child"
+              ? { thread, runs, messages, turnItems: options.turnItems ?? [] }
+              : { thread: lead }) as never,
           ),
       }),
     ),
@@ -226,6 +233,101 @@ it.effect(
         }),
       ]);
     }),
+);
+
+const usageLimit = {
+  id: "limit-error",
+  runId: "r1",
+  type: "error",
+  status: "failed",
+  nodeId: undefined,
+  ordinal: 1,
+  updatedAt: DateTime.makeUnsafe(0),
+  failure: {
+    class: "usage_limit",
+    resetAt: "2026-12-17T01:00:00.000Z",
+  },
+};
+
+it.effect("reports a stopped turn as a usage limit with the provider's reset time", () =>
+  Effect.gen(function* () {
+    const { dispatched, ended } = harness(
+      [run("r1", "failed")],
+      [fromLead("m1", "r1"), answer("r1", "The provider's limit notice.")],
+      { turnItems: [usageLimit] },
+    );
+    yield* ended("r1", "failed");
+    expect(dispatched).toEqual([
+      expect.objectContaining({
+        text: expect.stringMatching(/stopped at a usage limit.*2026-12-17T01:00:00.000Z/s),
+      }),
+    ]);
+  }),
+);
+
+it.effect("keeps a requested reply open while the account switch is being decided", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-limit-reply-" });
+    const deciding = yield* Deferred.make<void>();
+    const switched = yield* Deferred.make<void>();
+    const runs = [run("r1", "failed")];
+    const messages = [fromLead("m1", "r1")];
+    const { asked, dispatched, ended } = harness(runs, messages, {
+      tags: [],
+      stateDir,
+      turnItems: [usageLimit],
+      awaitDecision: Deferred.succeed(deciding, undefined).pipe(
+        Effect.andThen(Deferred.await(switched)),
+      ),
+    });
+    yield* asked({ messageId: "m1", sender: "lead", reply: true });
+    const handling = yield* ended("r1", "failed").pipe(Effect.forkChild);
+    yield* Effect.raceFirst(Deferred.await(deciding), Fiber.join(handling));
+    expect(dispatched).toEqual([]);
+
+    runs.push(run("r2", "running", { usageLimitContinuationOfRunId: "r1" }));
+    messages.push(fromApp("m2", "r2", "system"));
+    yield* Deferred.succeed(switched, undefined);
+    yield* Fiber.join(handling);
+    expect(dispatched).toEqual([]);
+
+    runs[1] = run("r2", "completed", { usageLimitContinuationOfRunId: "r1" });
+    messages.push(answer("r2", "Codeword HERON."));
+    yield* ended("r2", "completed");
+    yield* ended("r1", "failed");
+    expect(cards(dispatched)).toEqual([
+      ["server:child-result:child:r2", expect.stringContaining("Codeword HERON.")],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("follows a usage-limit continuation back to its requester across another run", () =>
+  Effect.gen(function* () {
+    const { dispatched, ended } = harness(
+      [
+        run("r1", "failed"),
+        run("r2", "completed"),
+        run("r3", "completed", { usageLimitContinuationOfRunId: "r1" }),
+      ],
+      [
+        fromLead("m1", "r1"),
+        fromUser("m2", "r2"),
+        fromApp("m3", "r3", "system"),
+        answer("r3", "Codeword HERON."),
+      ],
+      { turnItems: [usageLimit] },
+    );
+    yield* ended("r1", "failed");
+    expect(dispatched).toEqual([]);
+    yield* ended("r3", "completed");
+    expect(dispatched).toEqual([
+      expect.objectContaining({
+        threadId: "lead",
+        text: expect.stringContaining("Codeword HERON."),
+      }),
+    ]);
+  }),
 );
 
 it.effect("leaves the user's own turns in a child alone", () =>
