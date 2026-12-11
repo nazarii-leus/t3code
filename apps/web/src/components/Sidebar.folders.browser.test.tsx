@@ -406,6 +406,43 @@ describe("sidebar folders", () => {
     expect(show).toHaveBeenCalledTimes(1);
   });
 
+  it("aims Ctrl+Alt+C and Alt+M at the open task, not at the parent row standing in for it", async () => {
+    const { stack, show, handleNewThread } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"], pinned: true }),
+        thread(2, "Running task", {
+          tags: ["in:Team"],
+          childOf: { parent: 1, by: "mcp" },
+          live: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    using toast = vi.spyOn(toastManager, "add");
+    await using screen = await renderSidebar();
+    await vi.waitFor(() => expect(screen.container.querySelector("[aria-current]")).not.toBeNull());
+    // Focus is in the chat, on no sidebar row.
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "A delegated task cannot have child sessions" }),
+      ),
+    );
+    await userEvent.keyboard("{Alt>}m{/Alt}");
+    await vi.waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "A delegated task stays with the thread it works for" }),
+      ),
+    );
+
+    expect(handleNewThread).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+  });
+
   it("filters the tree by a counter, keeps answered rows, and shows all again on Esc", async () => {
     const { stack } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;

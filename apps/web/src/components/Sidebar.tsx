@@ -4430,15 +4430,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // A counter's filter draws rows of folded folders too, and the parents of what it lists.
         const rowThread = (key: string) =>
           listedThreadByKeyRef.current.get(key) ?? threadByKey.get(key) ?? anyThreadByKey.get(key);
+        // The open thread itself: a row standing in for it is only where its menu opens.
         const targetKey =
-          focusedKey !== undefined && rowThread(focusedKey) ? focusedKey : routeRowThreadKey;
+          focusedKey !== undefined && rowThread(focusedKey) ? focusedKey : routeThreadKey;
         const target = targetKey === null ? undefined : rowThread(targetKey);
         if (targetKey === null || target === undefined) return;
         event.preventDefault();
         event.stopPropagation();
-        const rect = document
-          .querySelector(`[data-sidebar-row="${CSS.escape(targetKey)}"]`)
-          ?.getBoundingClientRect();
+        const rowOf = (key: string | null) =>
+          key === null ? null : document.querySelector(`[data-sidebar-row="${CSS.escape(key)}"]`);
+        const rect = (rowOf(targetKey) ?? rowOf(routeRowThreadKey))?.getBoundingClientRect();
         const position = rect ? { x: rect.left + 24, y: rect.bottom } : { x: 24, y: 24 };
         if (command === "thread.newSubSession") {
           startSubSessionFor(target);
@@ -4530,6 +4531,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders,
     routeRowKey,
     routeRowThreadKey,
+    routeThreadKey,
     routeThreadRef,
     sidebarContentRef,
     threadByKey,
