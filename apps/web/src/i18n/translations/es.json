@@ -23632,6 +23632,7 @@
     "? Se detendrán los hilos en ejecución que comparten este inicio de sesión. El historial de los hilos se conserva."
   ],
   "d24ed5637f46e40e": "No se pudo cerrar sesión",
+  "430e816733b216e0": [["name"], " ya no es la cuenta activa, así que no se cerró ninguna sesión."],
   "12ed4263d9993ff2": [
     "¿Quitar ",
     ["name"],

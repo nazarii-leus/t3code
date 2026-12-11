@@ -23640,6 +23640,10 @@
     "? Isso interrompe as threads em execução que compartilham este login. O histórico das threads é mantido."
   ],
   "d24ed5637f46e40e": "Não foi possível sair",
+  "430e816733b216e0": [
+    ["name"],
+    " não é mais a conta ativa, então nenhuma conta foi desconectada."
+  ],
   "12ed4263d9993ff2": [
     "Remover ",
     ["name"],

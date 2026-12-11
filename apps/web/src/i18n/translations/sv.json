@@ -23473,6 +23473,7 @@
     "? Trådar som körs med den här inloggningen stoppas. Trådhistoriken finns kvar."
   ],
   "d24ed5637f46e40e": "Det gick inte att logga ut",
+  "430e816733b216e0": [["name"], " är inte längre det aktiva kontot, så ingen utloggning gjordes."],
   "12ed4263d9993ff2": [
     "Ta bort ",
     ["name"],

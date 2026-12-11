@@ -23743,6 +23743,10 @@
     " ? Les conversations en cours qui partagent cette connexion s’arrêtent. L’historique est conservé."
   ],
   "d24ed5637f46e40e": "Déconnexion impossible",
+  "430e816733b216e0": [
+    ["name"],
+    " n’est plus le compte actif, aucune déconnexion n’a donc eu lieu."
+  ],
   "12ed4263d9993ff2": [
     "Retirer ",
     ["name"],

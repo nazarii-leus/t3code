@@ -25266,6 +25266,7 @@
     "? This stops running threads that share this sign-in. Thread history is kept."
   ],
   "d24ed5637f46e40e": "Couldn't sign out",
+  "430e816733b216e0": [["name"], " nie jest już aktywnym kontem, więc nic nie zostało wylogowane."],
   "12ed4263d9993ff2": [
     "Remove ",
     ["name"],

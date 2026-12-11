@@ -23714,6 +23714,10 @@
     " abmelden? Laufende Threads mit dieser Anmeldung werden gestoppt. Der Thread-Verlauf bleibt erhalten."
   ],
   "d24ed5637f46e40e": "Abmelden fehlgeschlagen",
+  "430e816733b216e0": [
+    ["name"],
+    " ist nicht mehr das aktive Konto, daher wurde nichts abgemeldet."
+  ],
   "12ed4263d9993ff2": [
     ["name"],
     " aus T3 entfernen? T3 meldet das Konto auf diesem Computer ab. Threads und ihr Verlauf bleiben erhalten."

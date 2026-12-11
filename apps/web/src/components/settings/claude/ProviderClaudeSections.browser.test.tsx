@@ -22,6 +22,7 @@ const commands = vi.hoisted(() => ({
   cancel: vi.fn(),
   checkUsage: vi.fn(),
   rename: vi.fn(),
+  logout: vi.fn(),
   check: vi.fn(),
   setEnabled: vi.fn(),
   other: vi.fn(),
@@ -34,6 +35,7 @@ const state = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   copy: vi.fn(),
   openExternal: vi.fn(),
+  confirm: vi.fn(),
 }));
 
 vi.mock(import("../../../state/server"), async (original) => {
@@ -60,6 +62,7 @@ vi.mock(import("../../../state/use-atom-command"), async (original) => {
     [serverEnvironment.cancelProviderAuth, commands.cancel],
     [serverEnvironment.checkProviderAccountsUsage, commands.checkUsage],
     [serverEnvironment.renameProviderAccount, commands.rename],
+    [serverEnvironment.logoutProviderAuth, commands.logout],
     [serverEnvironment.checkProviderMcp, commands.check],
     [serverEnvironment.setProviderMcpServerEnabled, commands.setEnabled],
   ]);
@@ -86,7 +89,10 @@ vi.mock(import("../useScopedSettings"), async (original) => ({
 vi.mock(import("../../../localApi"), async (original) => ({
   ...(await original()),
   readLocalApi: (() => ({ contextMenu: { show: state.show } })) as never,
-  ensureLocalApi: (() => ({ shell: { openExternal: state.openExternal } })) as never,
+  ensureLocalApi: (() => ({
+    shell: { openExternal: state.openExternal },
+    dialogs: { confirm: state.confirm },
+  })) as never,
 }));
 vi.mock(import("../../../hooks/useCopyToClipboard"), async (original) => ({
   ...(await original()),
@@ -187,6 +193,7 @@ function setup() {
   state.show.mockReset().mockResolvedValue(null);
   state.copy.mockReset().mockResolvedValue(true);
   state.openExternal.mockReset().mockResolvedValue(undefined);
+  state.confirm.mockReset().mockResolvedValue(true);
   state.requestUse.mockReset();
   state.updateSettings.mockReset();
   state.auth = { phase: "idle", methodId: null, flowId: null };
@@ -230,6 +237,46 @@ it("right-clicking an account row offers its ⋯ items and runs the chosen one",
   await expect
     .poll(() => commands.checkUsage.mock.calls[0]?.[0])
     .toEqual({ environmentId, input: { instanceId, accountId: "b" } });
+});
+
+it("signs out only when the account asked about is still the active one", async () => {
+  const section = (list: ProviderAccount[]) => (
+    <ProviderAccountsSection
+      environmentId={environmentId}
+      environmentLabel="This computer"
+      instanceId={instanceId}
+      provider={provider(list)}
+      readOnly={false}
+    />
+  );
+  await using screen = await accounts([account({ id: "a", name: "Personal", active: true })]);
+  const add = vi.spyOn(toastManager, "add");
+  try {
+    state.show.mockResolvedValue("sign-out");
+    await userEvent.click(screen.getByText("Personal", { exact: true }), { button: "right" });
+    await expect
+      .poll(() => commands.logout.mock.calls)
+      .toEqual([[{ environmentId, input: { instanceId } }]]);
+
+    let answer!: (confirmed: boolean) => void;
+    state.confirm.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));
+    await userEvent.click(screen.getByText("Personal", { exact: true }), { button: "right" });
+    await expect.poll(() => state.confirm.mock.calls.length).toBe(2);
+    await screen.rerender(
+      section([
+        account({ id: "a", name: "Personal" }),
+        account({ id: "b", name: "Team", email: "b@example.com", active: true }),
+      ]),
+    );
+    await act(() => answer(true));
+
+    await expect
+      .poll(() => add.mock.calls.at(-1)?.[0])
+      .toMatchObject({ type: "error", title: "Couldn't sign out" });
+    expect(commands.logout).toHaveBeenCalledTimes(1);
+  } finally {
+    add.mockRestore();
+  }
 });
 
 it("Escape and an unchanged blur leave the rename field without renaming or closing Settings", async () => {

@@ -26,6 +26,7 @@ import { MoreVertical, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { Fragment, useState } from "react";
 
 import { useNowMinute } from "../../../hooks/useNowMinute";
+import { useStableCallback } from "../../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../../localApi";
 import { cn } from "../../../lib/utils";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -96,6 +97,10 @@ export function ProviderAccountsSection({
   const accountSwitch = useAccountSwitch();
   const requestUse = (account: ProviderAccount) =>
     accountSwitch.requestUse({ environmentId, provider, account });
+  // Read after a question was answered: another client or a switch may have changed the account.
+  const isActive = useStableCallback((accountId: string) =>
+    provider.accounts!.accounts.some((candidate) => candidate.id === accountId && candidate.active),
+  );
   const switchEnabled = useScopedSettings((settings) => settings.switchAccountsAtUsageLimits);
   const updateSettings = useUpdateScopedSettings();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -146,11 +151,20 @@ export function ProviderAccountsSection({
           gt`Sign out of Claude on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`,
           { variant: "destructive" },
         );
-        if (confirmed)
-          await outcome(
-            await logout({ environmentId, input: { instanceId } }),
-            gt`Couldn't sign out`,
-          );
+        if (!confirmed) return;
+        // Sign-out acts on the active sign-in, so it waits for the account the question was about.
+        if (!isActive(account.id)) {
+          toastManager.add({
+            type: "error",
+            title: gt`Couldn't sign out`,
+            description: gt`${{ name: account.name }} is no longer the active account, so nothing was signed out.`,
+          });
+          return;
+        }
+        await outcome(
+          await logout({ environmentId, input: { instanceId } }),
+          gt`Couldn't sign out`,
+        );
         return;
       }
       case "remove": {
