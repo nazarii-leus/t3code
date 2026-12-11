@@ -379,9 +379,9 @@ export class OrchestratorChildSessionRefusedError extends Schema.TaggedError<Orc
   override get message(): string {
     switch (this.refused) {
       case "delegated_task":
-        return "A delegated task cannot have child sessions. Start them from the thread it works for.";
+        return "A delegated task or a subagent cannot have child sessions. Start an ordinary thread instead, without a parent.";
       case "depth":
-        return `A child session here would be ${this.depth} levels deep; the limit, set in Settings, Labs, Child session depth, is ${this.maxDepth}. Forks, delegated tasks and archived threads count as levels. An ordinary thread has no such limit.`;
+        return `A child session here would be ${this.depth} levels deep, past the limit of ${this.maxDepth} set on the machine it would run on (Settings, Labs, Child session depth). Every thread it would be listed under counts, archived and deleted ones too. An ordinary thread, started without a parent, has no such limit.`;
       case "cycle":
         return "A thread cannot be a child session of itself or of a thread listed under it.";
       case "parent_change":

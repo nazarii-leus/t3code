@@ -1443,7 +1443,9 @@ it.effect("a launch the orchestrator refuses as a child session tells the agent 
       );
     expect(yield* launch({ parent: "self" })).toMatchObject({
       code: "invalid_request",
-      message: expect.stringContaining("2 levels deep; the limit, set in Settings, Labs"),
+      message: expect.stringContaining(
+        "2 levels deep, past the limit of 1 set on the machine it would run on",
+      ),
     });
     expect(launched[0]?.tags).toEqual(["parent:thread:child"]);
     expect(yield* launch({})).toMatchObject({ threadId: launched[1]?.threadId });

@@ -3117,12 +3117,12 @@ describe("OrchestratorMcpService provider resolution", () => {
             {
               tooDeep: "invalid_request",
               tooDeepMessage:
-                "A child session here would be 3 levels deep; the limit, set in Settings, Labs, Child session depth, is 2. Forks, delegated tasks and archived threads count as levels. An ordinary thread has no such limit.",
+                "A child session here would be 3 levels deep, past the limit of 2 set on the machine it would run on (Settings, Labs, Child session depth). Every thread it would be listed under counts, archived and deleted ones too. An ordinary thread, started without a parent, has no such limit.",
               retried: created,
               underTask:
-                "A delegated task cannot have child sessions. Start them from the thread it works for.",
+                "A delegated task or a subagent cannot have child sessions. Start an ordinary thread instead, without a parent.",
               underLinkedTask:
-                "A delegated task cannot have child sessions. Start them from the thread it works for.",
+                "A delegated task or a subagent cannot have child sessions. Start an ordinary thread instead, without a parent.",
             },
           );
           assert.isNull(
@@ -3170,7 +3170,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             },
             {
               repeatedTags:
-                "A delegated task cannot have child sessions. Start them from the thread it works for.",
+                "A delegated task or a subagent cannot have child sessions. Start an ordinary thread instead, without a parent.",
               ownParent:
                 "A thread cannot be a child session of itself or of a thread listed under it.",
               tagAdded: parentChange,
