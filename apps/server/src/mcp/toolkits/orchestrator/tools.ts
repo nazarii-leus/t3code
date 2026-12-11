@@ -233,7 +233,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. With `parent:'self'` each is your child session.",
+    "Create a batch of threads that share your project, branch, and worktree. Requires an active run in the calling thread on this environment. Use `t3_thread_launch` for one thread or to give it its own worktree. On each entry, `parent:'self'` creates your child session within the depth limit. Delegated tasks and provider subagents cannot use `parent:'self'`.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,

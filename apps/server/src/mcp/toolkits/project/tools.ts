@@ -157,7 +157,7 @@ const LaunchModelSelection = Schema.Struct({
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Create a thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); the thread goes in `folder` (or yours) and runs in that folder's project unless `projectId` is given; modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. With `parent:'self'` it is your child session (refused when you are a delegated task or subagent, or past the depth limit), in your checkout when in your project; unless `reply:false`, its final answer to `message` wakes you as a card: do not poll it. Otherwise follow it with `t3_thread_read` or `t3_thread_wait`. Mention it with its `link`.",
+    "Create a thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); the thread goes in `folder` (or yours) and runs in that folder's project unless `projectId` is given; modes cannot exceed yours. If the reply is lost, retry the same launch with the same `clientRequestId` if you supplied one. Correct invalid arguments before retrying. `parent:'self'` requires a calling thread in the destination environment and is refused for delegated tasks, provider subagents, and launches beyond the child-session depth limit. Omit `workspaceStrategy` to share your worktree if the child uses your project and the worktree still belongs to it. A child session's initial prompt from you requests a result card by default. Use `reply:false` with a nonblank `message` to decline the card. Follow a thread without a requested reply with `t3_thread_read` or `t3_thread_wait`. Mention it with its `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -175,7 +175,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     workspaceStrategy: Schema.optional(
       OrchestrationV2ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "'worktree': new checkout from `baseRef`. Honor a requested base. Otherwise, independent work uses the default branch as `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, use the local default branch. Required unpublished commits and dependent or stacked work use their local base with `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`, a project worktree. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied.",
+          "'worktree': new checkout from `baseRef`. Honor a requested base. Otherwise, independent work uses the default branch as `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, use the local default branch. Required unpublished commits and dependent or stacked work use their local base with `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`, a project worktree. 'root' uses the project checkout. Uncommitted edits are not copied.",
       }),
     ),
     message: Schema.optional(
@@ -192,7 +192,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     folder: Schema.optional(OrchestratorMcpThreadFolder),
     parent: Schema.optional(OrchestratorMcpThreadParent),
-    reply: Schema.optional(OrchestratorMcpThreadReply),
+    reply: Schema.optional(
+      OrchestratorMcpThreadReply.annotate({
+        description:
+          "Request a result card for a nonblank `message`. This setting requires a calling thread at the destination. By default an initial prompt requests a card for `parent:'self'` launches.",
+      }),
+    ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */

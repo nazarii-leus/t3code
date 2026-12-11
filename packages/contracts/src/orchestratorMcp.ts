@@ -292,7 +292,7 @@ export const OrchestratorMcpThreadReply = Schema.Boolean.annotate({
 
 export const OrchestratorMcpThreadParent = Schema.Literal("self").annotate({
   description:
-    "Make it your child session: listed under you (in your folder unless `folder` is set), its final answers to your messages come back to you, and it counts toward the user's depth limit.",
+    "Make it a child session of the calling thread in the destination environment. Requires an eligible parent within the child-session depth limit.",
 });
 
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({

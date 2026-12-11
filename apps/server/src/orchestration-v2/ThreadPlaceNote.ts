@@ -73,13 +73,13 @@ export function threadPlaceNote(input: {
   ];
   if (input.parent !== null) {
     lines.push(
-      `You are a child session of thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). Your final answer to its messages goes back to it.`,
+      `You are a child session of thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). By default, its messages request a result card when their turn ends. It can decline with reply: false.`,
     );
   }
   if (children.length > 0) {
     const shown = children.slice(0, CHILDREN_LISTED);
     lines.push(
-      `Your child sessions, whose answers to your messages come back to you: ${shown
+      `Your child sessions (your messages request result cards by default): ${shown
         .map(
           (child) =>
             `${JSON.stringify(child.title)} (${child.id}${child.waits ? ", waits for the user's answer to its question; leave it to them" : child.working ? ", working" : ""})`,
