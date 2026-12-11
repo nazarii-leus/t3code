@@ -614,7 +614,73 @@ describe("delegated children", () => {
     ]);
     expect(summarize(result)).toEqual({ folders: ["Tasks: lead(worker)"], unfiled: [] });
   });
+
+  it("builds and draws 5 000 siblings in steps linear in the rows", () => {
+    const siblings = 5_000;
+    const lead = thread("lead", 0, { tags: ["in:Tasks"] });
+    const finished = Array.from({ length: siblings }, (_, index) =>
+      delegated(`task-${index}`, 1, "lead"),
+    );
+    const tree = (threads: ReadonlyArray<TestThread>, settled: ReadonlyArray<TestThread>) =>
+      buildSidebarUserFolders({
+        threads,
+        settled,
+        layout: [],
+        classOf: (entry) => entry.cls,
+        activityOf: (entry) => entry.activeAt,
+      });
+    let built: ReturnType<typeof tree> | undefined;
+    const building = countIterationSteps(() => {
+      built = tree([lead, delegated("running", 2, "lead")], finished);
+    });
+    let rows: ReturnType<typeof flattenSidebarUserFolders<TestThread>> = [];
+    const drawing = countIterationSteps(() => {
+      rows = flattenSidebarUserFolders({
+        folders: built!.folders,
+        isCollapsed: () => false,
+        routeKey: null,
+      });
+    });
+    // Settled child sessions beside a live one leave the tree, each after the same check of it.
+    const leaving = countIterationSteps(() => {
+      tree(
+        [lead, thread("busy", 3, { tags: ["parent:held"] })],
+        [
+          thread("held", 1, { tags: ["parent:lead"] }),
+          ...Array.from({ length: siblings }, (_, index) =>
+            thread(`done-${index}`, 2, { tags: ["parent:held"] }),
+          ),
+        ],
+      );
+    });
+    // Up to about 20 per sibling; copying a parent's list for each child it gets takes thousands.
+    const counts = JSON.stringify({ building, drawing, leaving });
+    expect(Math.max(building, drawing, leaving), counts).toBeLessThan(100 * siblings);
+    expect(rows).toHaveLength(siblings + 3);
+  });
 });
+
+/**
+ * Steps of array iteration (spread, `for...of`, `new Set(array)`) made while `run` runs: copying a
+ * list or walking it again shows here.
+ */
+function countIterationSteps(run: () => void): number {
+  const arrayIterator = Object.getPrototypeOf([][Symbol.iterator]()) as {
+    next: (this: Iterator<unknown>) => IteratorResult<unknown>;
+  };
+  const next = arrayIterator.next;
+  let steps = 0;
+  arrayIterator.next = function counted() {
+    steps += 1;
+    return next.call(this);
+  };
+  try {
+    run();
+  } finally {
+    arrayIterator.next = next;
+  }
+  return steps;
+}
 
 describe("resolveAdjacentAttentionKey", () => {
   const classByKey = new Map<string, SidebarAttentionClass>([

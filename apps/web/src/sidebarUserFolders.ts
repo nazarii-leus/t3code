@@ -73,6 +73,18 @@ const threadKeyOf = (thread: Pick<SidebarFolderThread, "environmentId" | "id">) 
 const compareNames = (left: string, right: string) =>
   left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
 
+/** Threads by the key of the parent they are drawn under, in their order. */
+function groupByParent<T>(threads: ReadonlyArray<T>, parentOf: (thread: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const thread of threads) {
+    const key = parentOf(thread);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [thread]);
+    else group.push(thread);
+  }
+  return groups;
+}
+
 /** A fork or delegated child names its parent in its lineage; a fresh sub-session in a tag. */
 function effectiveParentKey(thread: SidebarFolderThread): string | null {
   const parentId = threadDrawnParentOf({ tags: thread.source.tags, lineage: thread.lineage });
@@ -358,11 +370,7 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
         ? parent
         : rootKey;
     };
-    const kids = new Map<string, T[]>();
-    for (const member of members) {
-      const parent = ownParent(member);
-      kids.set(parent, [...(kids.get(parent) ?? []), member]);
-    }
+    const kids = groupByParent(members, ownParent);
     const below = (key: string, seen = new Set([key])): T[] =>
       (kids.get(key) ?? []).flatMap((kid) => {
         const kidKey = threadKeyOf(kid);
@@ -370,8 +378,18 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
         seen.add(kidKey);
         return [kid, ...below(kidKey, seen)];
       });
-    const leaves = (key: string) =>
-      settledKeys.has(key) && below(key).every((kid) => settledKeys.has(threadKeyOf(kid)));
+    // Whether a thread and all below it are settled, worked out once per thread.
+    const settledBelow = new Map<string, boolean>();
+    const leaves = (key: string): boolean => {
+      const known = settledBelow.get(key);
+      if (known !== undefined) return known;
+      // Ends a cycle.
+      settledBelow.set(key, false);
+      const settled =
+        settledKeys.has(key) && (kids.get(key) ?? []).every((kid) => leaves(threadKeyOf(kid)));
+      settledBelow.set(key, settled);
+      return settled;
+    };
     // Its parent leaving too keeps the family whole.
     const detached = members.filter(
       (member) =>
@@ -777,11 +795,7 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
       ? parent
       : rootKey;
   };
-  const below = new Map<string, T[]>();
-  for (const child of node.children) {
-    const parent = parentIn(child);
-    below.set(parent, [...(below.get(parent) ?? []), child]);
-  }
+  const below = groupByParent(node.children, parentIn);
   const drawn = new Set<string>();
   const rowsOf = (
     thread: T,
