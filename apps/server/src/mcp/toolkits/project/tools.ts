@@ -195,7 +195,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     reply: Schema.optional(
       OrchestratorMcpThreadReply.annotate({
         description:
-          "Request a result card for a nonblank `message`. This setting requires a calling thread at the destination. By default an initial prompt requests a card for `parent:'self'` launches.",
+          "Request a result card for a nonblank `message`. Ignored without a calling thread at the destination. By default an initial prompt requests a card for `parent:'self'` launches.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
