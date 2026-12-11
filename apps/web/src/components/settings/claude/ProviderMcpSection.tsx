@@ -513,7 +513,12 @@ export function ProviderMcpSection({
           {groups.map((group) => (
             <div key={group.id}>
               <p className="px-3 pt-3 text-2xs uppercase tracking-wide text-muted-foreground sm:px-4">
-                {mcpGroupTitle(group.id, activeName, m)}
+                {mcpGroupTitle(
+                  group.id,
+                  // claude.ai connectors belong to the account they were checked under.
+                  group.servers.find((server) => server.scopeDetail)?.scopeDetail ?? activeName,
+                  m,
+                )}
               </p>
               {group.servers.map((server) => {
                 const model = mcpServerRowModel({

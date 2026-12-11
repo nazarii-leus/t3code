@@ -380,6 +380,14 @@ it("an MCP server's Cancel is off while its sign-in has no flow to cancel here",
   await expect.element(screen.getByRole("button", { name: "Cancel jira" })).toBeDisabled();
 });
 
+it("heads claude.ai connectors with the account they were checked under", async () => {
+  // Checked under Max 20x; Personal is active since a switch.
+  await using screen = await mcp([
+    server({ scope: "claudeai", scopeDetail: "Max 20x", canEdit: false, canRemove: false }),
+  ]);
+  await expect.element(screen.getByText("From claude.ai · Max 20x")).toBeInTheDocument();
+});
+
 it("says so when a copy, a cancel or the claude.ai link fails", async () => {
   const toasts = vi.spyOn(toastManager, "add");
   try {
