@@ -482,6 +482,12 @@ describe("mcpServerRowModel", () => {
         menu: ["check", "reconnect", "sign-out", "copy"],
       },
     ],
+    [
+      "no address to copy",
+      server({ target: "" }),
+      false,
+      { menu: ["check", "reconnect", "sign-out", "edit", "remove"] },
+    ],
   ] as const)("%s", (_name, value, projectPicked, expected) => {
     expect(mcpServerRowModel({ server: value, projectPicked, signingIn: false })).toMatchObject(
       expected,
