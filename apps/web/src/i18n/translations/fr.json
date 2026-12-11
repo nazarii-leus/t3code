@@ -9330,6 +9330,12 @@
   "d1b05dce314d9c1e": "Désépingler le fil « ce fil » ?",
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
   "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
+  "c43e3d9053280d31": "T3 Code n’a pas pu vérifier ce que cette suppression efface d’autre.",
+  "b6c7dd25977e045c": "Une de ses sessions enfants est encore en cours ; sa réponse ne lui parviendra pas.",
+  "a6f745030341d0d4": [
+    ["count"],
+    " de ses sessions enfants sont encore en cours ; leurs réponses ne lui parviendront pas."
+  ],
   "d87195520fdeccd9": "Supprimer le fil « ce fil » ?",
   "73ea724d46b688d0": "Barre latérale affichée",
   "1ed74c01ee24f8c4": "Barre latérale masquée",

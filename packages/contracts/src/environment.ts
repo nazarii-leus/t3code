@@ -156,6 +156,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadPullRequestLinking: Schema.optionalKey(Schema.Boolean),
   serverResolvedCommandContext: Schema.optionalKey(Schema.Boolean),
   threadStop: Schema.optionalKey(Schema.Boolean),
+  /** Refuses `thread.archive` while the thread, its subagents or its child sessions have work left. */
+  threadArchiveGuard: Schema.optionalKey(Schema.Boolean),
+  /** Answers `orchestration.getThreadDeletionPreview`. */
+  threadDeletionPreview: Schema.optionalKey(Schema.Boolean),
   /** Absent on older servers and on Windows hosts, which cannot stop a discovered server. */
   localServerStop: Schema.optionalKey(Schema.Boolean),
   /** Honors `enablePreviewTunnel`; hide the switch where absent, since the tunnel stays on there. */

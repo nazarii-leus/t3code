@@ -104,6 +104,7 @@ export function useThreadActionMenu(input: {
     archiveThread,
     deleteThread,
     describeDeletion,
+    describeArchive,
     markThreadUnread,
     turnThreadIntoProject,
   } = useThreadActions();
@@ -362,9 +363,13 @@ export function useThreadActionMenu(input: {
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
         case "archive": {
-          if (confirmThreadArchive) {
+          // A server without the archive guard archives a parent whose child sessions still work.
+          const archiveLines = describeArchive(thread);
+          if (confirmThreadArchive || archiveLines.length > 0) {
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(m(msg`Archive thread "${{ title: thread.title }}"?`)),
+              api.dialogs.confirm(
+                [m(msg`Archive thread "${{ title: thread.title }}"?`), ...archiveLines].join("\n"),
+              ),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }

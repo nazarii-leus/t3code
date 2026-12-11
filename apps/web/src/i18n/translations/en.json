@@ -9118,6 +9118,12 @@
   "d1b05dce314d9c1e": "Unpin thread \"this thread\"?",
   "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "This will move the thread out of your pinned section.",
+  "c43e3d9053280d31": "T3 Code could not check what else this deletes.",
+  "b6c7dd25977e045c": "One of its child sessions is still working; its answer will not reach it.",
+  "a6f745030341d0d4": [
+    ["count"],
+    " of its child sessions are still working; their answers will not reach it."
+  ],
   "d87195520fdeccd9": "Delete thread \"this thread\"?",
   "73ea724d46b688d0": "Sidebar shown",
   "1ed74c01ee24f8c4": "Sidebar hidden",

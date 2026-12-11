@@ -9216,6 +9216,12 @@
   "d1b05dce314d9c1e": "Lossa tråden ”den här tråden”?",
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
   "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
+  "c43e3d9053280d31": "T3 Code kunde inte kontrollera vad mer som tas bort.",
+  "b6c7dd25977e045c": "En av dess undersessioner arbetar fortfarande; dess svar når inte fram.",
+  "a6f745030341d0d4": [
+    ["count"],
+    " av dess undersessioner arbetar fortfarande; deras svar når inte fram."
+  ],
   "d87195520fdeccd9": "Ta bort tråden ”den här tråden”?",
   "73ea724d46b688d0": "Sidofältet visas",
   "1ed74c01ee24f8c4": "Sidofältet är dolt",

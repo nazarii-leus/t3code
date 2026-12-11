@@ -9366,6 +9366,12 @@
   "d1b05dce314d9c1e": "Thread „dieser Thread“ loslösen?",
   "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
   "6695b76e97426e7a": "Dadurch wird der Thread aus deinem Bereich „Angeheftet“ entfernt.",
+  "c43e3d9053280d31": "T3 Code konnte nicht prüfen, was dabei sonst noch gelöscht wird.",
+  "b6c7dd25977e045c": "Eine seiner untergeordneten Sitzungen arbeitet noch; ihre Antwort wird ihn nicht erreichen.",
+  "a6f745030341d0d4": [
+    ["count"],
+    " seiner untergeordneten Sitzungen arbeiten noch; ihre Antworten werden ihn nicht erreichen."
+  ],
   "d87195520fdeccd9": "Thread „dieser Thread“ löschen?",
   "73ea724d46b688d0": "Seitenleiste eingeblendet",
   "1ed74c01ee24f8c4": "Seitenleiste ausgeblendet",

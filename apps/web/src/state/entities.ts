@@ -417,6 +417,22 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   );
 }
 
+/** The server refuses an archive while the thread or its child sessions still work. */
+export function readEnvironmentRefusesBusyArchive(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadArchiveGuard === true
+  );
+}
+
+/** The server says what deleting threads takes with them and what stays. */
+export function readEnvironmentPreviewsThreadDeletion(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadDeletionPreview === true
+  );
+}
+
 /** Whether the environment's Labs → Thread groups setting is on. */
 export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
   return (

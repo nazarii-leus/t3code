@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, type Mock, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
@@ -32,7 +32,10 @@ import { orchestrationEnvironment } from "../state/orchestration";
 import { toastManager } from "./ui/toast";
 import { readLocalApi } from "../localApi";
 import {
+  readEnvironmentPreviewsThreadDeletion,
+  readEnvironmentRefusesBusyArchive,
   readThreadShell,
+  readThreadShells,
   useProjects,
   useQuietThreadShells,
   useServerConfigs,
@@ -1584,19 +1587,12 @@ describe("sidebar folders", () => {
     expect(save).toHaveBeenCalledWith([{ path: "Team", context: "Us." }]);
   });
 
-  it("says in the delete dialog what the server deletes with a thread and what stays", async () => {
-    const { stack, show } = setup({
-      threads: [
-        thread(1, "Parent", { tags: ["in:Team"] }),
-        thread(2, "Child session", { tags: ["parent:thread-1"] }),
-      ],
-      layout: [{ path: "Team" }],
-      routeThread: 1,
-    });
-    using _stack = stack;
-    const preview = vi.fn(async () =>
-      AsyncResult.success({ subagents: 2, sideChats: 1, working: 1, childSessions: 1, forks: 1 }),
-    );
+  /** Answers the delete dialog's preview with `answer`, as a server with that query would. */
+  function mockDeletionPreview(
+    stack: DisposableStack,
+    answer: AsyncResult.AsyncResult<unknown, unknown>,
+  ) {
+    const preview = vi.fn(async () => answer);
     vi.mocked(useAtomQueryRunner).mockImplementation(((
       family: unknown,
       ...rest: ReadonlyArray<never>
@@ -1608,27 +1604,63 @@ describe("sidebar folders", () => {
             ...rest,
           )) as typeof useAtomQueryRunner);
     stack.defer(() => vi.mocked(useAtomQueryRunner).mockImplementation(realUseAtomQueryRunner));
+    return preview;
+  }
+
+  /**
+   * A server the user may change threads on, whether it previews deletions and refuses a busy
+   * archive, and the shells this device knows.
+   */
+  function mockServer(
+    stack: DisposableStack,
+    server: { readonly guards: boolean; readonly threads: ReadonlyArray<EnvironmentThreadShell> },
+  ) {
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
     vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(readEnvironmentPreviewsThreadDeletion).mockReturnValue(server.guards);
+    vi.mocked(readEnvironmentRefusesBusyArchive).mockReturnValue(server.guards);
+    vi.mocked(readThreadShells).mockReturnValue(server.threads);
     stack.defer(() => {
+      vi.mocked(readEnvironmentPreviewsThreadDeletion).mockRestore();
+      vi.mocked(readEnvironmentRefusesBusyArchive).mockRestore();
+      vi.mocked(readThreadShells).mockRestore();
       vi.mocked(useEnvironmentScope).mockRestore();
       vi.mocked(readEnvironmentScope).mockRestore();
     });
+  }
+
+  const deleteParent = async (show: Mock) => {
     const confirm = vi.fn().mockResolvedValue(false);
     vi.mocked(readLocalApi).mockReturnValue({
       contextMenu: { show },
       dialogs: { confirm },
     } as unknown as LocalApi);
     await using screen = await renderSidebar();
-
     show.mockResolvedValueOnce("delete");
     await userEvent.click(screen.getByText("Parent", { exact: true }), { button: "right" });
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
-    expect(preview).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: { threadIds: ["thread-1"] },
+    return confirm.mock.calls[0]![0] as string;
+  };
+
+  const PARENT_AND_CHILD = [
+    thread(1, "Parent", { tags: ["in:Team"] }),
+    thread(2, "Child session", { tags: ["parent:thread-1"] }),
+  ];
+
+  it("says in the delete dialog what the server deletes with a thread and what stays", async () => {
+    const { stack, show } = setup({
+      threads: PARENT_AND_CHILD,
+      layout: [{ path: "Team" }],
+      routeThread: 1,
     });
-    expect(confirm.mock.calls[0]![0]).toBe(
+    using _stack = stack;
+    mockServer(stack, { guards: true, threads: PARENT_AND_CHILD });
+    const preview = mockDeletionPreview(
+      stack,
+      AsyncResult.success({ subagents: 2, sideChats: 1, working: 1, childSessions: 1, forks: 1 }),
+    );
+
+    expect(await deleteParent(show)).toBe(
       [
         'Delete thread "Parent"?',
         "This permanently clears conversation history for this thread.",
@@ -1639,6 +1671,96 @@ describe("sidebar folders", () => {
         "1 fork stays, as a thread of its own.",
       ].join("\n"),
     );
+    expect(preview).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { threadIds: ["thread-1"] },
+    });
+  });
+
+  it("counts the child sessions it knows in the delete dialog of a server without the preview", async () => {
+    const { stack, show } = setup({
+      threads: PARENT_AND_CHILD,
+      layout: [{ path: "Team" }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    mockServer(stack, { guards: false, threads: PARENT_AND_CHILD });
+    const preview = mockDeletionPreview(stack, AsyncResult.failure(Cause.fail("unknown method")));
+
+    expect(await deleteParent(show)).toBe(
+      [
+        'Delete thread "Parent"?',
+        "This permanently clears conversation history for this thread.",
+        "1 child session stays, as a thread of its own.",
+      ].join("\n"),
+    );
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it("says in the delete dialog when the server could not preview the deletion", async () => {
+    const { stack, show } = setup({
+      threads: PARENT_AND_CHILD,
+      layout: [{ path: "Team" }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    mockServer(stack, { guards: true, threads: PARENT_AND_CHILD });
+    mockDeletionPreview(stack, AsyncResult.failure(Cause.fail("offline")));
+
+    expect(await deleteParent(show)).toBe(
+      [
+        'Delete thread "Parent"?',
+        "This permanently clears conversation history for this thread.",
+        "T3 Code could not check what else this deletes.",
+      ].join("\n"),
+    );
+  });
+
+  it("warns before archiving a parent whose child session works only where the server would archive it", async () => {
+    const threads = [
+      thread(1, "Parent", { tags: ["in:Team"] }),
+      {
+        ...thread(2, "Child session", { tags: ["parent:thread-1"] }),
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("run-2"),
+          providerInstanceId: "claudeAgent",
+          providerName: null,
+          lastError: null,
+          updatedAt: "2026-11-20T10:00:00.000Z",
+        },
+      } as never,
+    ];
+    const { stack, show } = setup({ threads, layout: [{ path: "Team" }], routeThread: 1 });
+    using _stack = stack;
+    const archiveThread = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    vi.mocked(useThreadActions).mockImplementation(() => ({
+      ...realUseThreadActions(),
+      archiveThread,
+    }));
+    const confirm = vi.fn().mockResolvedValue(false);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show },
+      dialogs: { confirm },
+    } as unknown as LocalApi);
+    mockServer(stack, { guards: false, threads });
+    await using screen = await renderSidebar();
+
+    for (const guards of [false, true]) {
+      vi.mocked(readEnvironmentRefusesBusyArchive).mockReturnValue(guards);
+      show.mockResolvedValueOnce("archive");
+      await userEvent.click(screen.getByText("Parent", { exact: true }), { button: "right" });
+      await vi.waitFor(() =>
+        expect(confirm.mock.calls.length + archiveThread.mock.calls.length).toBe(guards ? 2 : 1),
+      );
+    }
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(
+      [
+        'Archive thread "Parent"?',
+        "One of its child sessions is still working; its answer will not reach it.",
+      ].join("\n"),
+    );
+    expect(archiveThread).toHaveBeenCalledOnce();
   });
 
   it("draws child sessions as a tree hanging from the titles, always open", async () => {

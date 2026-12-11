@@ -9271,6 +9271,12 @@
   "d1b05dce314d9c1e": "¿Desfijar el hilo \"este hilo\"?",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
   "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",
+  "c43e3d9053280d31": "T3 Code no pudo comprobar qué más se elimina con esto.",
+  "b6c7dd25977e045c": "Una de sus sesiones secundarias sigue trabajando; su respuesta no le llegará.",
+  "a6f745030341d0d4": [
+    ["count"],
+    " de sus sesiones secundarias siguen trabajando; sus respuestas no le llegarán."
+  ],
   "d87195520fdeccd9": "¿Eliminar el hilo \"este hilo\"?",
   "73ea724d46b688d0": "Barra lateral visible",
   "1ed74c01ee24f8c4": "Barra lateral oculta",

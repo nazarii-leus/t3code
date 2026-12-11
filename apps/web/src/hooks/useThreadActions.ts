@@ -39,6 +39,7 @@ import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
+import { childSessionsOf } from "../lib/childSessions";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
 import { m } from "../i18n/messages";
@@ -46,6 +47,8 @@ import { readLocalApi } from "../localApi";
 import {
   readDelegatedUnderParent,
   readEnvironmentServerConfigLoaded,
+  readEnvironmentPreviewsThreadDeletion,
+  readEnvironmentRefusesBusyArchive,
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentThreadRefs,
   readProject,
@@ -1196,25 +1199,60 @@ export function useThreadActions() {
     );
   };
 
-  /** Confirm lines saying what deleting the threads takes with them; none if a server cannot say. */
+  /**
+   * Confirm lines saying what deleting the threads takes with them and what stays. A server from
+   * before the preview counts nothing; this device counts the child sessions it has loaded there.
+   */
   const describeDeletion = async (targets: ReadonlyArray<ScopedThreadRef>) => {
     const threadIds = new Map<EnvironmentId, Array<ThreadId>>();
     for (const { environmentId, threadId } of targets) {
       threadIds.set(environmentId, [...(threadIds.get(environmentId) ?? []), threadId]);
     }
-    const previews = await Promise.all(
-      [...threadIds].map(([environmentId, ids]) =>
-        loadThreadDeletionPreview({ environmentId, input: { threadIds: ids } }),
-      ),
-    );
     const total = { subagents: 0, sideChats: 0, working: 0, childSessions: 0, forks: 0 };
-    for (const preview of previews) {
-      if (preview._tag !== "Success") return [];
-      for (const key of Object.keys(total) as Array<keyof typeof total>) {
-        total[key] += preview.value[key];
-      }
-    }
-    return deletionPreviewLines(total);
+    let unchecked = false;
+    await Promise.all(
+      [...threadIds].map(async ([environmentId, ids]) => {
+        if (!readEnvironmentPreviewsThreadDeletion(environmentId)) {
+          const shells = readThreadShells();
+          for (const id of ids) {
+            total.childSessions += childSessionsOf({ environmentId, id }, shells).all;
+          }
+          return;
+        }
+        const preview = await loadThreadDeletionPreview({
+          environmentId,
+          input: { threadIds: ids },
+        });
+        if (preview._tag !== "Success") {
+          unchecked = true;
+          return;
+        }
+        for (const key of Object.keys(total) as Array<keyof typeof total>) {
+          total[key] += preview.value[key];
+        }
+      }),
+    );
+    return [
+      ...deletionPreviewLines(total),
+      ...(unchecked ? [m(msg("T3 Code could not check what else this deletes."))] : []),
+    ];
+  };
+
+  /** A server from before the archive guard archives a thread whose child sessions still work. */
+  const describeArchive = (thread: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+  }) => {
+    if (readEnvironmentRefusesBusyArchive(thread.environmentId)) return [];
+    const { working } = childSessionsOf(thread, readThreadShells());
+    if (working === 0) return [];
+    return [
+      working === 1
+        ? m(msg("One of its child sessions is still working; its answer will not reach it."))
+        : m(
+            msg`${{ count: working }} of its child sessions are still working; their answers will not reach it.`,
+          ),
+    ];
   };
 
   const confirmAndDeleteThread = async (target: ScopedThreadRef, knownTitle?: string) => {
@@ -1254,6 +1292,7 @@ export function useThreadActions() {
     unarchiveThread,
     deleteThread,
     describeDeletion,
+    describeArchive,
     confirmAndDeleteThread,
     settleThread,
     unsettleThread,

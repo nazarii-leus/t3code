@@ -10210,6 +10210,13 @@
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
   "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
+  "c43e3d9053280d31": "T3 Code nie mógł sprawdzić, co jeszcze zostanie usunięte.",
+  "b6c7dd25977e045c": "Jedna z jego sesji podrzędnych nadal działa; jej odpowiedź do niego nie dotrze.",
+  "a6f745030341d0d4": [
+    "Jego sesje podrzędne, które nadal działają: ",
+    ["count"],
+    "; ich odpowiedzi do niego nie dotrą."
+  ],
   "d87195520fdeccd9": "Usunąć wątek \\\"ten wątek\\\"?",
   "73ea724d46b688d0": "Pasek boczny pokazany",
   "1ed74c01ee24f8c4": "Pasek boczny ukryty",

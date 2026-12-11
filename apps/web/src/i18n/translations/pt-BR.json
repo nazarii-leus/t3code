@@ -9303,6 +9303,12 @@
   "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
   "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
+  "c43e3d9053280d31": "O T3 Code não conseguiu verificar o que mais isto exclui.",
+  "b6c7dd25977e045c": "Uma das sessões filhas ainda está em execução; a resposta dela não chegará a esta thread.",
+  "a6f745030341d0d4": [
+    ["count"],
+    " sessões filhas ainda estão em execução; as respostas delas não chegarão a esta thread."
+  ],
   "d87195520fdeccd9": "Excluir a thread \"esta thread\"?",
   "73ea724d46b688d0": "Barra lateral exibida",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
