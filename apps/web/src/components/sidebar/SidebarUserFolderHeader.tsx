@@ -309,7 +309,10 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
       )}
     >
       {props.edit ? (
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2.5 px-(--sidebar-row-content-inset)">
+        <div
+          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 px-(--sidebar-row-content-inset)"
+          style={{ paddingInlineStart: folderInset(props.depth) }}
+        >
           {content}
         </div>
       ) : (
@@ -342,11 +345,9 @@ export const SidebarUserFolderHeader = memo(function SidebarUserFolderHeader(pro
               contextMenuSourceOf(event),
             );
           }}
-          className={cn(
-            // The whole heading lights on hover, its buttons too.
-            "flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            folderInset(props.depth),
-          )}
+          // The whole heading lights on hover, its buttons too.
+          className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          style={{ paddingInlineStart: folderInset(props.depth) }}
         >
           {content}
         </button>

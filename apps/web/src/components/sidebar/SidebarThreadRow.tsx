@@ -54,7 +54,6 @@ import {
   EllipsisIcon,
   FolderGit2Icon,
   GitBranchIcon,
-  GitForkIcon,
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
@@ -744,8 +743,6 @@ type SidebarThreadRowProps = {
   childrenBelow?: boolean | undefined;
   /** An unsent child session is drawn under it. */
   childDraftBelow?: boolean | undefined;
-  // How a child row came from the row above it.
-  relation?: "fork" | "sub" | "task" | null | undefined;
   // `data-sidebar-drop` of the row: where a thread dropped on it is filed.
   dropTarget?: string | undefined;
   // Unfiled rows: the project's name at the right, since no folder says where the row belongs.
@@ -1509,16 +1506,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         </button>
       </span>
     ) : null;
-  // A child session shows by its indent; a fork or delegated task keeps a small mark after its title.
-  const RelationIcon =
-    props.relation === "fork" ? GitForkIcon : props.relation === "task" ? BotIcon : null;
-  const relationIndicator = RelationIcon ? (
-    <RelationIcon
-      role="img"
-      aria-label={props.relation === "fork" ? gt`Fork` : gt`Delegated task`}
-      className="size-3 shrink-0 text-sidebar-muted-foreground"
-    />
-  ) : null;
   const terminalStatusIcon = (
     <ThreadTerminalStatusButton
       threadRef={threadRef}
@@ -2012,7 +1999,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     : "flex h-9 items-center gap-2.5 px-2.5",
                 outline && "ps-3",
               )}
-              // Titles start one step right of the folder's name, and a step further per parent.
+              // Titles start under the folder's name, and a step further per parent.
               style={
                 inFolder && !outline
                   ? { paddingInlineStart: sessionRowInset(props.depth ?? 1, props.childLevel ?? 0) }
@@ -2055,7 +2042,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
             {title}
-            {relationIndicator}
             {outline ? (
               // The title keeps most of the line: a long machine or model name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
@@ -2103,7 +2089,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                    // Hidden on hover, it takes no clicks. In a folder row ⋯ takes its place, a Woke label's too.
+                    (!isWoke || inFolder) &&
+                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:opacity-0",
                     rowHoverActions &&
                       "group-has-[[data-row-menu]:focus-visible]/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of

@@ -1158,8 +1158,8 @@ describe("sidebar folders", () => {
       const branch = part(child, "[data-branch=corner], [data-branch=stub]");
       near(branch.right, titleOf(child).left - 3);
       near(branch.bottom, middleOf(child));
-      // A child's title sits one step (20px) further in than its parent's.
-      near(titleOf(child).left - titleOf(parent).left, 20);
+      // A child's title sits one step (12px) further in than its parent's.
+      near(titleOf(child).left - titleOf(parent).left, 12);
     }
     // The lead's line starts under its title; the line of its list runs past its child's child.
     expect(part(1, "[data-branch=opens]").top).toBeGreaterThan(middleOf(1) + 5);
@@ -1177,7 +1177,7 @@ describe("sidebar folders", () => {
     expect(row(4)).not.toBeNull();
   });
 
-  it("starts every level one 20px step right of its parent's title", async () => {
+  it("starts a folder's contents under its name, a subfolder a chevron in, a child 12px in", async () => {
     const { stack } = setup({
       threads: [
         thread(1, "Lead", { tags: ["in:Team"] }),
@@ -1219,17 +1219,31 @@ describe("sidebar folders", () => {
     await vi.waitFor(() => expect(session(4)).not.toBeNull());
     const near = (actual: number, expected: number) =>
       expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
-    const team = textX(folder("Team"), "Team");
-    const ops = textX(folder("Team/Ops"), "Ops");
-    const deep = textX(folder("Team/Ops/Deep"), "Deep");
-    near(textX(session(1), "Lead"), team + 20);
-    near(textX(session(2), "Lead child"), textX(session(1), "Lead") + 20);
-    near(ops, team + 20);
-    near(textX(session(3), "Ops work"), ops + 20);
-    near(deep, ops + 20);
-    near(textX(session(4), "Deep work"), deep + 20);
     const settled = page.getByRole("button", { name: "Settled", exact: true }).element();
-    near(textX(settled, "Settled"), ops + 20);
+    // The list's own edge: a heading's item spans it.
+    const listLeft = () => folder("Team").closest("li")!.getBoundingClientRect().left;
+    // Every distance is in rem, so a larger interface font keeps the layout.
+    const root = document.documentElement;
+    const previousFontSize = root.style.fontSize;
+    stack.defer(() => {
+      root.style.fontSize = previousFontSize;
+    });
+    for (const rootPx of [16, 20]) {
+      root.style.fontSize = `${rootPx}px`;
+      const scale = rootPx / 16;
+      // A top folder's name: inset, chevron, gap, icon, gap.
+      await vi.waitFor(() => near(textX(folder("Team"), "Team") - listLeft(), 50 * scale));
+      const team = textX(folder("Team"), "Team");
+      const ops = textX(folder("Team/Ops"), "Ops");
+      const deep = textX(folder("Team/Ops/Deep"), "Deep");
+      near(textX(session(1), "Lead"), team);
+      near(textX(session(2), "Lead child"), team + 12 * scale);
+      near(ops, team + 18 * scale);
+      near(textX(session(3), "Ops work"), ops);
+      near(deep, ops + 18 * scale);
+      near(textX(session(4), "Deep work"), deep);
+      near(textX(settled, "Settled"), ops);
+    }
   });
 
   it("lists a child session under its parent before its first message, one step in", async () => {
@@ -1261,7 +1275,7 @@ describe("sidebar folders", () => {
       Number.parseFloat(getComputedStyle(element).paddingInlineStart);
     const fontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
     expect(inset(draftRow.element().querySelector("[role=button]")!) - inset(parentRow)).toBe(
-      1.25 * fontSize,
+      0.75 * fontSize,
     );
   });
 
@@ -1442,6 +1456,15 @@ describe("sidebar folders", () => {
       ]);
     });
     expect(screen.container.querySelector('[data-sidebar-row="local:thread-8"]')).toBeNull();
+    // Nothing sits between a child's title and its state slot.
+    const worker = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="local:thread-7"]',
+    )!;
+    const extraIcons = [...worker.querySelectorAll("svg")].filter(
+      (icon) =>
+        !icon.closest("[data-testid=sidebar-row-state]") && !icon.closest("[data-row-menu]"),
+    );
+    expect(extraIcons).toHaveLength(0);
   });
 
   it("draws a delegated child only under a parent its folder draws", async () => {

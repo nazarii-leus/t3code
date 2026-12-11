@@ -5073,7 +5073,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         readonly childLevel?: number;
                         readonly branch?: SidebarRowBranch | null;
                         readonly childDraftBelow?: boolean;
-                        readonly relation: "fork" | "sub" | "task" | null;
                         readonly dropTarget: string;
                         readonly showProject?: boolean;
                         readonly fromParent?: string | null;
@@ -5120,7 +5119,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           layout={outline?.differences.layout ?? rowLayout}
                           depth={folderPlacement?.depth}
                           childLevel={folderPlacement?.childLevel}
-                          relation={folderPlacement?.relation}
                           dropTarget={folderPlacement?.dropTarget}
                           showProject={folderPlacement?.showProject}
                           fromParentTitle={folderPlacement?.fromParent ?? null}
@@ -5557,7 +5555,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 childLevel: row.childLevel,
                                 branch: row.branch,
                                 childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
-                                relation: row.relation,
                                 dropTarget: `folder:${row.folderPath}`,
                                 childrenBelow: row.childrenBelow,
                                 // A child drawn apart from its parent (filed elsewhere, or settled) says whose it is.
@@ -5627,7 +5624,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     childDraftBelow: childDraftsShown.has(
                                       threadShellKey(row.thread),
                                     ),
-                                    relation: row.relation,
                                     dropTarget: "project",
                                     childrenBelow: row.childrenBelow,
                                     showProject: true,
@@ -5678,7 +5674,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   childLevel: row.childLevel,
                                   branch: row.branch,
                                   childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
-                                  relation: row.relation,
                                   dropTarget: "project",
                                   childrenBelow: row.childrenBelow,
                                 },
