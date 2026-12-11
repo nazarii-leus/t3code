@@ -491,10 +491,11 @@ export const OrchestratorMcpThreadFamilyInput = Schema.Struct({
     Schema.Struct({
       finished: Schema.optional(Schema.Boolean).annotate({
         description:
-          "Default true. False leaves out finished entries without an unread result; their children stay listed.",
+          "Default true. False omits finished entries with no unread result. Their descendants can still match.",
       }),
       archived: Schema.optional(Schema.Boolean).annotate({
-        description: "Default false. True adds archived threads and what is under them.",
+        description:
+          "Default false. True includes archived threads and searches for descendants through them.",
       }),
     }),
   ),
@@ -509,6 +510,14 @@ export type OrchestratorMcpThreadFamilyInput = typeof OrchestratorMcpThreadFamil
 
 export const OrchestratorMcpThreadFamilyEntry = Schema.Struct({
   ...OrchestrationV2ThreadFamilyEntry.fields,
+  state: OrchestrationV2ThreadFamilyEntry.fields.state.annotate({
+    description:
+      "Thread state for a child session or fork. For a task, the task status gives the state. After the task ends, a working local thread or a run started after the task ended takes precedence.",
+  }),
+  unreadResult: OrchestrationV2ThreadFamilyEntry.fields.unreadResult.annotate({
+    description:
+      "A finished entry with a delegated result pending or claimed for delivery, or a local completion after the last recorded visit, excluding cancelled and interrupted thread states from the visit rule.",
+  }),
   /** Where the entry is: this environment, or the linked one a linked task runs in. */
   environmentId: EnvironmentId,
   /** Absent for an entry with no thread. */
@@ -518,8 +527,10 @@ export type OrchestratorMcpThreadFamilyEntry = typeof OrchestratorMcpThreadFamil
 
 export const OrchestratorMcpThreadFamilyResult = Schema.Struct({
   threadId: ThreadId,
-  /** Each entry before its own children, newest first among siblings. */
-  entries: Schema.Array(OrchestratorMcpThreadFamilyEntry),
+  entries: Schema.Array(OrchestratorMcpThreadFamilyEntry).annotate({
+    description:
+      "Among returned entries, parents precede descendants and newer siblings come first. A parent can be filtered out or on another page.",
+  }),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
 });

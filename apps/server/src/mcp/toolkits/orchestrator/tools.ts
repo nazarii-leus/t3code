@@ -261,7 +261,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadFamilyTool = Tool.make("t3_thread_family", {
   description:
-    "List a thread's children: child sessions, forks, delegated tasks, provider subagents, and tasks delegated to linked environments. `depth` adds their children; entries come in tree order, each before its own children, newest first among siblings. `unreadResult`: it finished, and its result still waits to be delivered to its parent (a delegated or linked task), or it finished after the user last opened its thread (a thread never opened counts as read). A linked task shows only what its task record here knows. Each page reads the family anew, so entries can shift between pages.",
+    "List child sessions, forks, delegated tasks, provider subagents, and linked tasks. Among returned entries, parents precede descendants and newer siblings come first. A parent can be filtered out or on another page. `unreadResult` requires a finished entry: a delegated result pending or claimed for delivery, or a local completion after the last recorded visit, excluding cancelled and interrupted thread states. A linked row uses its local task record, with remote archive and settlement unknown. Each page reads the family anew, so entries can shift.",
   parameters: OrchestratorMcpThreadFamilyInput,
   success: OrchestratorMcpThreadFamilyResult,
   failure: OrchestratorMcpFailure,
