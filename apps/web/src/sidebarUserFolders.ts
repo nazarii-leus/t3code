@@ -820,7 +820,8 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
 
 /**
  * The same folders with only the sessions `keep` accepts. A session stays when it or one of its
- * children matches, with only the matching children; folders left empty go; counts are the matches'.
+ * children matches, with the matching children and every child above one; folders left empty go;
+ * counts are the matches'.
  */
 export function filterSidebarUserFolders<T extends SidebarFolderThread>(
   folders: ReadonlyArray<SidebarUserFolder<T>>,
@@ -828,7 +829,19 @@ export function filterSidebarUserFolders<T extends SidebarFolderThread>(
   classOf: (thread: T) => SidebarAttentionClass,
 ): SidebarUserFolder<T>[] {
   const keepNode = (node: SidebarSessionNode<T>): SidebarSessionNode<T>[] => {
-    const children = node.children.filter((child) => keep(threadKeyOf(child)));
+    const byKey = new Map(node.children.map((child) => [threadKeyOf(child), child] as const));
+    const kept = new Set<string>();
+    for (const child of node.children) {
+      if (!keep(threadKeyOf(child))) continue;
+      for (
+        let key: string | null = threadKeyOf(child);
+        key !== null && byKey.has(key) && !kept.has(key);
+        key = effectiveParentKey(byKey.get(key)!)
+      ) {
+        kept.add(key);
+      }
+    }
+    const children = node.children.filter((child) => kept.has(threadKeyOf(child)));
     return keep(threadKeyOf(node.thread)) || children.length > 0
       ? [{ thread: node.thread, children }]
       : [];

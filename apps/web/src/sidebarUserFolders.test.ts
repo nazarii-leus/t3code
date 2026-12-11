@@ -297,6 +297,24 @@ describe("filterSidebarUserFolders", () => {
       ["Tasks", 2, 2],
     ]);
   });
+
+  it("keeps every thread between a matching grandchild and its top parent", () => {
+    const result = build([
+      thread("lead", 1, { tags: ["in:Tasks"] }),
+      thread("middle", 2, { forkOf: "lead" }),
+      thread("inner", 3, { forkOf: "middle", cls: "needsYou" }),
+      thread("other", 4, { forkOf: "lead" }),
+    ]);
+    const filtered = filterSidebarUserFolders(
+      result.folders,
+      (key) => key === `${ENV}:inner`,
+      (entry) => entry.cls,
+    );
+    expect(summarize({ ...result, folders: filtered }).folders).toEqual([
+      "Tasks: lead(middle,inner)",
+    ]);
+    expect(filtered[0]!.counts.total).toBe(1);
+  });
 });
 
 describe("flattenSidebarUserFolders", () => {
