@@ -2060,14 +2060,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attentionFilterKeys === null
       ? orderedThreadKeys
       : attentionOrderedKeys.filter((key) => attentionFilterKeys.has(key));
-  // Actions reach drawn rows only: a counter's filter draws its rows, folded folders included.
+  // Actions reach drawn rows only: a counter's filter draws its live rows, folded folders included.
+  const parkedKeys = new Set(
+    [...visibleSnoozedThreads, ...renderedSettledThreads].map(threadShellKey),
+  );
   const listedThreadByKey =
     attentionFilterKeys === null
       ? threadByKey
       : new Map(
           [...threadByKey.values(), ...attentionOrderedThreads].flatMap((thread) => {
             const key = threadShellKey(thread);
-            return attentionFilterKeys.has(key) ? [[key, thread] as const] : [];
+            return attentionFilterKeys.has(key) && !parkedKeys.has(key)
+              ? [[key, thread] as const]
+              : [];
           }),
         );
   // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
@@ -5404,7 +5409,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        if (attentionFilterKeys !== null && !attentionFilterKeys.has(item.key)) {
+                        // A filter shows live threads only, so not one parked since it began.
+                        if (
+                          attentionFilterKeys !== null &&
+                          (!attentionFilterKeys.has(item.key) ||
+                            item.section === "settled" ||
+                            item.section === "snoozed")
+                        ) {
                           continue;
                         }
                         if (!item.hidden)
@@ -5768,7 +5779,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                     return items;
                   })()}
-                  {settledShelfExpanded && hiddenSettledCount > 0 ? (
+                  {settledShelfExpanded &&
+                  hiddenSettledCount > 0 &&
+                  attentionFilterKeys === null ? (
                     <li className="list-none">
                       <button
                         type="button"

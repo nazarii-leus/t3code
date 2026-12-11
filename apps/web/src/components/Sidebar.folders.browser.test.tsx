@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
@@ -165,8 +166,10 @@ function setup(input: {
   routeThread: number;
 }) {
   const stack = new DisposableStack();
-  // Fold state persists per device; every test starts with all folders open.
+  // Fold state persists per device; every test starts with all folders open and shelves closed.
   useUiStateStore.setState({ projectExpandedById: {} });
+  for (const shelf of ["settled", "snoozed", "working"])
+    removeLocalStorageItem(`t3code:sidebar:${shelf}-expanded`);
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
@@ -436,6 +439,49 @@ describe("sidebar folders", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByText("Daily plan")).toBeInTheDocument();
     expect(treeRows(screen.container).length).toBeGreaterThan(3);
+  });
+
+  it("drops a filtered row that gets settled, with no Settled rows or Show more under the filter", async () => {
+    // More settled threads than the section first shows, so it has Show more before the filter.
+    const threads = [
+      ...THREADS,
+      thread(7, "Old settled", { settled: true }),
+      ...Array.from({ length: 11 }, (_, index) =>
+        thread(40 + index, `Older settled ${index}`, { settled: true }),
+      ),
+    ];
+    const { stack } = setup({ threads, layout: [], routeThread: 1 });
+    using _stack = stack;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    await using screen = await renderSidebar();
+    await act(() =>
+      document.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]')!.click(),
+    );
+    await expect.element(screen.getByText("Old settled")).toBeInTheDocument();
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Needs you · 1 thread")).toBeInTheDocument();
+
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      threads.map((entry) =>
+        entry.id === ThreadId.make("thread-4")
+          ? thread(4, "Brummer update", { tags: ["in:Customers/Brummer"], settled: true })
+          : entry,
+      ),
+    );
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Brummer update")).not.toBeInTheDocument();
+    expect(screen.container.querySelector('[data-sidebar-row="local:thread-7"]')).toBeNull();
+    expect(screen.container.querySelector('[data-sidebar-row="settled:more"]')).toBeNull();
   });
 
   it("selects a range over the rows a counter's filter shows, not the ones it hides", async () => {
