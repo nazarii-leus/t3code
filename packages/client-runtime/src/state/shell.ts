@@ -45,6 +45,7 @@ import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
   applyShellStreamEventsWithStatus,
+  isStaleShellStreamEvent,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
   reuseUnchangedThreadShells,
@@ -271,6 +272,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     status: shellStatusForSnapshot(cachedSnapshot),
   });
   const awaitingCompletion = yield* Ref.make(false);
+  // The sequence the last delta reached, where a second thread's row of one event still applies.
+  let deltaSequence: number | undefined;
   const activeSubscription = yield* Ref.make<ShellSubscription | null>(null);
   const replaceActiveSubscription = (next: ShellSubscription | null) =>
     Ref.getAndSet(activeSubscription, next).pipe(
@@ -527,7 +530,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
-        const applied = applyShellStreamEventsWithStatus(next.snapshot.value, deltas);
+        const applied = applyShellStreamEventsWithStatus(
+          next.snapshot.value,
+          deltas,
+          deltaSequence,
+        );
         if (applied.missingPatchTarget) {
           snapshotRequired = true;
           deltas = [];
@@ -535,9 +542,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }
         const appliedSequence = applied.snapshot.snapshotSequence;
         let sequence = next.snapshot.value.snapshotSequence;
+        let reached = deltaSequence;
         let removedAt: Map<ThreadId, number> | undefined;
         for (const delta of deltas) {
-          if (delta.sequence <= sequence || delta.sequence > appliedSequence) continue;
+          if (
+            isStaleShellStreamEvent(delta, sequence, reached) ||
+            delta.sequence > appliedSequence
+          ) {
+            continue;
+          }
           switch (delta.kind) {
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
@@ -570,7 +583,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               continue;
           }
           sequence = delta.sequence;
+          reached = sequence;
         }
+        deltaSequence = applied.deltaSequence;
         next = {
           ...next,
           removedAt: removedAt ?? next.removedAt,
@@ -634,7 +649,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ? undefined
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },
       );
-      if (authoritative) receivedAuthoritativeSnapshot = true;
+      if (authoritative) {
+        receivedAuthoritativeSnapshot = true;
+        deltaSequence = undefined;
+      }
       const generation = authoritative ? ++lastShellGeneration : next.generation;
       // An early HTTP load may publish before a socket claims it. In that case the
       // synchronization marker identifies the replacement session once it catches up.

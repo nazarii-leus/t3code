@@ -252,15 +252,40 @@ export type ShellStreamEvent = Extract<
   { readonly sequence: number }
 >;
 
-/** Apply ordered deltas and report if a patch arrived for a thread absent from the local snapshot. */
+/**
+ * An item at or below the applied sequence is stale, except a thread's row at the sequence a delta
+ * reached: one event can change two threads, as a subagent's task record changes its thread's row
+ * too. A snapshot already holds every row at its own sequence.
+ */
+export function isStaleShellStreamEvent(
+  event: ShellStreamEvent,
+  appliedSequence: number,
+  deltaSequence: number | undefined,
+) {
+  return (
+    event.sequence < appliedSequence ||
+    (event.sequence === appliedSequence &&
+      (appliedSequence !== deltaSequence ||
+        (event.kind !== "thread.updated" &&
+          event.kind !== "thread.patched" &&
+          event.kind !== "thread.removed")))
+  );
+}
+
+/**
+ * Apply ordered deltas and report if a patch arrived for a thread absent from the local snapshot.
+ * `deltaSequence`: the sequence the last delta applied reached, which the result carries on.
+ */
 export function applyShellStreamEventsWithStatus(
   snapshot: OrchestrationV2ShellSnapshot,
   events: ReadonlyArray<ShellStreamEvent>,
+  deltaSequence?: number,
 ): {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly missingPatchTarget: boolean;
+  readonly deltaSequence: number | undefined;
 } {
-  if (events.length === 1) {
+  if (events.length === 1 && events[0]!.sequence !== deltaSequence) {
     const event = events[0]!;
     if (
       event.kind === "thread.patched" &&
@@ -268,17 +293,24 @@ export function applyShellStreamEventsWithStatus(
       event.sequence > snapshot.snapshotSequence &&
       !snapshot.threads.some((thread) => thread.id === event.threadId)
     ) {
-      return { snapshot, missingPatchTarget: true };
+      return { snapshot, missingPatchTarget: true, deltaSequence };
     }
-    return { snapshot: applyShellStreamEvent(snapshot, event), missingPatchTarget: false };
+    const next = applyShellStreamEvent(snapshot, event);
+    return {
+      snapshot: next,
+      missingPatchTarget: false,
+      deltaSequence:
+        next.snapshotSequence > snapshot.snapshotSequence ? next.snapshotSequence : deltaSequence,
+    };
   }
   const projects = batchRows(snapshot.projects);
   const threads = batchRows(snapshot.threads);
   const archivedThreads = batchRows(snapshot.archivedThreads);
   let sequence = snapshot.snapshotSequence;
+  let reached = deltaSequence;
   let missingPatchTarget = false;
   for (const event of events) {
-    if (event.sequence <= sequence) continue;
+    if (isStaleShellStreamEvent(event, sequence, reached)) continue;
     switch (event.kind) {
       case "cursor":
         break;
@@ -305,6 +337,8 @@ export function applyShellStreamEventsWithStatus(
         const id = event.threadId;
         if (event.location === "active") {
           const previous = threads.get(id);
+          // A row at the sequence already reached only refreshes a row held here.
+          if (previous === undefined && event.sequence === sequence) continue;
           if (previous === undefined) {
             missingPatchTarget = true;
             break;
@@ -326,19 +360,25 @@ export function applyShellStreamEventsWithStatus(
     }
     if (missingPatchTarget) break;
     sequence = event.sequence;
+    reached = sequence;
   }
-  if (sequence === snapshot.snapshotSequence) {
-    return { snapshot, missingPatchTarget };
+  const next = {
+    projects: projects.finish(),
+    threads: threads.finish(),
+    archivedThreads: archivedThreads.finish(),
+  };
+  if (
+    sequence === snapshot.snapshotSequence &&
+    next.projects === snapshot.projects &&
+    next.threads === snapshot.threads &&
+    next.archivedThreads === snapshot.archivedThreads
+  ) {
+    return { snapshot, missingPatchTarget, deltaSequence: reached };
   }
   return {
-    snapshot: {
-      ...snapshot,
-      snapshotSequence: sequence,
-      projects: projects.finish(),
-      threads: threads.finish(),
-      archivedThreads: archivedThreads.finish(),
-    },
+    snapshot: { ...snapshot, snapshotSequence: sequence, ...next },
     missingPatchTarget,
+    deltaSequence: reached,
   };
 }
 

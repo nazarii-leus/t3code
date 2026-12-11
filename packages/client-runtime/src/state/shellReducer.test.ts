@@ -221,6 +221,23 @@ describe("applyShellStreamEvents", () => {
     ).toBeNull();
   });
 
+  it("applies each thread's row at one sequence, as a task update changes its subagent's too", () => {
+    const seed = { ...v2ShellSnapshot, threads: [a, b], snapshotSequence: 4 };
+    const parent = update(5, { ...a, title: "Parent" });
+    const child = update(5, { ...b, title: "Child" });
+    const first = applyShellStreamEventsWithStatus(seed, [parent]);
+    for (const next of [
+      applyShellStreamEvents(seed, [parent, child]),
+      applyShellStreamEventsWithStatus(first.snapshot, [child], first.deltaSequence).snapshot,
+    ]) {
+      expect(next.threads.map((row) => row.title)).toEqual(["Parent", "Child"]);
+      expect(next.snapshotSequence).toBe(5);
+    }
+    // A snapshot at that sequence already holds every row of it.
+    const snapshot = { ...seed, snapshotSequence: 5 };
+    expect(applyShellStreamEvents(snapshot, [child])).toBe(snapshot);
+  });
+
   it("keeps collection identities for equal rows and rejects stale deltas without indexing", () => {
     const seed = { ...v2ShellSnapshot, threads: [a, b], snapshotSequence: 4 };
     const next = applyShellStreamEvents(seed, [update(5, { ...a }), update(6, { ...b })]);

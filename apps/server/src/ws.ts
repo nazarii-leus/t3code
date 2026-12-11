@@ -1882,16 +1882,18 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const completionThenLive = (
       afterSequence: number,
       replayed?: ReadonlyArray<ShellApplicationEvent>,
+      resent: ReadonlyArray<ShellApplicationEvent> = [],
     ) => {
       // A verified replay advances the cursor even when every event was filtered out.
       const marker = completionMarker(replayed === undefined ? undefined : afterSequence);
       const live = liveFrom(afterSequence);
-      if (!replayed?.length) return Stream.concat(marker, live);
+      const items = [...resent, ...(replayed ?? [])];
+      if (items.length === 0) return Stream.concat(marker, live);
 
       // Batch only the finite replay and its marker. Waiting for a live event would stall sync.
-      const initial = Stream.concat(toShellStream(Stream.fromIterable(replayed)), marker);
+      const initial = Stream.concat(toShellStream(Stream.fromIterable(items)), marker);
       return Stream.concat(
-        input.requestCompletionMarker === true && replayed.length <= SHELL_EVENT_BATCH_SIZE
+        input.requestCompletionMarker === true && items.length <= SHELL_EVENT_BATCH_SIZE
           ? Stream.rechunk(initial, SHELL_EVENT_BATCH_SIZE + 1)
           : initial,
         live,
@@ -1965,6 +1967,20 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           replayed = events.flatMap(toShellApplicationEvents);
         }
       }
+      // One event can change two threads' rows at one sequence, a subagent's task record and its
+      // thread; a client cut off between the two resumes at that sequence, so the second is re-sent.
+      const resent =
+        input.afterSequence > (yield* applicationEvents.prunedThroughSequence)
+          ? (yield* applicationEvents
+              .readApplicationEvents({
+                afterSequence: input.afterSequence - 1,
+                throughSequence: input.afterSequence,
+                skipUnknownEventTypes: true,
+              })
+              .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect)).flatMap((stored) =>
+              toShellApplicationEvents(stored).slice(1),
+            )
+          : [];
       const loaded = yield* Fiber.join(projectMetadata);
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems({
@@ -1975,7 +1991,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             knownProjectIdentities: input.knownProjectIdentities,
           }),
         }),
-        tail: completionThenLive(highWater, replayed),
+        tail: completionThenLive(highWater, replayed, resent),
         enrichment: enrichmentRefreshes,
       });
     }).pipe(
