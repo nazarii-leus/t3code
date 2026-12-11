@@ -578,9 +578,17 @@ export function deriveThreadSubagentsOverview(input: {
   const resolve = input.resolve ?? mFallback;
   // The family read's entry for each thread here, which says whether it is archived.
   const entriesByThreadId = new Map<ThreadId, OrchestrationV2ThreadFamilyEntry>();
+  const rootEntriesByTaskId = new Map<NodeId, OrchestrationV2ThreadFamilyEntry>();
   for (const entry of input.children ?? []) {
     if (entry.environmentId === undefined && entry.threadId !== null) {
       entriesByThreadId.set(entry.threadId, entry);
+    }
+    if (
+      entry.environmentId === undefined &&
+      entry.parentThreadId === input.currentThreadId &&
+      entry.taskId !== null
+    ) {
+      rootEntriesByTaskId.set(entry.taskId, entry);
     }
   }
   const isHidden = (threadId: ThreadId) =>
@@ -621,14 +629,6 @@ export function deriveThreadSubagentsOverview(input: {
     else childSubagentsByParentId.set(parentId, [shell]);
   }
   for (const entry of input.children ?? []) {
-    // The thread's own tasks and subagents come from its projection.
-    if (
-      entry.parentThreadId === input.currentThreadId &&
-      entry.kind !== "child_session" &&
-      entry.kind !== "fork"
-    ) {
-      continue;
-    }
     // A linked task's thread is in its own environment, never one of the threads here.
     if (entry.environmentId !== undefined) {
       addFamilyChild(entry.parentThreadId, {
@@ -638,9 +638,13 @@ export function deriveThreadSubagentsOverview(input: {
       });
       continue;
     }
-    if (entry.threadId !== null && isHidden(entry.threadId)) continue;
+    if (
+      entry.threadId !== null &&
+      (isHidden(entry.threadId) || rolledBackOnlyChildThreadIds.has(entry.threadId))
+    )
+      continue;
     addFamilyChild(entry.parentThreadId, {
-      key: entry.threadId === null ? `task:${entry.taskId}` : `thread:${entry.threadId}`,
+      key: entry.threadId === null ? `subagent:${entry.taskId}` : `thread:${entry.threadId}`,
       threadId: entry.threadId,
       entry,
     });
@@ -696,6 +700,7 @@ export function deriveThreadSubagentsOverview(input: {
   }
 
   const visited = new Set<ThreadId>([input.currentThreadId, ...workflowMemberThreadIds]);
+  const matchedEntries = new Set<OrchestrationV2ThreadFamilyEntry>();
 
   const buildNode = (params: {
     readonly key: string;
@@ -712,6 +717,7 @@ export function deriveThreadSubagentsOverview(input: {
     const entry =
       params.entry ??
       (childThreadId === null ? null : (entriesByThreadId.get(childThreadId) ?? null));
+    if (entry !== null) matchedEntries.add(entry);
     const remoteChild =
       projected?.remoteChild ??
       (entry?.environmentId === undefined || entry.threadId === null
@@ -836,9 +842,39 @@ export function deriveThreadSubagentsOverview(input: {
           parentThreadId: input.currentThreadId,
           childThreadId,
           projected,
+          entry:
+            entriesByThreadId.get(childThreadId) ?? rootEntriesByTaskId.get(projected.id) ?? null,
         }),
       );
     }
+  }
+  for (const [remoteKey, remoteSubagent] of latestByRemoteKey.entries()) {
+    rootNodes.push(
+      buildNode({
+        key: `remote:${remoteKey}`,
+        depth: 0,
+        parentThreadId: input.currentThreadId,
+        childThreadId: null,
+        projected: remoteSubagent,
+        entry: familyChildren.get(`remote:${remoteKey}`)?.entry ?? null,
+        workflowGroup: null,
+      }),
+    );
+  }
+  for (const nativeSubagent of threadlessNative) {
+    const entry = rootEntriesByTaskId.get(nativeSubagent.id) ?? null;
+    const childThreadId = entry?.threadId ?? null;
+    if (childThreadId !== null && (isHidden(childThreadId) || visited.has(childThreadId))) continue;
+    rootNodes.push(
+      buildNode({
+        key: childThreadId === null ? `subagent:${nativeSubagent.id}` : `thread:${childThreadId}`,
+        depth: 0,
+        parentThreadId: input.currentThreadId,
+        childThreadId,
+        projected: nativeSubagent,
+        entry,
+      }),
+    );
   }
   for (const directShell of childSubagentsByParentId.get(input.currentThreadId) ?? []) {
     if (!visited.has(directShell.id) && !rolledBackOnlyChildThreadIds.has(directShell.id)) {
@@ -854,7 +890,10 @@ export function deriveThreadSubagentsOverview(input: {
     }
   }
   for (const child of familyChildrenByParentId.get(input.currentThreadId) ?? []) {
-    if (child.threadId !== null && !visited.has(child.threadId)) {
+    if (
+      (child.entry === null || !matchedEntries.has(child.entry)) &&
+      (child.threadId === null || !visited.has(child.threadId))
+    ) {
       rootNodes.push(
         buildNode({
           key: child.key,
@@ -866,29 +905,6 @@ export function deriveThreadSubagentsOverview(input: {
         }),
       );
     }
-  }
-  for (const [remoteKey, remoteSubagent] of latestByRemoteKey.entries()) {
-    rootNodes.push(
-      buildNode({
-        key: `remote:${remoteKey}`,
-        depth: 0,
-        parentThreadId: input.currentThreadId,
-        childThreadId: null,
-        projected: remoteSubagent,
-        workflowGroup: null,
-      }),
-    );
-  }
-  for (const nativeSubagent of threadlessNative) {
-    rootNodes.push(
-      buildNode({
-        key: `subagent:${nativeSubagent.id}`,
-        depth: 0,
-        parentThreadId: input.currentThreadId,
-        childThreadId: null,
-        projected: nativeSubagent,
-      }),
-    );
   }
 
   const workflowMemberDescendants = new Map<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>();

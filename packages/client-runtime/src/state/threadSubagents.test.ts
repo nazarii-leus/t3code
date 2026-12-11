@@ -453,6 +453,78 @@ describe("deriveThreadSubagentsOverview", () => {
     ]);
   });
 
+  it("fills in family-only root tasks and reconciles rows with the projection when it arrives", () => {
+    const remoteEnvironment = EnvironmentId.make("remote");
+    const children = [
+      entry("delegate-thread", {
+        kind: "delegated_task",
+        taskId: NodeId.make("delegate"),
+        archived: true,
+      }),
+      entry("native", { kind: "provider_subagent", taskId: NodeId.make("native"), threadId: null }),
+      entry("delegate-thread", {
+        kind: "linked_task",
+        taskId: NodeId.make("remote-task"),
+        environmentId: remoteEnvironment,
+        environmentLabel: "Remote",
+      }),
+    ];
+    const overview = (
+      projection: Parameters<typeof deriveThreadSubagentsOverview>[0]["projection"],
+      includeArchived: boolean,
+    ) =>
+      deriveThreadSubagentsOverview({
+        currentThreadId: parentId,
+        projection,
+        shells: [],
+        children,
+        includeArchived,
+      }).rows;
+    const absent = overview(null, true);
+    expect(absent.map((row) => row.entry?.taskId).toSorted()).toEqual([
+      "delegate",
+      "native",
+      "remote-task",
+    ]);
+    expect(
+      overview(null, false)
+        .map((row) => row.entry?.taskId)
+        .toSorted(),
+    ).toEqual(["native", "remote-task"]);
+
+    const rows = overview(
+      {
+        runs: [activeRun],
+        subagents: [
+          subagent({ id: "delegate", childThreadId: null }),
+          subagent({ id: "native", childThreadId: null, origin: "provider_native" }),
+          subagent({
+            id: "remote-follow-up",
+            childThreadId: null,
+            remoteChild: {
+              environmentId: remoteEnvironment,
+              threadId: ThreadId.make("delegate-thread"),
+              label: "Remote",
+            },
+          }),
+        ],
+      },
+      true,
+    );
+    expect(rows.map((row) => row.entry?.taskId).toSorted()).toEqual([
+      "delegate",
+      "native",
+      "remote-task",
+    ]);
+    expect(rows.find((row) => row.entry?.taskId === "delegate")).toMatchObject({
+      childThreadId: "delegate-thread",
+      subagent: { id: "delegate" },
+    });
+    expect(rows.find((row) => row.entry?.taskId === "remote-task")?.subagent?.id).toBe(
+      "remote-follow-up",
+    );
+  });
+
   it("keeps a nested linked task apart from a local thread with the same id", () => {
     const remoteEnvironmentId = EnvironmentId.make("environment-linked");
     const overview = deriveThreadSubagentsOverview({
