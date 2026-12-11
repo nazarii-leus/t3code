@@ -47,9 +47,12 @@ export function startProviderAccountSwitchToasts(router: AnyRouter): () => void 
               toastManager.add({
                 type: "info",
                 title: `${m(msg`Claude switched to ${{ name: entry.toName }}`)}${where}`,
-                description: m(
-                  msg`${{ name: entry.fromName ?? "" }} ran out of usage (${{ window: entry.window ?? "" }}).`,
-                ),
+                // A switch T3 made while recovering a thread knows no window.
+                description: entry.window
+                  ? m(
+                      msg`${{ name: entry.fromName ?? "" }} ran out of usage (${{ window: entry.window }}).`,
+                    )
+                  : m(msg`${{ name: entry.fromName ?? "" }} ran out of usage.`),
                 actionProps: { children: m(msg("Accounts")), onClick: openAccounts },
               });
             } else if (entry.reason === "manual") {

@@ -5230,6 +5230,11 @@
   "f011c11c9abd934f": ["Automatic switching paused until ", ["time"], ": 5 switches in an hour."],
   "a00d7b6345067c28": "Add another account to keep working when this one runs out of usage.",
   "be525c9e8b9266ae": ["Next: ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Użycie jeszcze nieznane: ",
+    ["names"],
+    ". Sprawdź użycie, aby T3 mógł się na nie przełączyć."
+  ],
   "16cbf755b4ff4aa6": ["No included account has room left. Left out: ", ["names"], "."],
   "2610ccdf96713d05": "No other account has room left.",
   "f13b030dbd317a54": ["out of usage: ", ["window"]],

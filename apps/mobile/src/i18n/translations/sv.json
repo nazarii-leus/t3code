@@ -5019,6 +5019,11 @@
   "f011c11c9abd934f": ["Automatiskt byte pausat till ", ["time"], ": 5 byten på en timme."],
   "a00d7b6345067c28": "Lägg till ett konto till för att fortsätta arbeta när det här tar slut.",
   "be525c9e8b9266ae": ["Nästa: ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Användning ännu okänd: ",
+    ["names"],
+    ". Kontrollera användning så att T3 kan byta till dem."
+  ],
   "16cbf755b4ff4aa6": ["Inget medtaget konto har utrymme kvar. Uteslutna: ", ["names"], "."],
   "2610ccdf96713d05": "Inget annat konto har utrymme kvar.",
   "f13b030dbd317a54": ["slut på användning: ", ["window"]],

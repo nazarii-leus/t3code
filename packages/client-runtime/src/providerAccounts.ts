@@ -321,6 +321,19 @@ export function autoSwitchStatusText(
   }
   const next = snapshot.accounts.find((account) => account.id === autoSwitch.targetId);
   if (next) return resolve(msg`Next: ${{ name: next.name }}.`);
+  // Switching takes only an account whose usage it has read.
+  const unread = snapshot.accounts.filter(
+    (account) =>
+      !account.active &&
+      account.autoSwitch &&
+      account.state === "ready" &&
+      (account.usageLimits?.windows.length ?? 0) === 0,
+  );
+  if (unread.length > 0) {
+    return resolve(
+      msg`Usage not known yet: ${{ names: unread.map((account) => account.name).join(", ") }}. Check usage to let T3 switch to them.`,
+    );
+  }
   // Accounts with room that switching may not use.
   const leftOut = snapshot.accounts.filter(
     (account) =>

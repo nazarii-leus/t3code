@@ -5095,6 +5095,11 @@
   ],
   "a00d7b6345067c28": "Ajoutez un autre compte pour continuer quand celui-ci atteint sa limite.",
   "be525c9e8b9266ae": ["Suivant : ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Utilisation encore inconnue : ",
+    ["names"],
+    ". Vérifiez l’utilisation pour que T3 puisse y basculer."
+  ],
   "16cbf755b4ff4aa6": ["Aucun compte inclus n’a de marge. Exclus : ", ["names"], "."],
   "2610ccdf96713d05": "Aucun autre compte n’a de marge.",
   "f13b030dbd317a54": ["limite atteinte : ", ["window"]],

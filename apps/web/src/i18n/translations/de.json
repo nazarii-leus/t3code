@@ -407,6 +407,11 @@
   ],
   "a00d7b6345067c28": "Füge ein weiteres Konto hinzu, um weiterzuarbeiten, wenn dieses sein Limit erreicht.",
   "be525c9e8b9266ae": ["Als Nächstes: ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Nutzung noch unbekannt: ",
+    ["names"],
+    ". Prüfe die Nutzung, damit T3 zu ihnen wechseln kann."
+  ],
   "16cbf755b4ff4aa6": ["Kein einbezogenes Konto hat noch Kapazität. Ausgenommen: ", ["names"], "."],
   "2610ccdf96713d05": "Kein anderes Konto hat noch Kapazität.",
   "f13b030dbd317a54": ["Limit erreicht: ", ["window"]],
@@ -23703,6 +23708,7 @@
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
   "42b0198981292e39": ["Claude ist zu ", ["name"], " gewechselt"],
   "7caf7b9dea71c2aa": [["name"], " hat sein Limit erreicht (", ["window"], ")."],
+  "e717eece8a827253": [["name"], " hat sein Limit erreicht."],
   "99dc2bc33b72657d": "Konten",
   "2ba6c7690b3b95b2": ["Claude nutzt jetzt ", ["name"]],
   "a9acd27536dff9c3": "Von deinem Telefon.",

@@ -5057,6 +5057,11 @@
   ],
   "a00d7b6345067c28": "Füge ein weiteres Konto hinzu, um weiterzuarbeiten, wenn dieses sein Limit erreicht.",
   "be525c9e8b9266ae": ["Als Nächstes: ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Nutzung noch unbekannt: ",
+    ["names"],
+    ". Prüfe die Nutzung, damit T3 zu ihnen wechseln kann."
+  ],
   "16cbf755b4ff4aa6": ["Kein einbezogenes Konto hat noch Kapazität. Ausgenommen: ", ["names"], "."],
   "2610ccdf96713d05": "Kein anderes Konto hat noch Kapazität.",
   "f13b030dbd317a54": ["Limit erreicht: ", ["window"]],

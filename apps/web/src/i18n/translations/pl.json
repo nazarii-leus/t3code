@@ -402,6 +402,11 @@
   "f011c11c9abd934f": ["Automatic switching paused until ", ["time"], ": 5 switches in an hour."],
   "a00d7b6345067c28": "Add another account to keep working when this one runs out of usage.",
   "be525c9e8b9266ae": ["Next: ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Użycie jeszcze nieznane: ",
+    ["names"],
+    ". Sprawdź użycie, aby T3 mógł się na nie przełączyć."
+  ],
   "16cbf755b4ff4aa6": ["No included account has room left. Left out: ", ["names"], "."],
   "2610ccdf96713d05": "No other account has room left.",
   "f13b030dbd317a54": ["out of usage: ", ["window"]],
@@ -25255,6 +25260,7 @@
   "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
   "42b0198981292e39": ["Claude switched to ", ["name"]],
   "7caf7b9dea71c2aa": [["name"], " ran out of usage (", ["window"], ")."],
+  "e717eece8a827253": [["name"], ": limit użycia wyczerpany."],
   "99dc2bc33b72657d": "Accounts",
   "2ba6c7690b3b95b2": ["Claude now uses ", ["name"]],
   "a9acd27536dff9c3": "From your phone.",

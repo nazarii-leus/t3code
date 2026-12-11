@@ -309,6 +309,15 @@ describe("autoSwitchStatusText", () => {
     ],
     ["has no room left", snapshot([a, b]), "No other account has room left."],
     [
+      "names the accounts whose usage is not known yet, rather than saying they are full",
+      snapshot([
+        a,
+        account({ id: "b", name: "Team", usageLimits: null, usageError: "probe failed" }),
+        account({ id: "c", name: "Office", usageLimits: { checkedAt: "x", windows: [] } }),
+      ]),
+      "Usage not known yet: Team, Office. Check usage to let T3 switch to them.",
+    ],
+    [
       "does not name a left-out account that is limited",
       snapshot([
         a,

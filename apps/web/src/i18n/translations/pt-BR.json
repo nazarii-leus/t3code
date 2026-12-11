@@ -389,6 +389,11 @@
   "f011c11c9abd934f": ["Troca automática pausada até ", ["time"], ": 5 trocas em uma hora."],
   "a00d7b6345067c28": "Adicione outra conta para continuar trabalhando quando esta esgotar o uso.",
   "be525c9e8b9266ae": ["Próxima: ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Uso ainda desconhecido: ",
+    ["names"],
+    ". Verifique o uso para que o T3 possa trocar para elas."
+  ],
   "16cbf755b4ff4aa6": ["Nenhuma conta incluída tem uso disponível. Excluídas: ", ["names"], "."],
   "2610ccdf96713d05": "Nenhuma outra conta tem uso disponível.",
   "f13b030dbd317a54": ["sem uso: ", ["window"]],
@@ -23629,6 +23634,7 @@
   "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
   "42b0198981292e39": ["O Claude trocou para ", ["name"]],
   "7caf7b9dea71c2aa": [["name"], " esgotou o uso (", ["window"], ")."],
+  "e717eece8a827253": [["name"], " esgotou o uso."],
   "99dc2bc33b72657d": "Contas",
   "2ba6c7690b3b95b2": ["O Claude agora usa ", ["name"]],
   "a9acd27536dff9c3": "Do seu celular.",

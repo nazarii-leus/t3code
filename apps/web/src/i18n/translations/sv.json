@@ -387,6 +387,11 @@
   "f011c11c9abd934f": ["Automatiskt byte pausat till ", ["time"], ": 5 byten på en timme."],
   "a00d7b6345067c28": "Lägg till ett konto till för att fortsätta arbeta när det här tar slut.",
   "be525c9e8b9266ae": ["Nästa: ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Användning ännu okänd: ",
+    ["names"],
+    ". Kontrollera användning så att T3 kan byta till dem."
+  ],
   "16cbf755b4ff4aa6": ["Inget medtaget konto har utrymme kvar. Uteslutna: ", ["names"], "."],
   "2610ccdf96713d05": "Inget annat konto har utrymme kvar.",
   "f13b030dbd317a54": ["slut på användning: ", ["window"]],
@@ -23462,6 +23467,7 @@
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
   "42b0198981292e39": ["Claude bytte till ", ["name"]],
   "7caf7b9dea71c2aa": [["name"], " fick slut på användning (", ["window"], ")."],
+  "e717eece8a827253": [["name"], " fick slut på användning."],
   "99dc2bc33b72657d": "Konton",
   "2ba6c7690b3b95b2": ["Claude använder nu ", ["name"]],
   "a9acd27536dff9c3": "Från din telefon.",

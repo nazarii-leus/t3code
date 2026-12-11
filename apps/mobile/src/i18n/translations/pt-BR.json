@@ -5055,6 +5055,11 @@
   "f011c11c9abd934f": ["Troca automática pausada até ", ["time"], ": 5 trocas em uma hora."],
   "a00d7b6345067c28": "Adicione outra conta para continuar trabalhando quando esta esgotar o uso.",
   "be525c9e8b9266ae": ["Próxima: ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Uso ainda desconhecido: ",
+    ["names"],
+    ". Verifique o uso para que o T3 possa trocar para elas."
+  ],
   "16cbf755b4ff4aa6": ["Nenhuma conta incluída tem uso disponível. Excluídas: ", ["names"], "."],
   "2610ccdf96713d05": "Nenhuma outra conta tem uso disponível.",
   "f13b030dbd317a54": ["sem uso: ", ["window"]],

@@ -401,6 +401,11 @@
   ],
   "a00d7b6345067c28": "Ajoutez un autre compte pour continuer quand celui-ci atteint sa limite.",
   "be525c9e8b9266ae": ["Suivant : ", ["name"], "."],
+  "6ff37dd135ff5aef": [
+    "Utilisation encore inconnue : ",
+    ["names"],
+    ". Vérifiez l’utilisation pour que T3 puisse y basculer."
+  ],
   "16cbf755b4ff4aa6": ["Aucun compte inclus n’a de marge. Exclus : ", ["names"], "."],
   "2610ccdf96713d05": "Aucun autre compte n’a de marge.",
   "f13b030dbd317a54": ["limite atteinte : ", ["window"]],
@@ -23732,6 +23737,7 @@
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
   "42b0198981292e39": ["Claude est passé à ", ["name"]],
   "7caf7b9dea71c2aa": [["name"], " a atteint sa limite (", ["window"], ")."],
+  "e717eece8a827253": [["name"], " a atteint sa limite."],
   "99dc2bc33b72657d": "Comptes",
   "2ba6c7690b3b95b2": ["Claude utilise maintenant ", ["name"]],
   "a9acd27536dff9c3": "Depuis votre téléphone.",
