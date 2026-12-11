@@ -631,7 +631,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.flatMap((capabilities) =>
             DateTime.now.pipe(
               Effect.map((now) => ({
-                models: capabilities.models?.map((model) => model.value),
                 usageLimits: capabilities.usage
                   ? claudeUsageResponseToLimits({
                       response: capabilities.usage,

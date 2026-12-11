@@ -178,7 +178,6 @@ const service = Effect.fn("service")(function* (
       return accountDir.endsWith("acct-c.org")
         ? Effect.fail(new ClaudeAccountStoreError({ operation: "probe", detail: "timed out" }))
         : Effect.succeed({
-            models: ["claude-fable-5-2"],
             usageLimits: {
               checkedAt: "2026-11-21T12:00:00.000Z",
               windows: [{ id: "five_hour", kind: "session", label: "5-hour", usedPercent: 20 }],
@@ -214,6 +213,9 @@ const service = Effect.fn("service")(function* (
     probed,
     folderToken,
     writeFile: (file: string, value: unknown) => write(path.join(root, file), value),
+    readProfile: fileSystem
+      .readFileString(path.join(root, ".claude.json"))
+      .pipe(Effect.map((text) => JSON.parse(text) as Record<string, unknown>)),
     readIndex: fileSystem
       .readFileString(path.join(storeDir, "index.json"))
       .pipe(
@@ -265,6 +267,38 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
     );
 
     it.effect(
+      "switches to a stored account whose probe lists Claude Code's picker entries, not model ids",
+      () =>
+        Effect.gen(function* () {
+          // What Claude Code answers for a signed-in account: its model picker's entries.
+          const claudeCodeAnswer = {
+            models: ["default", "opus", "sonnet", "haiku"],
+            usageLimits: {
+              checkedAt: "2026-11-21T12:00:00.000Z",
+              windows: [
+                { id: "five_hour", kind: "session" as const, label: "5-hour", usedPercent: 20 },
+              ],
+            },
+          };
+          const t = yield* service({}, (account) =>
+            account === "acct-b.org" ? claudeCodeAnswer : undefined,
+          );
+          const snapshot = yield* t.accounts.checkUsage(null);
+          const b = snapshot.accounts.find((account) => account.id === "acct-b.org");
+          expect(b?.models).toEqual(["claude-fable-5-2"]);
+          const switched = yield* t.accounts.switchForLimit({
+            failedAt: DateTime.formatIso(yield* DateTime.now),
+            windowId: "five_hour",
+            windowLabel: "5-hour",
+            resetAt: "2100-01-01T00:00:00.000Z",
+            modelsInUse: ["claude-fable-5-2"],
+          });
+          expect(switched).toBeDefined();
+          expect(yield* t.folderToken).toBe("rt-b");
+        }),
+    );
+
+    it.effect(
       "charges a limit to the account that held it during the run, not the one active at its end",
       () =>
         Effect.gen(function* () {
@@ -273,7 +307,6 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           const t = yield* service({}, (account) =>
             account === "acct-b.org"
               ? {
-                  models: ["claude-fable-5-2"],
                   usageLimits: {
                     checkedAt: "2026-11-21T12:00:00.000Z",
                     windows: [
@@ -363,7 +396,6 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
         Effect.gen(function* () {
           const resetAt = "2100-01-01T00:00:00.000Z";
           const reading = (used: number, resets: string) => ({
-            models: ["claude-fable-5-2"],
             usageLimits: {
               checkedAt: "2026-11-21T12:00:00.000Z",
               windows: [
@@ -433,10 +465,7 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           // A's readings are from before the failure: they still show room. B, active at the failure, reads its own room.
           const t = yield* service(
             {},
-            (account) =>
-              account === "acct-a.org"
-                ? { models: ["claude-fable-5-2"], usageLimits: room }
-                : undefined,
+            (account) => (account === "acct-a.org" ? { usageLimits: room } : undefined),
             room,
           );
           yield* t.accounts.checkUsage(null);
@@ -507,7 +536,6 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
             (account) =>
               account === "acct-b.org"
                 ? {
-                    models: ["claude-fable-5-2"],
                     usageLimits: {
                       checkedAt: "2026-12-11T07:33:00.000Z",
                       windows: [
@@ -519,7 +547,6 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
                   }
                 : account === "acct-c.org"
                   ? {
-                      models: ["claude-fable-5-2"],
                       usageLimits: {
                         checkedAt: "2026-12-11T07:33:00.000Z",
                         windows: [window("seven_day", "weekly", 40, "2026-12-12T19:00:00.364Z")],
@@ -541,9 +568,7 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
     it.effect("says a stored account's usage could not be read when its probe brings none", () =>
       Effect.gen(function* () {
         const t = yield* service({}, (account) =>
-          account === "acct-b.org"
-            ? { models: ["claude-fable-5-2"], usageLimits: undefined }
-            : undefined,
+          account === "acct-b.org" ? { usageLimits: undefined } : undefined,
         );
         const snapshot = yield* t.accounts.checkUsage(null);
         const b = snapshot.accounts.find((account) => account.id === "acct-b.org");
@@ -645,6 +670,92 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
         yield* t.writeFile(".claude.json", profile("org"));
         yield* t.accounts.refresh;
         expect(yield* kindOfA).toBe("team");
+      }),
+    );
+
+    it.effect("a switch makes Claude's profile describe the account it signed in, both ways", () =>
+      Effect.gen(function* () {
+        const oauthAccount = (accountUuid: string) => ({
+          accountUuid,
+          organizationUuid: "org",
+          emailAddress: `${accountUuid}@example.com`,
+        });
+        const t = yield* service({
+          ".claude.json": { oauthAccount: oauthAccount("acct-a"), projects: { "/w": { x: 1 } } },
+          "store/acct-b.org/.claude.json": { oauthAccount: oauthAccount("acct-b") },
+        });
+        const profile = t.readProfile;
+        const user = { clientId: null, kind: "web" as const };
+        yield* t.accounts.use("acct-b.org", user);
+        expect((yield* profile).oauthAccount).toEqual(oauthAccount("acct-b"));
+        // Everything else in the profile is Claude's own and stays.
+        expect((yield* profile).projects).toEqual({ "/w": { x: 1 } });
+        yield* t.accounts.use("acct-a.org", user);
+        expect((yield* profile).oauthAccount).toEqual(oauthAccount("acct-a"));
+      }),
+    );
+
+    it.effect("at start, points a profile left on another account at the signed-in one", () =>
+      Effect.gen(function* () {
+        const oauthAccount = (accountUuid: string) => ({ accountUuid, organizationUuid: "org" });
+        const t = yield* service({
+          // An earlier version switched to A and left the profile on B.
+          ".claude.json": { oauthAccount: oauthAccount("acct-b"), numStartups: 7 },
+          "store/acct-a.org/.claude.json": { oauthAccount: oauthAccount("acct-a") },
+        });
+        expect(yield* t.readProfile).toEqual({
+          oauthAccount: oauthAccount("acct-a"),
+          numStartups: 7,
+        });
+      }),
+    );
+
+    it.effect("keeps what Claude writes to its profile during a switch", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        // Claude saves its profile while T3 prepares its own write, `times` times.
+        const claudeWriting = (times: number) => {
+          let left = times;
+          return FileSystem.FileSystem.of({
+            ...fileSystem,
+            writeFileString: (file, data, options) => {
+              const profile = file.replace(/\.t3-\d+$/, "");
+              if (profile === file || !profile.endsWith(".claude.json") || left-- <= 0) {
+                return fileSystem.writeFileString(file, data, options);
+              }
+              return fileSystem.readFileString(profile).pipe(
+                Effect.map((text) => ({ ...JSON.parse(text), numStartups: times - left })),
+                Effect.flatMap((saved) =>
+                  fileSystem.writeFileString(profile, JSON.stringify(saved)),
+                ),
+                Effect.andThen(fileSystem.writeFileString(file, data, options)),
+              );
+            },
+          });
+        };
+        const oauthAccount = (accountUuid: string) => ({ accountUuid, organizationUuid: "org" });
+        const files = {
+          ".claude.json": { oauthAccount: oauthAccount("acct-a") },
+          "store/acct-b.org/.claude.json": { oauthAccount: oauthAccount("acct-b") },
+        };
+        const user = { clientId: null, kind: "web" as const };
+
+        const once = yield* service(files).pipe(
+          Effect.provideService(FileSystem.FileSystem, claudeWriting(1)),
+        );
+        yield* once.accounts.use("acct-b.org", user);
+        expect(yield* once.readProfile).toEqual({
+          oauthAccount: oauthAccount("acct-b"),
+          numStartups: 1,
+        });
+
+        // Claude never stops: the switch still happens and Claude's profile is left as it wrote it.
+        const always = yield* service(files).pipe(
+          Effect.provideService(FileSystem.FileSystem, claudeWriting(100)),
+        );
+        yield* always.accounts.use("acct-b.org", user);
+        expect(yield* always.folderToken).toBe("rt-b");
+        expect((yield* always.readProfile).oauthAccount).toEqual(oauthAccount("acct-a"));
       }),
     );
   });
