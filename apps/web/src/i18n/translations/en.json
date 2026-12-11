@@ -5926,6 +5926,7 @@
   "65c6ae1b8c479bd9": "Create T3 threads",
   "0bf893cf81f4d690": "Start a T3 thread",
   "991645bf3b64de7e": "List T3 threads",
+  "1a44bee7d64a1541": "List a T3 thread's children",
   "fd3ad10da61be23e": "Read a T3 thread",
   "a4ec28193a956093": "Send to a T3 thread",
   "aff5dac41c1f2c66": "Wait for a T3 thread",

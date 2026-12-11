@@ -6031,6 +6031,7 @@
   "65c6ae1b8c479bd9": "Criar threads do T3",
   "0bf893cf81f4d690": "Iniciar uma thread do T3",
   "991645bf3b64de7e": "Listar threads do T3",
+  "1a44bee7d64a1541": "Listar os filhos de uma thread do T3",
   "fd3ad10da61be23e": "Ler uma thread do T3",
   "a4ec28193a956093": "Enviar para uma thread do T3",
   "aff5dac41c1f2c66": "Aguardar uma thread do T3",

@@ -31,6 +31,13 @@ describe("resolveT3McpToolPresentation", () => {
       expect(resolveT3McpToolPresentation(`mcp__another-server__${tool}`), tool).toBeNull();
     }
   });
+
+  it("names the family tool as its server title does", () => {
+    expect(resolveT3McpToolPresentation("mcp__t3-code__t3_thread_family")).toEqual({
+      displayName: "List a T3 thread's children",
+      logo: "t3-code",
+    });
+  });
 });
 
 describe("resolveT3McpSummaryAction", () => {
