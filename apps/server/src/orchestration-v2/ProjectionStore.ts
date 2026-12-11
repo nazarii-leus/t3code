@@ -2102,10 +2102,8 @@ const waitsOnUser = (
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
-/** `ownerTask`: the parent's task record of a provider-native child, which carries its state. */
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
-  ownerTask: Pick<OrchestrationV2Subagent, "origin" | "status" | "completedAt"> | null = null,
 ): OrchestrationV2ThreadShell {
   const providerSession =
     projection.providerSessions
@@ -2201,8 +2199,6 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
-  const runlessTask =
-    latestRun == null && ownerTask?.origin === "provider_native" ? ownerTask : null;
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2248,8 +2244,7 @@ export function threadShellFromProjection(
     latestRunId: latestRun?.id ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
-    latestRunCompletedAt:
-      latestRun?.completedAt ?? (runlessTask === null ? null : runlessTask.completedAt),
+    latestRunCompletedAt: latestRun?.completedAt ?? null,
     latestRunStopRequested:
       latestRun != null &&
       projection.turnItems.some(
@@ -2265,9 +2260,7 @@ export function threadShellFromProjection(
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
-    status:
-      latestRun?.status ??
-      (runlessTask === null ? "idle" : shellStatusFromTaskStatus(runlessTask.status)),
+    status: latestRun?.status ?? "idle",
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,

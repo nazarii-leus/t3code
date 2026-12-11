@@ -2814,16 +2814,9 @@ it.effect("a run-less provider subagent's shell takes its state from its owning 
       });
     };
     const shellsOf = Effect.fnUntraced(function* (childThreadId: ThreadId) {
-      const owner = (yield* store.getThreadProjection(parentId)).subagents.find(
-        (subagent) => subagent.childThreadId === childThreadId,
-      );
       return [
         yield* store.getThreadShell(childThreadId),
         (yield* store.getShellSnapshot()).threads.find((shell) => shell.id === childThreadId),
-        ProjectionStore.threadShellFromProjection(
-          yield* store.getThreadProjection(childThreadId),
-          owner ?? null,
-        ),
       ];
     });
 
