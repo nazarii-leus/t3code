@@ -4,6 +4,7 @@ import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
   subagentThreadTarget,
+  threadChildrenReadTarget,
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
   type ThreadTurnSubagents,
@@ -22,12 +23,13 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
-import { use } from "react";
+import { use, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
@@ -42,6 +44,8 @@ import { SubagentStopButton } from "./SubagentStopButton";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
@@ -103,13 +107,21 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
       : environmentThreadShells.quietThreadShellAtom(target),
     (shell) => (shell?.runningSubagentCount ?? 0) > 0,
   );
-  if (target === null) return false;
-  if (hasRunningSubagent) return true;
-  return hasAnyThreadSubagents({
-    currentThreadId: target.threadId,
-    projection: subagentsSource,
-    shells: descendantShells,
-  });
+  const loaded =
+    target !== null &&
+    (hasRunningSubagent ||
+      hasAnyThreadSubagents({
+        currentThreadId: target.threadId,
+        projection: subagentsSource,
+        shells: descendantShells,
+      }));
+  // Archived children are not loaded here, so a thread with no other child asks the family read.
+  const familyRead = useEnvironmentQuery(
+    target === null || loaded
+      ? null
+      : orchestrationEnvironment.threadChildren(threadChildrenReadTarget(target)),
+  );
+  return loaded || (familyRead.data?.length ?? 0) > 0;
 }
 
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
@@ -127,19 +139,22 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.familyDescendantsAtom(target));
+  const children = useEnvironmentQuery(
+    orchestrationEnvironment.threadChildren(threadChildrenReadTarget(target)),
+  );
+  const [showArchived, setShowArchived] = useState(false);
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
+    children: children.data ?? undefined,
+    includeArchived: showArchived,
     resolve: messages,
   });
-  const reachSubagents = [
-    ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-    ...[...overview.workflowMemberDescendants.values()].flatMap((descendants) =>
-      descendants.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-    ),
-  ];
-  const reach = useLinkedThreadReach(target.environmentId, reachSubagents);
+  const reach = useLinkedThreadReach(target.environmentId, [
+    ...overview.rows,
+    ...[...overview.workflowMemberDescendants.values()].flat(),
+  ]);
   const hasLiveAgent = overview.liveCount > 0;
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
@@ -218,6 +233,13 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
+      {children.data?.some((entry) => entry.archived === true) === true ? (
+        <ListToggleRow
+          label={gt`Show archived`}
+          value={showArchived}
+          onValueChange={setShowArchived}
+        />
+      ) : null}
       {overview.rows.length === 0 ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
           <T>No agents yet</T>
@@ -298,15 +320,26 @@ function AgentRow(props: {
           status: row.status,
           result: null,
         }
-      : null);
+      : row.entry !== null
+        ? {
+            threadId: row.parentThreadId,
+            childThreadId: row.childThreadId,
+            model: null,
+            title: row.entry.title || null,
+            prompt: "",
+            status: row.status,
+            result: null,
+            ...(row.remoteChild === undefined ? {} : { remoteChild: row.remoteChild }),
+          }
+        : null);
   if (displaySubagent === null) return null;
 
-  const target: SubagentThreadTarget | null =
-    row.subagent !== null
-      ? subagentThreadTarget(row.subagent, props.environmentId, reach.ownConnection, reach.isLinked)
-      : row.childThreadId !== null
-        ? { environmentId: props.environmentId, threadId: row.childThreadId }
-        : null;
+  const target = subagentThreadTarget(
+    row,
+    props.environmentId,
+    reach.ownConnection,
+    reach.isLinked,
+  );
 
   const rowView = (
     <View className="flex-row items-stretch py-3.5">
@@ -316,7 +349,16 @@ function AgentRow(props: {
           environmentId={props.environmentId}
           subagent={displaySubagent}
           canOpenRemote={target !== null}
-          elapsed={<AgentElapsed row={row} tickSeconds={props.tickSeconds} />}
+          elapsed={
+            <>
+              {row.childShell === null && row.entry?.archived === true ? (
+                <Text className="shrink-0 text-xs text-foreground-muted">
+                  <T>Archived</T>
+                </Text>
+              ) : null}
+              <AgentElapsed row={row} tickSeconds={props.tickSeconds} />
+            </>
+          }
         />
       </View>
     </View>

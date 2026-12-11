@@ -458,17 +458,8 @@ function SubagentRowItem(props: {
   );
   const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
 
-  const remoteChild =
-    subagent?.remoteChild ??
-    (row.entry?.environmentId !== undefined && row.entry.threadId !== null
-      ? {
-          environmentId: row.entry.environmentId,
-          threadId: row.entry.threadId,
-          label: row.entry.environmentLabel ?? "",
-        }
-      : undefined);
-  if (remoteChild !== undefined) {
-    return <RemoteSubagentRow row={row} remoteChild={remoteChild} subagent={subagent} />;
+  if (row.remoteChild !== undefined) {
+    return <RemoteSubagentRow row={row} remoteChild={row.remoteChild} subagent={subagent} />;
   }
 
   const title = formatSubagentDisplayTitle(

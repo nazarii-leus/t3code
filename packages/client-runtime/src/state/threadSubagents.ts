@@ -1,9 +1,11 @@
 import * as DateTime from "effect/DateTime";
 import {
   isOrchestrationV2WorkActive,
+  ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
   threadDrawnParentOf,
   type EnvironmentId,
   type NodeId,
+  type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadFamilyEntry,
   type OrchestrationV2ThreadProjection,
@@ -407,8 +409,10 @@ export interface ThreadSubagentOverviewRow {
   readonly subagent: Subagent | null;
   readonly rawSubagent: Subagent | null;
   readonly childShell: OrchestrationV2ThreadShell | null;
-  /** The family read's entry for a child session, a fork, or a child below one. */
+  /** The family read's entry for this child, when the read lists it. */
   readonly entry: OrchestrationV2ThreadFamilyEntry | null;
+  /** The thread of a task that runs in a linked environment, from its task or its entry. */
+  readonly remoteChild?: OrchestrationV2RemoteTaskChild;
   readonly workflowGroup: SubagentWorkflowGroup | null;
   readonly stopTarget: OverviewSubagentStopTarget | null;
   readonly status: OrchestrationV2TurnItemStatus;
@@ -518,6 +522,21 @@ export function filterNonRolledBackSubagentShells(
     }
     return true;
   });
+}
+
+/** The family read the subagents views show: every depth, archived threads included. */
+export function threadChildrenReadTarget(ref: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  return {
+    environmentId: ref.environmentId,
+    input: {
+      threadId: ref.threadId,
+      depth: ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
+      includeArchived: true,
+    },
+  };
 }
 
 /**
@@ -693,6 +712,15 @@ export function deriveThreadSubagentsOverview(input: {
     const entry =
       params.entry ??
       (childThreadId === null ? null : (entriesByThreadId.get(childThreadId) ?? null));
+    const remoteChild =
+      projected?.remoteChild ??
+      (entry?.environmentId === undefined || entry.threadId === null
+        ? undefined
+        : {
+            environmentId: entry.environmentId,
+            threadId: entry.threadId,
+            label: entry.environmentLabel ?? "",
+          });
     const workflowGroup =
       params.workflowGroup !== undefined
         ? params.workflowGroup
@@ -771,6 +799,7 @@ export function deriveThreadSubagentsOverview(input: {
         rawSubagent: projected,
         childShell,
         entry,
+        ...(remoteChild === undefined ? {} : { remoteChild }),
         workflowGroup,
         stopTarget: resolveOverviewSubagentStopTarget({
           subagent: projected,

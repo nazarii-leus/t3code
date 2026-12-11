@@ -3901,6 +3901,8 @@
   "dbdf2bf688ab29ef": "Stoppen",
   "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
+  "512c0fd8ae5f4b68": "Archiviert",
+  "b27e930ba50ceb72": "Archivierte anzeigen",
   "20102b1884591f73": "Noch keine Agenten",
   "c0ba1ec68e4e3faf": "Befehl",
   "56a4f42d7088ad75": "Monitor",
@@ -13358,6 +13360,7 @@
     ["label"]
   ],
   "2a61b633ec5035a5": "Noch keine Agenten",
+  "9e0e71048f2e77ca": "Archiviert",
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "667bf02685203ecc": "Threads anordnen schließen",

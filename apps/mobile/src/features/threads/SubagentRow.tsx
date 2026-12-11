@@ -28,7 +28,6 @@ type SubagentRowSubagent = Pick<
   | "childThreadId"
   | "model"
   | "modelSelection"
-  | "providerInstanceId"
   | "title"
   | "prompt"
   | "status"
@@ -37,6 +36,8 @@ type SubagentRowSubagent = Pick<
   | "remoteChild"
 > & {
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
+  /** Absent for a child known only from the family read: its provider and model are unknown. */
+  readonly providerInstanceId?: OrchestrationV2Subagent["providerInstanceId"] | undefined;
 };
 
 export function SubagentRow(props: {
@@ -95,7 +96,9 @@ export function SubagentRow(props: {
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
           ) : null}
         </View>
-        <SubagentMetadata environmentId={props.environmentId} subagent={props.subagent} />
+        {props.subagent.providerInstanceId === undefined ? null : (
+          <SubagentMetadata environmentId={props.environmentId} subagent={props.subagent} />
+        )}
         {detail ? (
           <Text
             numberOfLines={3}

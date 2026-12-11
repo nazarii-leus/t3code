@@ -20,6 +20,7 @@ import {
   hasAnyThreadSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
+  subagentThreadTarget,
 } from "./threadSubagents.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
@@ -491,6 +492,53 @@ describe("deriveThreadSubagentsOverview", () => {
     });
     expect(overview.rows.find((row) => row.childThreadId === "shared")?.entry?.kind).toBe(
       "child_session",
+    );
+  });
+
+  it("opens each family row's thread where it lives", () => {
+    const here = EnvironmentId.make("environment-here");
+    const remoteEnvironmentId = EnvironmentId.make("environment-linked");
+    const sessionId = ThreadId.make("session");
+    const overview = deriveThreadSubagentsOverview({
+      currentThreadId: parentId,
+      projection: null,
+      shells: [shell("session", { tags: [threadParentTag(parentId)] })],
+      children: [
+        entry("session", { children: 2 }),
+        entry("archived", { parentThreadId: sessionId, depth: 2, archived: true }),
+        entry("remote", {
+          kind: "linked_task",
+          taskId: NodeId.make("linked-task"),
+          environmentId: remoteEnvironmentId,
+          environmentLabel: "Build box",
+          parentThreadId: sessionId,
+          depth: 2,
+          settled: null,
+          archived: null,
+          children: null,
+        }),
+      ],
+    });
+
+    const targets = overview.rows.map((row) =>
+      subagentThreadTarget(
+        row,
+        here,
+        () => undefined,
+        () => true,
+      ),
+    );
+    expect(targets).toHaveLength(3);
+    expect(targets).toEqual(
+      expect.arrayContaining([
+        { environmentId: here, threadId: sessionId },
+        { environmentId: here, threadId: ThreadId.make("archived") },
+        {
+          environmentId: remoteEnvironmentId,
+          threadId: ThreadId.make("remote"),
+          linked: { viaEnvironmentId: here, label: "Build box" },
+        },
+      ]),
     );
   });
 

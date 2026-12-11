@@ -21,12 +21,14 @@ import {
   type OverviewSubagentStopTarget,
   type SubagentThreadTarget,
   subagentThreadTarget,
+  threadChildrenReadTarget,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadFamilyEntry,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -62,6 +64,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { Switch } from "../settings/controls.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
@@ -76,6 +79,9 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
+const NO_FAMILY_READ = Atom.make(
+  AsyncResult.initial<ReadonlyArray<OrchestrationV2ThreadFamilyEntry>>(),
+);
 
 function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolean {
   return (shell?.runningSubagentCount ?? 0) > 0;
@@ -107,7 +113,7 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       : environmentThreadShells.quietThreadShellAtom(threadRef),
     selectHasRunningSubagents,
   );
-  return useMemo(() => {
+  const loaded = useMemo(() => {
     if (threadRef === null) return false;
     if (hasRunningSubagent) return true;
     return hasAnyThreadSubagents({
@@ -116,6 +122,13 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       shells: descendantShells,
     });
   }, [descendantShells, hasRunningSubagent, subagentsSource, threadRef]);
+  // Archived children are not loaded here, so a thread with no other child asks the family read.
+  const familyRead = useAtomValue(
+    threadRef === null || loaded
+      ? NO_FAMILY_READ
+      : orchestrationEnvironment.threadChildren(threadChildrenReadTarget(threadRef)),
+  );
+  return loaded || (AsyncResult.getOrElse(familyRead, () => null)?.length ?? 0) > 0;
 }
 
 /**
@@ -160,7 +173,7 @@ function agentTitle(
 
 function rowTitle(row: ThreadSubagentOverviewRow, resolve: MessageResolver): string {
   if (row.subagent !== null) return agentTitle(row.subagent, resolve);
-  const title = row.childShell?.title?.trim();
+  const title = row.childShell?.title?.trim() || row.entry?.title.trim();
   return title ? formatSubagentDisplayTitle(title) : resolve(msg("Subagent"));
 }
 
@@ -320,7 +333,7 @@ function AgentRow(props: {
           <Text fontSize={12} fontWeight="medium" color={color}>
             {summarizeSubagentStatuses([row.status], m)}
           </Text>
-          {row.subagent?.remoteChild === undefined ? null : (
+          {row.remoteChild === undefined ? null : (
             <Text
               fontSize={12}
               color={theme.muted}
@@ -328,9 +341,14 @@ function AgentRow(props: {
               iosRenderer="label"
               layout={{ flexShrink: 1 }}
             >
-              {m(msg`on ${{ label: row.subagent.remoteChild.label }}`)}
+              {m(msg`on ${{ label: row.remoteChild.label }}`)}
             </Text>
           )}
+          {row.childShell === null && row.entry?.archived === true ? (
+            <Text fontSize={12} color={theme.muted}>
+              {m(msg("Archived"))}
+            </Text>
+          ) : null}
           <View layout={{ flex: 1 }} />
           {elapsed === null ? null : (
             <Text fontSize={12} color={theme.muted}>
@@ -402,23 +420,25 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.familyDescendantsAtom(threadRef));
+  const children = AsyncResult.getOrElse(
+    useAtomValue(orchestrationEnvironment.threadChildren(threadChildrenReadTarget(threadRef))),
+    () => null,
+  );
+  const [showArchived, setShowArchived] = useState(false);
   const overview = useMemo(
     () =>
       deriveThreadSubagentsOverview({
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
+        children: children ?? undefined,
+        includeArchived: showArchived,
         resolve: m,
       }),
-    [descendantShells, m, subagentsSource, threadRef.threadId],
+    [children, descendantShells, m, showArchived, subagentsSource, threadRef.threadId],
   );
   const reachSubagents = useMemo(
-    () => [
-      ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-      ...[...overview.workflowMemberDescendants.values()].flatMap((descendants) =>
-        descendants.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
-      ),
-    ],
+    () => [...overview.rows, ...[...overview.workflowMemberDescendants.values()].flat()],
     [overview.rows, overview.workflowMemberDescendants],
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, reachSubagents);
@@ -486,24 +506,30 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     navigation.push("Thread", threadParams);
   };
 
-  const resolveRowTarget = (row: ThreadSubagentOverviewRow): SubagentThreadTarget | null => {
-    if (row.subagent !== null) {
-      return subagentThreadTarget(
-        row.subagent,
-        threadRef.environmentId,
-        reach.ownConnection,
-        reach.isLinked,
-      );
-    }
-    return row.childThreadId === null
-      ? null
-      : { environmentId: threadRef.environmentId, threadId: row.childThreadId };
-  };
+  const resolveRowTarget = (row: ThreadSubagentOverviewRow): SubagentThreadTarget | null =>
+    subagentThreadTarget(row, threadRef.environmentId, reach.ownConnection, reach.isLinked);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {inspector === undefined ? null : <NavigationBar title={{ text: m(msg("Agents")) }} />}
       <ScrollPage paddingHorizontal={20} paddingBottom={24}>
+        {children?.some((entry) => entry.archived === true) === true ? (
+          <View
+            key="archived"
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              paddingTop: 12,
+              paddingBottom: 12,
+            }}
+          >
+            <Text fontSize={15} color={theme.foreground} layout={{ flex: 1 }}>
+              {m(msg("Show archived"))}
+            </Text>
+            <Switch value={showArchived} onChange={setShowArchived} />
+          </View>
+        ) : null}
         {overview.rows.length === 0 ? (
           <Text
             key="empty"

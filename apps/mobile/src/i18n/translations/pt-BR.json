@@ -3920,6 +3920,8 @@
   "dbdf2bf688ab29ef": "Parar",
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "00dc6c25d399e444": "Não foi possível parar o agente",
+  "512c0fd8ae5f4b68": "Arquivado",
+  "b27e930ba50ceb72": "Mostrar arquivados",
   "20102b1884591f73": "Nenhum agente ainda",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
@@ -13297,6 +13299,7 @@
     ["label"]
   ],
   "2a61b633ec5035a5": "Nenhum agente ainda",
+  "9e0e71048f2e77ca": "Arquivado",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Mover para cima e Mover para baixo reordenam dentro desta seção. As outras ações movem entre seções.",
   "667bf02685203ecc": "Fechar organização de threads",
