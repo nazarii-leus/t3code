@@ -5375,6 +5375,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
+                        // A counter's filter draws a group only around threads it shows.
+                        if (
+                          attentionFilterKeys !== null &&
+                          (outline.section === "settled" ||
+                            outline.section === "snoozed" ||
+                            !outline.members.some((member) =>
+                              attentionFilterKeys.has(threadShellKey(member)),
+                            ))
+                        ) {
+                          continue;
+                        }
                         const pinTargets = groupPinTargets(outline);
                         items.push(
                           <SidebarThreadGroup

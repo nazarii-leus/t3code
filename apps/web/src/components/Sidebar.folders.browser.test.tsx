@@ -459,6 +459,28 @@ describe("sidebar folders", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/thread-4"));
   });
 
+  it("draws no group heading under a counter's filter when none of its threads is shown", async () => {
+    const grouped = (index: number) =>
+      ({
+        ...thread(index, `Grouped ${index}`, { tags: ["in:Team"], pinned: true }),
+        group: { id: "g1", name: "Batch" },
+      }) as never;
+    const { stack } = setup({
+      threads: [...THREADS, grouped(7), grouped(8)],
+      layout: [],
+      routeThread: 6,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Batch")).toBeInTheDocument();
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Needs you · 1 thread")).toBeInTheDocument();
+
+    await expect.element(screen.getByText("Batch")).not.toBeInTheDocument();
+  });
+
   it("filters the tree by a counter, keeps answered rows, and shows all again on Esc", async () => {
     const { stack } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
