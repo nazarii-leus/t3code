@@ -41,6 +41,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  OrchestrationV2ThreadFamilyEntry,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
@@ -476,6 +477,44 @@ export const OrchestratorMcpThreadListResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListResult.Type;
 
+export const OrchestratorMcpThreadFamilyInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  /** Default: your thread. */
+  threadId: Schema.optional(ThreadId),
+  depth: Schema.optional(clampedPositiveInt(5)).annotate({
+    description: "Levels below the thread. Default 1, max 5.",
+  }),
+  include: Schema.optional(
+    Schema.Struct({
+      /** Default true. False leaves out finished entries whose result was seen. */
+      finished: Schema.optional(Schema.Boolean),
+      /** Default false. */
+      archived: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  cursor: Schema.optional(NonNegativeInt),
+  limit: Schema.optional(clampedPositiveInt(100)),
+});
+export type OrchestratorMcpThreadFamilyInput = typeof OrchestratorMcpThreadFamilyInput.Type;
+
+export const OrchestratorMcpThreadFamilyEntry = Schema.Struct({
+  ...OrchestrationV2ThreadFamilyEntry.fields,
+  /** Where the entry is: this environment, or the linked one a linked task runs in. */
+  environmentId: EnvironmentId,
+  /** Absent for an entry with no thread. */
+  link: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpThreadFamilyEntry = typeof OrchestratorMcpThreadFamilyEntry.Type;
+
+export const OrchestratorMcpThreadFamilyResult = Schema.Struct({
+  threadId: ThreadId,
+  /** Each entry before its own children, newest first among siblings. */
+  entries: Schema.Array(OrchestratorMcpThreadFamilyEntry),
+  nextCursor: Schema.NullOr(NonNegativeInt),
+  total: NonNegativeInt,
+});
+export type OrchestratorMcpThreadFamilyResult = typeof OrchestratorMcpThreadFamilyResult.Type;
+
 export const OrchestratorMcpThreadReadInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
@@ -517,6 +556,18 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String),
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
+  /**
+   * The thread here it is a child of: by its `parent:` tag (`tag`, a child session) or by its
+   * lineage (a fork, or a task or subagent). Absent from linked environments that predate it.
+   */
+  parent: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        threadId: ThreadId,
+        relation: Schema.Literals(["tag", "fork", "subagent"]),
+      }),
+    ),
+  ),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   runCount: NonNegativeInt,

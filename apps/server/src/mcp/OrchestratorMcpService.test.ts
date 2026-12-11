@@ -13,6 +13,7 @@ import {
   type OrchestratorMcpCapabilitiesResult,
   type Project,
   OrchestratorMcpTarget,
+  type OrchestrationV2ThreadFamilyEntry,
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
@@ -4874,4 +4875,187 @@ describe("agentExchangeSinceUser", () => {
       4,
     );
   });
+});
+
+describe("OrchestratorMcpService thread family", () => {
+  const environmentId = EnvironmentId.make("environment:family");
+  const linkedEnvironmentId = EnvironmentId.make("environment:family-linked");
+  const client: McpInvocationScope = {
+    environmentId,
+    requestNamespace: "client:family",
+    thread: undefined,
+    client: { sessionId: "family", label: "Claude Code", access: "full-access" },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+  const parentId = ThreadId.make("thread:family");
+  const id = (name: string) => ThreadId.make(`thread:family:${name}`);
+  const entry = (
+    kind: OrchestrationV2ThreadFamilyEntry["kind"],
+    name: string,
+    fields: Partial<OrchestrationV2ThreadFamilyEntry> = {},
+  ): OrchestrationV2ThreadFamilyEntry => ({
+    kind,
+    threadId: id(name),
+    taskId: null,
+    parentThreadId: parentId,
+    depth: 1,
+    title: name,
+    state: "running",
+    finished: false,
+    unreadResult: false,
+    settled: false,
+    archived: false,
+    children: 0,
+    ...fields,
+  });
+  const family = [
+    entry("child_session", "session", { children: 1 }),
+    entry("child_session", "grandchild", { depth: 2, parentThreadId: id("session") }),
+    entry("fork", "fork", { state: "completed", finished: true }),
+    entry("delegated_task", "delegated", {
+      taskId: NodeId.make("node:family:delegated"),
+      state: "completed",
+      finished: true,
+      unreadResult: true,
+    }),
+    entry("provider_subagent", "native", {
+      threadId: null,
+      taskId: NodeId.make("node:family:native"),
+    }),
+    entry("linked_task", "remote", {
+      taskId: NodeId.make("node:family:linked"),
+      environmentId: linkedEnvironmentId,
+      children: null,
+    }),
+  ];
+  const requests: Array<unknown> = [];
+  const child = {
+    ...liveThreadShell(id("session")),
+    tags: [`parent:${parentId}`],
+  } as unknown as OrchestrationV2ThreadShell;
+  const childProjection = {
+    thread: child,
+    runs: [],
+    visibleTurnItems: [],
+    providerTurns: [],
+    runtimeRequests: [],
+    messages: [],
+    contextTransfers: [],
+    subagents: [],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const service = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(
+              threadId === parentId
+                ? liveThreadShell(parentId)
+                : threadId === child.id
+                  ? child
+                  : null,
+            ),
+          getThreadChildren: (input) => {
+            requests.push(input);
+            return Effect.succeed(family.filter((member) => member.depth <= input.depth));
+          },
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getThreadRecords: () => Effect.succeed(childProjection),
+          getProjectThreadRecords: () => Effect.succeed(childProjection),
+          getRunCount: () => Effect.succeed(0),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      ),
+    ),
+  );
+
+  it.effect("lists every kind of child, nested ones at their depth, with where each is", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      requests.length = 0;
+      const read = yield* mcp.threadFamily(client, { threadId: parentId, depth: 2 });
+      assert.deepEqual(requests, [{ threadId: parentId, depth: 2, includeArchived: false }]);
+      assert.deepEqual(
+        read.entries.map((member) => [
+          member.kind,
+          member.depth,
+          member.children,
+          member.environmentId,
+          member.link !== undefined,
+        ]),
+        [
+          ["child_session", 1, 1, environmentId, true],
+          ["child_session", 2, 0, environmentId, true],
+          ["fork", 1, 0, environmentId, true],
+          ["delegated_task", 1, 0, environmentId, true],
+          ["provider_subagent", 1, 0, environmentId, false],
+          ["linked_task", 1, null, linkedEnvironmentId, true],
+        ],
+      );
+      assert.deepEqual([read.threadId, read.total, read.nextCursor], [parentId, 6, null]);
+      yield* mcp.threadFamily(client, { threadId: parentId, include: { archived: true } });
+      assert.deepEqual(requests.at(-1), { threadId: parentId, depth: 1, includeArchived: true });
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("leaves out finished children whose result was seen when asked", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = yield* mcp.threadFamily(client, {
+        threadId: parentId,
+        include: { finished: false },
+      });
+      assert.deepEqual(
+        read.entries.map((member) => member.kind),
+        ["child_session", "delegated_task", "provider_subagent", "linked_task"],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("pages the entries once each", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const input = { threadId: parentId, include: { finished: false }, limit: 2 };
+      const first = yield* mcp.threadFamily(client, input);
+      assert.deepEqual([first.entries.length, first.nextCursor, first.total], [2, 2, 4]);
+      const second = yield* mcp.threadFamily(client, { ...input, cursor: 2 });
+      assert.deepEqual([second.entries.length, second.nextCursor], [2, null]);
+      assert.sameMembers(
+        [...first.entries, ...second.entries].map((member) => member.kind),
+        ["child_session", "delegated_task", "provider_subagent", "linked_task"],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("needs a thread id outside a thread, and a thread that exists", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const outside = yield* mcp.threadFamily(client, {}).pipe(Effect.flip);
+      assert.equal(outside.code, "invalid_request");
+      const missing = yield* mcp
+        .threadFamily(client, { threadId: ThreadId.make("thread:family:missing") })
+        .pipe(Effect.flip);
+      assert.equal(missing.code, "thread_not_found");
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("reads a child session's launcher as its parent by its tag", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = yield* mcp.readThread(client, { threadId: child.id });
+      assert.deepEqual(read.thread.parent, { threadId: parentId, relation: "tag" });
+    }).pipe(Effect.provide(service)),
+  );
 });

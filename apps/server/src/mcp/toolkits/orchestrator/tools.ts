@@ -30,6 +30,8 @@ import {
   OrchestratorMcpThreadForceStopInput,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
+  OrchestratorMcpThreadFamilyInput,
+  OrchestratorMcpThreadFamilyResult,
   OrchestratorMcpThreadListInput,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadInput,
@@ -257,6 +259,20 @@ const ThreadListTool = Tool.make("t3_thread_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const ThreadFamilyTool = Tool.make("t3_thread_family", {
+  description:
+    "List the children of a thread (default: yours): child sessions, forks, delegated tasks, provider subagents, and tasks delegated to linked environments, each with its state, whether it finished, and whether its result is unread. `depth` adds their children, each listed after its parent. Finished entries whose result was seen are left out with `include.finished:false`; archived ones are listed only with `include.archived:true`. Page with `cursor`.",
+  parameters: OrchestratorMcpThreadFamilyInput,
+  success: OrchestratorMcpThreadFamilyResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List a T3 thread's children")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
     "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
@@ -410,6 +426,7 @@ export const OrchestratorToolkit = Toolkit.make(
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
+  ThreadFamilyTool,
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,

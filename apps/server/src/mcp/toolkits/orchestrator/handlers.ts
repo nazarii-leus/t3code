@@ -175,6 +175,13 @@ const handlers = {
         hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
       ),
   ),
+  t3_thread_family: McpToolAccess.readsHistory((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.threadFamily(scope, input);
+    }),
+  ),
   t3_thread_read: McpToolAccess.afterForwarding(
     McpToolAccess.readsHistory((input) =>
       Effect.gen(function* () {

@@ -2608,6 +2608,125 @@ it.effect("SQL projection keeps background thread updates out of updatedAt", () 
   backgroundThreadUpdatesKeepTimestamp.pipe(Effect.provide(layerTest)),
 );
 
+it.effect("reads a thread's family of every kind, nested and archived on request", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parentId = ThreadId.make("thread:family");
+    const id = (name: string) => ThreadId.make(`thread:family:${name}`);
+    const create = (threadId: ThreadId, fields: Record<string, unknown> = {}) => {
+      const created = recordsThreadCreated(threadId) as {
+        readonly payload: Record<string, unknown>;
+      };
+      return store.apply({ ...created, payload: { ...created.payload, ...fields } } as never);
+    };
+    const lineage = (relationshipToParent: "fork" | "subagent") => ({
+      lineage: { parentThreadId: parentId, relationshipToParent, rootThreadId: parentId },
+    });
+    const task = (name: string, fields: Record<string, unknown>) => {
+      const taskId = NodeId.make(`node:family:${name}`);
+      return store.apply({
+        id: EventId.make(`event:family:${name}`),
+        type: "subagent.updated",
+        threadId: parentId,
+        nodeId: taskId,
+        driver,
+        providerInstanceId,
+        occurredAt: recordsAt(5),
+        payload: {
+          id: taskId,
+          threadId: parentId,
+          runId: null,
+          parentNodeId: NodeId.make("node:family:root"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: null,
+          nativeTaskRef: null,
+          prompt: "Do the work",
+          title: name,
+          model: null,
+          status: "running",
+          result: null,
+          startedAt: recordsAt(5),
+          completedAt: null,
+          updatedAt: recordsAt(5),
+          ...fields,
+        },
+      });
+    };
+    yield* create(parentId);
+    yield* create(id("session"), { tags: [`parent:${parentId}`] });
+    yield* create(id("grandchild"), { tags: [`parent:${id("session")}`] });
+    yield* create(id("archived"), { tags: [`parent:${parentId}`], archivedAt: recordsAt(1) });
+    yield* create(id("fork"), lineage("fork"));
+    yield* create(id("delegated"), { ...lineage("subagent"), creationSource: "mcp" });
+    yield* create(id("native"), { ...lineage("subagent"), creationSource: "provider" });
+    yield* task("delegated", { childThreadId: id("delegated") });
+    yield* task("native", {
+      origin: "provider_native",
+      childThreadId: id("native"),
+      nativeTaskRef: { driver, nativeId: "family-native", strength: "strong" },
+      status: "completed",
+      result: "done",
+      completedAt: recordsAt(6),
+    });
+    yield* task("linked", {
+      remoteChild: {
+        environmentId: EnvironmentId.make("environment:family-linked"),
+        threadId: ThreadId.make("thread:family-remote"),
+        label: "Other machine",
+        title: "Remote work",
+      },
+    });
+
+    const family = (depth: number, includeArchived = false) =>
+      store
+        .getThreadChildren({ threadId: parentId, depth, includeArchived })
+        .pipe(
+          Effect.map((entries) =>
+            entries.map((entry) => [
+              entry.kind,
+              entry.threadId,
+              entry.depth,
+              entry.state,
+              entry.children,
+            ]),
+          ),
+        );
+    const direct = [
+      ["child_session", id("session"), 1, "idle", 1],
+      ["fork", id("fork"), 1, "idle", 0],
+      ["delegated_task", id("delegated"), 1, "running", 0],
+      ["provider_subagent", id("native"), 1, "completed", 0],
+      ["linked_task", ThreadId.make("thread:family-remote"), 1, "running", null],
+    ];
+    assert.sameDeepMembers(yield* family(1), direct);
+    const nested = yield* family(2);
+    assert.sameDeepMembers(nested, [...direct, ["child_session", id("grandchild"), 2, "idle", 0]]);
+    const sessionAt = nested.findIndex((entry) => entry[1] === id("session"));
+    assert.deepEqual(nested[sessionAt + 1]?.[1], id("grandchild"));
+    assert.sameDeepMembers(yield* family(1, true), [
+      ...direct,
+      ["child_session", id("archived"), 1, "idle", 0],
+    ]);
+    const linked = (yield* store.getThreadChildren({
+      threadId: parentId,
+      depth: 1,
+      includeArchived: false,
+    })).find((entry) => entry.kind === "linked_task");
+    assert.deepEqual(
+      [linked?.environmentId, linked?.title, linked?.taskId],
+      [
+        EnvironmentId.make("environment:family-linked"),
+        "Remote work",
+        NodeId.make("node:family:linked"),
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a run-less provider subagent's shell takes its state from its owning task", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

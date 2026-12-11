@@ -2817,6 +2817,49 @@ export function isLiveSubagentShell(
 }
 
 /**
+ * `child_session`: started under its parent with a `parent:` tag. `fork`: a copy of its parent's
+ * conversation. `delegated_task`: a task its parent delegated here. `provider_subagent`: a
+ * subagent of its parent's provider. `linked_task`: a task its parent delegated to a linked
+ * environment.
+ */
+export const OrchestrationV2ThreadFamilyKind = Schema.Literals([
+  "child_session",
+  "fork",
+  "delegated_task",
+  "provider_subagent",
+  "linked_task",
+]);
+export type OrchestrationV2ThreadFamilyKind = typeof OrchestrationV2ThreadFamilyKind.Type;
+
+/** One child of a thread, at any depth below it. */
+export const OrchestrationV2ThreadFamilyEntry = Schema.Struct({
+  kind: OrchestrationV2ThreadFamilyKind,
+  /** Null for a provider subagent or task with no thread. */
+  threadId: Schema.NullOr(ThreadId),
+  /** Null for a child session or fork, and a subagent thread without its task record. */
+  taskId: Schema.NullOr(NodeId),
+  /** The linked environment a linked task runs in; absent for the rest, which are here. */
+  environmentId: Schema.optional(EnvironmentId),
+  parentThreadId: ThreadId,
+  /** 1 for a direct child, 2 for a child of a child, and so on. */
+  depth: PositiveInt,
+  title: Schema.String,
+  /** A task's state from its task record; a thread's from its runs and background work. */
+  state: OrchestrationV2ShellThreadStatus,
+  finished: Schema.Boolean,
+  /**
+   * A finished result not yet seen: for a delegated or linked task, its parent has not received
+   * it; for a child session or fork, the user has not opened it since.
+   */
+  unreadResult: Schema.Boolean,
+  settled: Schema.Boolean,
+  archived: Schema.Boolean,
+  /** Its own children, archived ones only when asked for; null where unknown (a linked task). */
+  children: Schema.NullOr(NonNegativeInt),
+});
+export type OrchestrationV2ThreadFamilyEntry = typeof OrchestrationV2ThreadFamilyEntry.Type;
+
+/**
  * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule. A task delegated from a
  * linked environment never is: only the client knows whether it lists it under its parent.

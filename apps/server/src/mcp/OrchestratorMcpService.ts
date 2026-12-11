@@ -45,6 +45,8 @@ import {
   type OrchestratorMcpThreadForceStopInput,
   type OrchestratorMcpThreadInterruptInput,
   type OrchestratorMcpThreadInterruptResult,
+  type OrchestratorMcpThreadFamilyInput,
+  type OrchestratorMcpThreadFamilyResult,
   type OrchestratorMcpThreadListInput,
   type OrchestratorMcpThreadListItem,
   type OrchestratorMcpThreadListResult,
@@ -77,7 +79,6 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -112,9 +113,10 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
-import type {
-  ProjectionRecordField,
-  ProjectionRecordFilter,
+import {
+  type ProjectionRecordField,
+  type ProjectionRecordFilter,
+  threadListStatus,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   delegatedTaskAwaitsWork,
@@ -263,6 +265,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
+  readonly threadFamily: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadFamilyInput,
+  ) => Effect.Effect<OrchestratorMcpThreadFamilyResult, OrchestratorMcpFailure>;
   readonly sendToThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadSendInput,
@@ -1108,15 +1114,6 @@ function threadPullRequests(
   };
 }
 
-// Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
-function threadStatus(shell: OrchestrationV2ThreadShell): OrchestratorMcpThreadListItem["status"] {
-  if (shell.activityRunStatus != null) return shell.activityRunStatus;
-  if (shell.status === "failed") return shell.status;
-  return backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
-    ? "waiting"
-    : shell.status;
-}
-
 const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["status"]> = new Set([
   "queued",
   "preparing",
@@ -1158,7 +1155,7 @@ function listItemFromShell(
     link: threadLinkFor(scope, shell.id, shell.title),
     createdBy: shell.createdBy,
     creationSource: shell.creationSource,
-    status: threadStatus(shell),
+    status: threadListStatus(shell),
     latestRunId: shell.latestRunId,
     providerInstanceId: shell.modelSelection.instanceId,
     model: shell.modelSelection.model,
@@ -1196,6 +1193,22 @@ function detailActiveRunId(
   );
 }
 
+/** The thread here a thread is a child of. A side chat belongs to no family. */
+function threadParent(
+  shell: Pick<OrchestrationV2ThreadShell, "tags" | "lineage">,
+): OrchestratorMcpThreadDetail["parent"] {
+  const parentId = shell.lineage.sideChat === true ? null : threadDrawnParentOf(shell);
+  if (parentId === null) return null;
+  const { relationshipToParent } = shell.lineage;
+  return {
+    threadId: ThreadId.make(parentId),
+    relation:
+      relationshipToParent === "fork" || relationshipToParent === "subagent"
+        ? relationshipToParent
+        : "tag",
+  };
+}
+
 function threadDetail(
   scope: McpInvocationScope,
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
@@ -1212,7 +1225,7 @@ function threadDetail(
     link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
-    status: threadStatus(shell),
+    status: threadListStatus(shell),
     latestRunId: shell.latestRunId,
     activeRunId: detailActiveRunId(shell, projection),
     providerInstanceId: projection.thread.modelSelection.instanceId,
@@ -1240,6 +1253,7 @@ function threadDetail(
     worktreePath: projection.thread.worktreePath,
     parentThreadId: projection.thread.lineage.parentThreadId,
     relationshipToParent: projection.thread.lineage.relationshipToParent,
+    parent: threadParent(shell),
     ...(projection.thread.delegatedFrom == null
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
@@ -3992,7 +4006,7 @@ const make = Effect.gen(function* () {
       } else {
         // Status and snooze state are derived from the shell.
         const filtered = (yield* shellsOf(candidates))
-          .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
+          .filter((thread) => statuses === null || statuses.has(threadListStatus(thread)))
           .filter(
             (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
           );
@@ -4015,6 +4029,61 @@ const make = Effect.gen(function* () {
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
+    }),
+    threadFamily: Effect.fn("OrchestratorMcpService.threadFamily")(function* (scope, input) {
+      yield* requireCapability(scope);
+      const threadId = input.threadId ?? scope.thread?.threadId;
+      if (threadId === undefined) {
+        return yield* failure(
+          "invalid_request",
+          "Pass threadId: this MCP client is not running inside a T3 thread.",
+        );
+      }
+      const shell = yield* threadManagement
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(threadManagementFailure));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* threadNotFound(
+          threadManagement,
+          scope,
+          threadId,
+          `Thread ${threadId} is no longer available.`,
+        );
+      }
+      const family = yield* threadManagement
+        .getThreadChildren({
+          threadId,
+          depth: input.depth ?? 1,
+          includeArchived: input.include?.archived === true,
+        })
+        .pipe(Effect.mapError(threadManagementFailure));
+      const entries =
+        input.include?.finished === false
+          ? family.filter((member) => !member.finished || member.unreadResult)
+          : family;
+      const cursor = input.cursor ?? 0;
+      const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
+      return {
+        threadId,
+        entries: entries.slice(cursor, cursor + limit).map((member) => {
+          const environmentId = member.environmentId ?? scope.environmentId;
+          return {
+            ...member,
+            environmentId,
+            ...(member.threadId === null
+              ? {}
+              : {
+                  link: threadLinkFor(
+                    { environmentId, client: scope.client },
+                    member.threadId,
+                    member.title,
+                  ),
+                }),
+          };
+        }),
+        nextCursor: cursor + limit < entries.length ? cursor + limit : null,
+        total: entries.length,
+      } satisfies OrchestratorMcpThreadFamilyResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const runLimit = input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT;
