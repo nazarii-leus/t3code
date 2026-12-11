@@ -2841,7 +2841,7 @@ export const OrchestrationV2ThreadFamilyEntry = Schema.Struct({
   /** The linked environment a linked task runs in; absent for the rest, which are here. */
   environmentId: Schema.optional(EnvironmentId),
   parentThreadId: ThreadId,
-  /** 1 for a direct child, 2 for a child of a child, and so on. */
+  /** Its place in this family: 1 under the thread read, 2 under one of its children, and so on. */
   depth: PositiveInt,
   title: Schema.String,
   /** A task's state from its task record; a thread's from its runs and background work. */
@@ -2852,8 +2852,10 @@ export const OrchestrationV2ThreadFamilyEntry = Schema.Struct({
    * it; for a child session or fork, the user has not opened it since.
    */
   unreadResult: Schema.Boolean,
-  settled: Schema.Boolean,
-  archived: Schema.Boolean,
+  /** Null for a linked task, whose thread is in the other environment. */
+  settled: Schema.NullOr(Schema.Boolean),
+  /** Null for a linked task, whose thread is in the other environment. */
+  archived: Schema.NullOr(Schema.Boolean),
   /** Its own children, archived ones only when asked for; null where unknown (a linked task). */
   children: Schema.NullOr(NonNegativeInt),
 });

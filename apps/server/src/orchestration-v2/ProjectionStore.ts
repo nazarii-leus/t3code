@@ -12551,8 +12551,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   depth: current,
                   title: child?.title ?? task.remote_title ?? task.title ?? "",
                   finished: false,
-                  settled: child?.settled_override === "settled",
-                  archived: child?.archived_at != null,
+                  settled: linked ? null : child?.settled_override === "settled",
+                  archived: linked ? null : child?.archived_at != null,
                 },
                 taskStatus: task.status,
                 owed:
