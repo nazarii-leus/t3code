@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { ClaudeMcpQueryError, type ClaudeMcpQuery } from "../ClaudeProvider.ts";
 import { makeClaudeMcpManager, redactMcpTarget } from "./ClaudeMcpManager.ts";
@@ -278,6 +279,48 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
       const error = yield* Effect.flip(manager.check(project, key));
 
       expect(error.detail).toBe("Couldn't check jira: Check timed out after 45 s.");
+    }),
+  );
+
+  it.effect("keeps its list and says so when Claude's profile cannot be read", () =>
+    Effect.gen(function* () {
+      const { manager, project, root } = yield* setUp({ profile: { mcpServers: { jira } } });
+      const key = (yield* manager.check(project, null)).servers[0]!.key;
+      NodeFS.writeFileSync(`${root}/.claude.json`, '{"mcpServers":');
+
+      // Each read is tried again a moment later, on the real clock.
+      const error = yield* TestClock.withLive(Effect.flip(manager.check(project, key)));
+      const shown = yield* TestClock.withLive(Stream.runHead(manager.subscribe(project)));
+
+      expect(error.detail).toBe("Couldn't read .claude.json.");
+      expect(Option.getOrThrow(shown)).toMatchObject({
+        error: "Couldn't read .claude.json.",
+        servers: [{ key, checking: false }],
+      });
+    }),
+  );
+
+  it.effect("reads Claude's profile again while Claude is still writing it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      let emptyReads = 0;
+      const midWrite = FileSystem.FileSystem.of({
+        ...fileSystem,
+        readFileString: (file, encoding) =>
+          Effect.suspend(() =>
+            file.endsWith("/.claude.json") && emptyReads-- > 0
+              ? Effect.succeed("")
+              : fileSystem.readFileString(file, encoding),
+          ),
+      });
+      const { manager, project } = yield* setUp({ profile: { mcpServers: { jira } } }).pipe(
+        Effect.provideService(FileSystem.FileSystem, midWrite),
+      );
+
+      emptyReads = 2;
+      const checked = yield* TestClock.withLive(manager.check(project, null));
+
+      expect(stateOf(checked.servers)).toEqual(["user jira connected"]);
     }),
   );
 

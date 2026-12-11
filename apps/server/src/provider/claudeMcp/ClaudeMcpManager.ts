@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -128,12 +129,19 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
   const failure = (operation: string, detail: string) =>
     new ProviderMcpError({ instanceId: options.instanceId, operation, detail });
   const snapshots = new Map<string, SubscriptionRef.SubscriptionRef<ProviderMcpSnapshot>>();
+  /** The read error a snapshot shows, cleared by the next read that works. */
+  const unreadable = new Map<SubscriptionRef.SubscriptionRef<ProviderMcpSnapshot>, string>();
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
+  // A missing file has no servers. Claude rewrites its profile often, so a read in the middle of a
+  // write is tried again; a file that stays unreadable is an error, never "no servers".
   const readJson = (file: string) =>
     fileSystem.readFileString(file).pipe(
-      Effect.map((raw) => asRecord(JSON.parse(raw))),
-      Effect.orElseSucceed(() => ({}) as Json),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("{}")),
+      Effect.flatMap(decodeJsonText),
+      Effect.map(asRecord),
+      Effect.retry({ times: 4, schedule: Schedule.spaced("100 millis") }),
+      Effect.mapError(() => failure("read", `Couldn't read ${path.basename(file)}.`)),
     );
 
   interface Configured {
@@ -264,8 +272,20 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
     project: ProviderMcpProject | null,
     ref: SubscriptionRef.SubscriptionRef<ProviderMcpSnapshot>,
   ) {
-    const { list, disabled, signedIn } = yield* configured(project);
-    const current = yield* SubscriptionRef.get(ref);
+    const read = yield* configured(project).pipe(Effect.result);
+    if (read._tag === "Failure") {
+      // The list stays as it was, and says why it may be out of date.
+      unreadable.set(ref, read.failure.detail);
+      yield* SubscriptionRef.update(ref, (snapshot) => ({
+        ...snapshot,
+        error: read.failure.detail,
+      }));
+      return;
+    }
+    const { list, disabled, signedIn } = read.success;
+    const before = yield* SubscriptionRef.get(ref);
+    const current = unreadable.get(ref) === before.error ? { ...before, error: null } : before;
+    unreadable.delete(ref);
     const byKey = new Map(current.servers.map((server) => [server.key, server]));
     const fromFiles = list.map((entry) => {
       const fresh = toServer(
@@ -346,10 +366,10 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
     );
   };
 
-  /** A check that is cut short (the client left) clears its spinners. */
+  /** A check that fails or is cut short (the client left) clears its spinners. */
   const runCheck = (project: ProviderMcpProject | null, key: string | null) =>
     runCheckNow(project, key).pipe(
-      Effect.onInterrupt(() =>
+      Effect.onError(() =>
         refOf(project).pipe(
           Effect.flatMap((ref) =>
             SubscriptionRef.update(ref, (snapshot) => ({
