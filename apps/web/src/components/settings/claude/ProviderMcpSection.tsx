@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   PROVIDER_MCP_METHOD_PREFIX,
+  type ContextMenuItem,
   type EnvironmentId,
   type ProjectId,
   type ProviderInstanceId,
@@ -28,15 +29,15 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
-import { writeTextToClipboard } from "../../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../../localApi";
 import { cn, randomUUID } from "../../../lib/utils";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { commandSucceeded } from "./commandSucceeded";
+import { copyWithToast, openRowContextMenu } from "./rowContextMenu";
 import { Alert, AlertAction, AlertTitle } from "../../ui/alert";
 import { Badge } from "../../ui/badge";
 import { Button, InlineButton } from "../../ui/button";
@@ -257,9 +258,7 @@ export function ProviderMcpSection({
       case "edit":
         return openEdit(server);
       case "copy":
-        await writeTextToClipboard(server.target);
-        toastManager.add({ type: "success", title: gt`Address copied` });
-        return;
+        return copyWithToast(server.target, gt`Address copied`);
       case "remove": {
         const where =
           server.scope === "project"
@@ -282,7 +281,48 @@ export function ProviderMcpSection({
     }
   }
 
-  const menuLabel = (item: McpMenuItem) => mcpMenuLabel(item, m);
+  type RowItem = McpMenuItem | "managed" | "open-connectors";
+  // The ⋯ menu and the right-click menu of a server row.
+  const menuItems = (
+    server: ProviderMcpServer,
+    model: ReturnType<typeof mcpServerRowModel>,
+  ): ContextMenuItem<RowItem>[] => [
+    ...model.menu
+      .filter((item) => item !== "remove")
+      .map((item) => ({
+        id: item,
+        label: mcpMenuLabel(item, m),
+        disabled: item === "sign-in" && flowActive,
+      })),
+    ...(model.managedReason
+      ? [{ id: "managed" as const, label: model.managedReason, disabled: true }]
+      : []),
+    ...(server.scope === "claudeai"
+      ? [{ id: "open-connectors" as const, label: gt`Open claude.ai connectors` }]
+      : []),
+    ...(model.menu.includes("remove")
+      ? [
+          {
+            id: "remove" as const,
+            label: mcpMenuLabel("remove", m),
+            destructive: true,
+            separatorBefore: true,
+          },
+        ]
+      : []),
+  ];
+  const runItem = (server: ProviderMcpServer, item: RowItem) => {
+    if (item === "managed") return;
+    if (item === "open-connectors") {
+      ensureLocalApi()
+        .shell.openExternal("https://claude.ai/settings/connectors")
+        .catch(() =>
+          toastManager.add({ type: "error", title: gt`Couldn't open claude.ai connectors` }),
+        );
+      return;
+    }
+    void onMenu(server, item);
+  };
   const scopeLabel = (scope: Draft["scope"]) =>
     scope === "user" || !project
       ? gt`All your projects`
@@ -495,9 +535,13 @@ export function ProviderMcpSection({
                           : null;
                 const toolsOpen = openTools.has(server.key);
                 const tools = server.tools ?? [];
+                const items = readOnly ? [] : menuItems(server, model);
                 return (
                   <div
                     key={server.key}
+                    onContextMenu={(event) =>
+                      openRowContextMenu(event, items, (item) => runItem(server, item))
+                    }
                     className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-3 py-2.5 sm:px-4"
                   >
                     <div className="min-w-0">
@@ -622,13 +666,13 @@ export function ProviderMcpSection({
                               void cancel({
                                 environmentId,
                                 input: { instanceId, flowId: auth.flowId },
-                              });
+                              }).then((result) => outcome(result, gt`Couldn't cancel the sign-in`));
                           }}
                         >
                           {actionLabel}
                         </Button>
                       ) : null}
-                      {readOnly || model.menu.length === 0 ? null : (
+                      {items.length === 0 ? null : (
                         <Menu>
                           <MenuTrigger
                             render={
@@ -642,42 +686,18 @@ export function ProviderMcpSection({
                             <MoreVertical />
                           </MenuTrigger>
                           <MenuPopup align="end">
-                            {model.menu
-                              .filter((item) => item !== "remove")
-                              .map((item) => (
+                            {items.map((item) => (
+                              <Fragment key={item.id}>
+                                {item.separatorBefore ? <MenuSeparator /> : null}
                                 <MenuItem
-                                  key={item}
-                                  disabled={item === "sign-in" && flowActive}
-                                  onClick={() => void onMenu(server, item)}
+                                  variant={item.destructive ? "destructive" : "default"}
+                                  disabled={item.disabled ?? false}
+                                  onClick={() => runItem(server, item.id)}
                                 >
-                                  {menuLabel(item)}
+                                  {item.label}
                                 </MenuItem>
-                              ))}
-                            {model.managedReason ? (
-                              <MenuItem disabled>{model.managedReason}</MenuItem>
-                            ) : null}
-                            {server.scope === "claudeai" ? (
-                              <MenuItem
-                                onClick={() =>
-                                  void ensureLocalApi().shell.openExternal(
-                                    "https://claude.ai/settings/connectors",
-                                  )
-                                }
-                              >
-                                <T>Open claude.ai connectors</T>
-                              </MenuItem>
-                            ) : null}
-                            {model.menu.includes("remove") ? (
-                              <>
-                                <MenuSeparator />
-                                <MenuItem
-                                  variant="destructive"
-                                  onClick={() => void onMenu(server, "remove")}
-                                >
-                                  {menuLabel("remove")}
-                                </MenuItem>
-                              </>
-                            ) : null}
+                              </Fragment>
+                            ))}
                           </MenuPopup>
                         </Menu>
                       )}

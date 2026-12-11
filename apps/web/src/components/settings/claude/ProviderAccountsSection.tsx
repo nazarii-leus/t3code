@@ -15,6 +15,7 @@ import {
 import {
   PROVIDER_ACCOUNT_ADD_METHOD_ID,
   PROVIDER_ACCOUNT_RENEW_METHOD_PREFIX,
+  type ContextMenuItem,
   type EnvironmentId,
   type ProviderAccount,
   type ProviderInstanceId,
@@ -22,9 +23,8 @@ import {
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { MoreVertical, PlusIcon, RefreshCwIcon } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
-import { writeTextToClipboard } from "../../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../../hooks/useNowMinute";
 import { ensureLocalApi } from "../../../localApi";
 import { cn } from "../../../lib/utils";
@@ -32,6 +32,7 @@ import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { commandSucceeded } from "./commandSucceeded";
+import { copyWithToast, openRowContextMenu } from "./rowContextMenu";
 import { Alert, AlertAction, AlertTitle } from "../../ui/alert";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
@@ -138,10 +139,7 @@ export function ProviderAccountsSection({
         setRenameError(null);
         return setRenaming(account.id);
       case "copy-email":
-        if (account.email) {
-          await writeTextToClipboard(account.email);
-          toastManager.add({ type: "success", title: gt`Email copied` });
-        }
+        if (account.email) await copyWithToast(account.email, gt`Email copied`);
         return;
       case "sign-out": {
         const confirmed = await ensureLocalApi().dialogs.confirm(
@@ -171,7 +169,28 @@ export function ProviderAccountsSection({
     }
   }
 
-  const menuLabel = (item: AccountMenuItem) => accountMenuLabel(item, m);
+  // The ⋯ menu and the right-click menu of a row; the row's switch handles automatic switching.
+  const menuItems = (menu: ReadonlyArray<AccountMenuItem>): ContextMenuItem<AccountMenuItem>[] => [
+    ...menu
+      .filter(
+        (item) => item !== "remove" && item !== "auto-switch-on" && item !== "auto-switch-off",
+      )
+      .map((item) => ({
+        id: item,
+        label: accountMenuLabel(item, m),
+        disabled: item === "use" && snapshot.switching !== null,
+      })),
+    ...(menu.includes("remove")
+      ? [
+          {
+            id: "remove" as const,
+            label: accountMenuLabel("remove", m),
+            destructive: true,
+            separatorBefore: true,
+          },
+        ]
+      : []),
+  ];
 
   const activeAccount = snapshot.accounts.find((account) => account.active);
   const nameOf = (id: string | null) =>
@@ -285,6 +304,8 @@ export function ProviderAccountsSection({
       ) : (
         <SettingsGroup>
           <SettingsRow
+            serverScoped
+            settingKeys={["switchAccountsAtUsageLimits"]}
             title={gt`Switch accounts at usage limits`}
             description={gt`When the active account runs out of usage, T3 moves every Claude thread to another signed-in account with room left and continues the stopped threads. This setting also applies to other providers' accounts. An account's own switch leaves it out.`}
             status={
@@ -378,10 +399,16 @@ export function ProviderAccountsSection({
             const actionDisabled =
               readOnly ||
               (model.action === "use" && snapshot.switching !== null) ||
-              ((model.action === "sign-in" || model.action === "sign-in-again") && flowActive);
+              ((model.action === "sign-in" || model.action === "sign-in-again") && flowActive) ||
+              // A sign-in that is still starting has nothing to cancel yet.
+              (model.action === "cancel" && !auth?.flowId);
+            const items = readOnly ? [] : menuItems(model.menu);
             return (
               <div
                 key={account.id}
+                onContextMenu={(event) =>
+                  openRowContextMenu(event, items, (item) => void onMenu(account, item))
+                }
                 className={cn(
                   "@container/account grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-3 py-3 sm:px-4",
                   account.active && "bg-foreground/[0.03]",
@@ -393,7 +420,24 @@ export function ProviderAccountsSection({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {renaming === account.id ? (
-                      <div className="grid gap-1">
+                      <div
+                        className="grid gap-1"
+                        onKeyDown={(event) => {
+                          if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                          // Escape keeps the name, and Settings stays open.
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setRenaming(null);
+                        }}
+                        onBlur={(event) => {
+                          // The field commits only a new name; leaving it unchanged closes it.
+                          if (
+                            event.target instanceof HTMLInputElement &&
+                            event.target.value.trim() === account.name
+                          )
+                            setRenaming(null);
+                        }}
+                      >
                         <DraftInput
                           nativeInput
                           size="sm"
@@ -534,20 +578,24 @@ export function ProviderAccountsSection({
                       }
                       disabled={actionDisabled}
                       aria-label={`${actionLabel} ${account.name}`}
-                      onClick={() => {
+                      onClick={async () => {
                         if (model.action === "use") requestUse(account);
-                        else if (model.action === "cancel" && auth?.flowId)
-                          void cancel({
-                            environmentId,
-                            input: { instanceId, flowId: auth.flowId },
-                          });
-                        else void signIn(renewId);
+                        else if (model.action === "cancel") {
+                          if (auth?.flowId)
+                            outcome(
+                              await cancel({
+                                environmentId,
+                                input: { instanceId, flowId: auth.flowId },
+                              }),
+                              gt`Couldn't cancel the sign-in`,
+                            );
+                        } else void signIn(renewId);
                       }}
                     >
                       {actionLabel}
                     </Button>
                   ) : null}
-                  {readOnly || model.menu.length === 0 ? (
+                  {items.length === 0 ? (
                     // Holds the menu's place, so the switches keep one column under their caption.
                     <span aria-hidden className="size-7 shrink-0 sm:size-6" />
                   ) : (
@@ -564,33 +612,18 @@ export function ProviderAccountsSection({
                         <MoreVertical />
                       </MenuTrigger>
                       <MenuPopup align="end">
-                        {model.menu
-                          .filter(
-                            (item) =>
-                              item !== "remove" &&
-                              item !== "auto-switch-on" &&
-                              item !== "auto-switch-off",
-                          )
-                          .map((item) => (
+                        {items.map((item) => (
+                          <Fragment key={item.id}>
+                            {item.separatorBefore ? <MenuSeparator /> : null}
                             <MenuItem
-                              key={item}
-                              disabled={item === "use" && snapshot.switching !== null}
-                              onClick={() => void onMenu(account, item)}
+                              variant={item.destructive ? "destructive" : "default"}
+                              disabled={item.disabled ?? false}
+                              onClick={() => void onMenu(account, item.id)}
                             >
-                              {menuLabel(item)}
+                              {item.label}
                             </MenuItem>
-                          ))}
-                        {model.menu.includes("remove") ? (
-                          <>
-                            <MenuSeparator />
-                            <MenuItem
-                              variant="destructive"
-                              onClick={() => void onMenu(account, "remove")}
-                            >
-                              {menuLabel("remove")}
-                            </MenuItem>
-                          </>
-                        ) : null}
+                          </Fragment>
+                        ))}
                       </MenuPopup>
                     </Menu>
                   )}
