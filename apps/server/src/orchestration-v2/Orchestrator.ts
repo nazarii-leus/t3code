@@ -365,21 +365,28 @@ export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<Or
   }
 }
 
-/** A new thread asked to be the child session of a thread that may have no more below it. */
+/** A thread asked for a parent it may not have. */
 export class OrchestratorChildSessionRefusedError extends Schema.TaggedError<OrchestratorChildSessionRefusedError>()(
   "OrchestratorChildSessionRefusedError",
   {
     commandId: CommandId,
     parentThreadId: ThreadId,
-    refused: Schema.Literals(["delegated_task", "depth"]),
-    depth: Schema.Number,
-    maxDepth: Schema.Number,
+    refused: Schema.Literals(["delegated_task", "depth", "cycle", "parent_change"]),
+    depth: Schema.optional(Schema.Number),
+    maxDepth: Schema.optional(Schema.Number),
   },
 ) {
   override get message(): string {
-    return this.refused === "delegated_task"
-      ? "A delegated task cannot have child sessions. Start them from the thread it works for."
-      : `A child session here would be ${this.depth} levels deep; the limit, set in Settings, Labs, Child session depth, is ${this.maxDepth}. Forks, delegated tasks and archived threads count as levels. An ordinary thread has no such limit.`;
+    switch (this.refused) {
+      case "delegated_task":
+        return "A delegated task cannot have child sessions. Start them from the thread it works for.";
+      case "depth":
+        return `A child session here would be ${this.depth} levels deep; the limit, set in Settings, Labs, Child session depth, is ${this.maxDepth}. Forks, delegated tasks and archived threads count as levels. An ordinary thread has no such limit.`;
+      case "cycle":
+        return "A thread cannot be a child session of itself or of a thread listed under it.";
+      case "parent_change":
+        return "A thread gets its parent when it is created. Changing its tags can only detach it from that parent.";
+    }
   }
 }
 
@@ -4530,23 +4537,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Every way of starting a child session ends here, so its rules hold for every caller: none under
-   * a delegated task, none deeper than the setting. Archived and deleted ancestors count.
+   * a delegated task, none deeper than the setting, none under itself. Archived and deleted
+   * ancestors count.
    */
   const refuseChildSession = Effect.fn("orchestrationV2.dispatch.refuseChildSession")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     parentThreadId: ThreadId,
   ) {
     const parent = yield* findThread(parentThreadId);
-    const seen = new Set<string>([command.threadId, parentThreadId]);
+    const seen = new Set<string>([parentThreadId]);
     let depth = 1;
-    for (
-      let id = parent === null ? null : threadDrawnParentOf(parent);
-      id !== null && !seen.has(id);
-    ) {
+    let id = parent === null ? null : threadDrawnParentOf(parent);
+    while (id !== null && id !== command.threadId && !seen.has(id)) {
       seen.add(id);
       depth += 1;
       const ancestor = yield* findThread(ThreadId.make(id));
       id = ancestor === null ? null : threadDrawnParentOf(ancestor);
+    }
+    if (parentThreadId === command.threadId || id === command.threadId) {
+      return yield* new OrchestratorChildSessionRefusedError({
+        commandId: command.commandId,
+        parentThreadId,
+        refused: "cycle",
+      });
     }
     const maxDepth = (yield* serverSettings.getSettings.pipe(Effect.orDie)).childSessionMaxDepth;
     const delegated = parent !== null && isDelegatedAppThread(parent);
@@ -4580,7 +4593,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
       });
     }
-    const parentTag = threadParentTagOf(command.tags);
+    const tags = command.tags?.length ? [...new Set(command.tags)] : undefined;
+    const parentTag = threadParentTagOf(tags);
     if (parentTag !== null) yield* refuseChildSession(command, ThreadId.make(parentTag));
 
     const now = yield* DateTime.now;
@@ -4621,7 +4635,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
       },
       forkedFrom: null,
-      ...(command.tags?.length ? { tags: [...new Set(command.tags)] } : {}),
+      ...(tags === undefined ? {} : { tags }),
       createdAt: now,
       updatedAt: now,
       archivedAt: null,
@@ -6242,6 +6256,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
+    // A tag change can detach a thread but never give it a parent, which would skip the rules a
+    // child session is created under.
+    if (command.type === "thread.tag.set") {
+      const newParent = [
+        [threadParentTagOf(thread.tags), threadParentTagOf(updatedThread.tags)],
+        [threadDrawnParentOf(thread), threadDrawnParentOf(updatedThread)],
+      ].find(([before, after]) => after !== null && after !== before)?.[1];
+      if (newParent != null) {
+        return yield* new OrchestratorChildSessionRefusedError({
+          commandId: command.commandId,
+          parentThreadId: ThreadId.make(newParent),
+          refused: "parent_change",
+        });
+      }
+    }
     if (command.type === "thread.pull-request-watch.checks-reopen") {
       if (updatedThread === thread) return;
       yield* emit(

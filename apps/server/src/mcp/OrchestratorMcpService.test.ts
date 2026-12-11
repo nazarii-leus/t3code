@@ -3128,6 +3128,57 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.isNull(
             yield* orchestrator.getThreadShell(ThreadId.make("thread:child-rules-under-task")),
           );
+
+          // The parent checked is the one stored, and a tag change can detach a thread but never
+          // give it a parent.
+          const repeatedTags = yield* create(ThreadId.make("thread:child-rules-repeated"), [
+            `parent:${top}`,
+            `parent:${task}`,
+            `parent:${top}`,
+          ]).pipe(Effect.result);
+          const ownParent = ThreadId.make("thread:child-rules-own-parent");
+          const ownParentCreated = yield* create(ownParent, [`parent:${ownParent}`]).pipe(
+            Effect.result,
+          );
+          const layered = ThreadId.make("thread:child-rules-layered");
+          yield* create(layered, [`parent:${task}`, `parent:${top}`]);
+          const setTag = (threadId: ThreadId, tag: string, tagged: boolean) =>
+            orchestrator
+              .dispatch({
+                type: "thread.tag.set",
+                commandId: CommandId.make(`tag:${threadId}:${tag}:${tagged}`),
+                threadId,
+                tag,
+                tagged,
+              })
+              .pipe(Effect.result);
+          const tagAdded = yield* setTag(top, `parent:${task}`, true);
+          const earlierRevealed = yield* setTag(layered, `parent:${top}`, false);
+          const child = created.threads[0]!.threadId;
+          const detached = yield* setTag(child, `parent:${parentThreadId}`, false);
+          const reattached = yield* setTag(child, `parent:${parentThreadId}`, true);
+          const parentChange =
+            "A thread gets its parent when it is created. Changing its tags can only detach it from that parent.";
+          assert.deepEqual(
+            {
+              repeatedTags: outcome(repeatedTags),
+              ownParent: outcome(ownParentCreated),
+              tagAdded: outcome(tagAdded),
+              earlierRevealed: outcome(earlierRevealed),
+              detached: outcome(detached),
+              reattached: outcome(reattached),
+            },
+            {
+              repeatedTags:
+                "A delegated task cannot have child sessions. Start them from the thread it works for.",
+              ownParent:
+                "A thread cannot be a child session of itself or of a thread listed under it.",
+              tagAdded: parentChange,
+              earlierRevealed: parentChange,
+              detached: "accepted",
+              reattached: parentChange,
+            },
+          );
         }).pipe(Effect.provide(layerTest));
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
