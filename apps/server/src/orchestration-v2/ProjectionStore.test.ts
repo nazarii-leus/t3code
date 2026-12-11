@@ -2807,7 +2807,7 @@ it.effect("a family entry with a task reads its thread's own work and unseen res
         occurredAt: recordsAt(second),
         payload: { ...payload, lastVisitedAt: recordsAt(second) },
       } as never);
-    const run = (name: string, status: "running" | "completed") => {
+    const run = (name: string, status: "running" | "completed" | "failed" | "cancelled") => {
       const runId = RunId.make(`run:family-task-thread:${name}`);
       return store.apply({
         id: EventId.make(`event:family-task-thread:${name}:run:${status}`),
@@ -2848,6 +2848,14 @@ it.effect("a family entry with a task reads its thread's own work and unseen res
     yield* visit("old", old, 7);
     yield* run("old", "running");
     yield* run("old", "completed");
+    const failed = yield* child("failed", "mcp", {});
+    yield* visit("failed", failed, 7);
+    yield* run("failed", "running");
+    yield* run("failed", "failed");
+    const cancelled = yield* child("cancelled", "mcp", {});
+    yield* visit("cancelled", cancelled, 7);
+    yield* run("cancelled", "running");
+    yield* run("cancelled", "cancelled");
     // A provider subagent that finished after the user last opened it.
     const native = yield* child("native", "provider", {});
     yield* visit("native", native, 3);
@@ -2862,6 +2870,8 @@ it.effect("a family entry with a task reads its thread's own work and unseen res
       [
         [id("working"), "running", false, false],
         [id("old"), "completed", true, true],
+        [id("failed"), "failed", true, true],
+        [id("cancelled"), "cancelled", true, false],
         [id("native"), "completed", true, true],
       ],
     );

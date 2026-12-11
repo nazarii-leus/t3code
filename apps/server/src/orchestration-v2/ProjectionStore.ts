@@ -12490,6 +12490,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             "state" | "unreadResult" | "children"
           >;
           readonly taskStatus: string | null;
+          readonly taskCompletedAt: string | null;
           readonly owed: boolean;
           readonly createdAt: string;
         };
@@ -12505,6 +12506,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             readonly child_thread_id: string | null;
             readonly status: string;
             readonly completion_delivery_state: string | null;
+            readonly completed_at: string | null;
             readonly started_at: string | null;
             readonly updated_at: string;
             readonly title: string | null;
@@ -12521,6 +12523,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               task.child_thread_id,
               task.status,
               task.completion_delivery_state,
+              task.completed_at,
               task.started_at,
               task.updated_at,
               -- Only a task without a thread here parses its payload, with its prompt.
@@ -12643,6 +12646,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   archived: linked ? null : child?.archived_at != null,
                 },
                 taskStatus: task.status,
+                taskCompletedAt: task.completed_at,
                 owed:
                   task.origin === "app_owned" &&
                   (task.completion_delivery_state === "pending" ||
@@ -12672,6 +12676,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   archived: child.archived_at !== null,
                 },
                 taskStatus: null,
+                taskCompletedAt: null,
                 owed: false,
                 createdAt: child.created_at,
               });
@@ -12734,9 +12739,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             member.taskStatus === null ? null : shellStatusFromTaskStatus(member.taskStatus);
           const live = (status: OrchestrationV2ShellThreadStatus) =>
             status !== "idle" && !FINISHED_THREAD_STATUSES.has(status);
-          // A thread that works after its task ended, on a follow-up or the user's message, shows it.
+          const runRequestedAt = shell?.latestRunRequestedAt ?? null;
+          const newerRun =
+            member.taskCompletedAt !== null &&
+            runRequestedAt !== null &&
+            DateTime.isGreaterThan(runRequestedAt, DateTime.makeUnsafe(member.taskCompletedAt));
           const state =
-            taskState === null || (threadState !== null && live(threadState) && !live(taskState))
+            taskState === null ||
+            (threadState !== null && !live(taskState) && (live(threadState) || newerRun))
               ? (threadState ?? "idle")
               : taskState;
           const finished = FINISHED_THREAD_STATUSES.has(state);
