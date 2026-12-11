@@ -4558,6 +4558,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadFamily: "orchestration.getThreadFamily",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
+  getThreadDeletionPreview: "orchestration.getThreadDeletionPreview",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
@@ -4771,6 +4772,21 @@ export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
 
 /** Titles of the requested threads that exist, archived ones included. Deleted and unknown ids are absent. */
 export const OrchestrationV2ThreadTitles = Schema.Record(ThreadId, Schema.String);
+
+/** What deleting the requested threads takes with them and what stays, from the server's deletion cascade. */
+export const OrchestrationV2ThreadDeletionPreview = Schema.Struct({
+  /** Subagent threads deleted with them, nested and archived ones included. */
+  subagents: NonNegativeInt,
+  /** Side chats deleted with them. */
+  sideChats: NonNegativeInt,
+  /** Deleted threads, the requested ones included, whose running or queued work stops. */
+  working: NonNegativeInt,
+  /** Unarchived child sessions of a deleted thread; they stay as threads of their own. */
+  childSessions: NonNegativeInt,
+  /** Unarchived forks of a deleted thread; they stay as threads of their own. */
+  forks: NonNegativeInt,
+});
+export type OrchestrationV2ThreadDeletionPreview = typeof OrchestrationV2ThreadDeletionPreview.Type;
 
 export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
   title: Schema.String,
@@ -5374,6 +5390,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadLinkMetadata: {
     input: OrchestrationV2GetThreadTitlesInput,
     output: Schema.Record(ThreadId, OrchestrationV2ThreadLinkMetadata),
+  },
+  getThreadDeletionPreview: {
+    input: OrchestrationV2GetThreadTitlesInput,
+    output: OrchestrationV2ThreadDeletionPreview,
   },
   getWorktreeThreadIds: {
     input: OrchestrationV2GetWorktreeThreadIdsInput,

@@ -274,5 +274,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    // Read right before a delete is confirmed, so never served from cache.
+    threadDeletionPreview: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-deletion-preview",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadDeletionPreview,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
   };
 }

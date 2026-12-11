@@ -3746,6 +3746,112 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("a deletion preview counts what the delete takes and what stays", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const id = (name: string) => ThreadId.make(`runtime-delete-preview-${name}`);
+      const parentId = id("parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-delete-preview-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentId,
+        projectId: ProjectId.make("runtime-delete-preview-project"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-delete-preview-message"),
+        threadId: parentId,
+        messageId: MessageId.make("runtime-delete-preview-message"),
+        text: "Prepare the workspace.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "defer_start" },
+      });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      const created = (
+        name: string,
+        lineage: {
+          readonly parentThreadId: ThreadId | null;
+          readonly relationshipToParent: "fork" | "subagent" | null;
+          readonly sideChat?: boolean;
+        },
+        options: { readonly archived?: boolean; readonly tags?: ReadonlyArray<string> } = {},
+      ) => ({
+        id: EventId.make(`runtime-delete-preview-${name}-created`),
+        type: "thread.created" as const,
+        threadId: id(name),
+        occurredAt: now,
+        payload: {
+          ...parent,
+          id: id(name),
+          archivedAt: options.archived === true ? now : null,
+          ...(options.tags === undefined ? {} : { tags: options.tags }),
+          lineage: {
+            ...lineage,
+            rootThreadId: lineage.parentThreadId === null ? id(name) : parentId,
+          },
+        },
+      });
+      yield* eventSink.write({
+        events: [
+          created(
+            "child",
+            { parentThreadId: parentId, relationshipToParent: "subagent" },
+            { archived: true },
+          ),
+          created("grandchild", { parentThreadId: id("child"), relationshipToParent: "subagent" }),
+          created("side-chat", {
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          }),
+          created("fork", { parentThreadId: parentId, relationshipToParent: "fork" }),
+          created(
+            "session",
+            { parentThreadId: null, relationshipToParent: null },
+            { tags: [threadParentTag(parentId)] },
+          ),
+          created("other", { parentThreadId: id("sibling"), relationshipToParent: "subagent" }),
+        ],
+      });
+
+      const preview = yield* orchestrator.previewThreadDeletion([parentId]);
+      assert.deepEqual(preview, {
+        subagents: 2,
+        sideChats: 1,
+        working: 1,
+        childSessions: 1,
+        forks: 1,
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("runtime-delete-preview-delete"),
+        threadId: parentId,
+      });
+      const names = ["parent", "child", "grandchild", "side-chat", "fork", "session", "other"];
+      const deleted = yield* Effect.filter(names, (name) =>
+        orchestrator
+          .getThreadProjection(id(name))
+          .pipe(Effect.map(({ thread }) => thread.deletedAt !== null)),
+      );
+      assert.deepEqual(deleted, ["parent", "child", "grandchild", "side-chat"]);
+      assert.equal(deleted.length, 1 + preview.subagents + preview.sideChats);
+    }),
+  );
+
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

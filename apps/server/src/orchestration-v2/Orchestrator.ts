@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ThreadDeletionPreview,
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
   OrchestrationV2SearchThreadInput,
@@ -87,12 +88,12 @@ import {
   RUN_STOPPED_BY_USER_REASON,
   RuntimeMode,
   subSessionParentOf,
+  threadDrawnParentOf,
   ThreadLinkedPullRequest,
   ThreadId,
   TurnItemId,
   TrimmedNonEmptyString,
   managedRuntimeModeCeilingMessage,
-  threadDrawnParentOf,
   threadParentTagOf,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -638,6 +639,9 @@ export interface OrchestratorV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
+  readonly previewThreadDeletion: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<OrchestrationV2ThreadDeletionPreview, OrchestratorV2Error>;
   readonly getThreadEventSequence: (
     threadId: ThreadId,
   ) => Effect.Effect<number, OrchestratorV2Error>;
@@ -2267,6 +2271,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return "has child sessions still working, whose answers would not reach it once archived. Wait for them or stop them before archiving.";
     }
     return null;
+  });
+
+  /** Read from the same cascade `thread.delete` plans, so the counts match what it removes. */
+  const previewThreadDeletion = Effect.fn("Orchestrator.previewThreadDeletion")(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) {
+    const deleted = new Set<ThreadId>();
+    let subagents = 0;
+    let sideChats = 0;
+    for (const threadId of threadIds) {
+      const thread = yield* findThread(threadId);
+      if (thread === null || thread.deletedAt !== null) continue;
+      deleted.add(threadId);
+      for (const cascadeId of yield* liveCascadeIds(threadId)) {
+        if (deleted.has(cascadeId)) continue;
+        deleted.add(cascadeId);
+        if ((yield* findThread(cascadeId))?.lineage.sideChat === true) sideChats += 1;
+        else subagents += 1;
+      }
+    }
+    let working = 0;
+    for (const threadId of deleted) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(threadId, ["runs"], {
+          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+        })
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      if (runs.length > 0) working += 1;
+    }
+    let childSessions = 0;
+    let forks = 0;
+    if (deleted.size > 0) {
+      const index = yield* projectionStore
+        .listActiveShellIndex()
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: threadIds[0]!, cause }),
+          ),
+        );
+      for (const entry of index) {
+        const parent = threadDrawnParentOf(entry);
+        if (parent === null || deleted.has(entry.id) || !deleted.has(ThreadId.make(parent))) {
+          continue;
+        }
+        if (entry.lineage.relationshipToParent === "fork") forks += 1;
+        else childSessions += 1;
+      }
+    }
+    return { subagents, sideChats, working, childSessions, forks };
   });
 
   const getProjectionWithPendingEvents =
@@ -19240,6 +19293,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
     }),
+    previewThreadDeletion,
     getThreadEventSequence: Effect.fn("OrchestratorV2.getThreadEventSequence")(function (threadId) {
       return eventSink
         .latestSequence({ threadId })
