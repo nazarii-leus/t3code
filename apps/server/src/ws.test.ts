@@ -522,12 +522,9 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect.each([
-  { name: "legacy replay", afterTask: false, acceptShellDeltas: false },
-  { name: "cold resume", afterTask: true, acceptShellDeltas: true },
-])(
-  "shell refreshes both rows after a native task update on $name",
-  ({ afterTask, acceptShellDeltas }) =>
+it.live.each(["legacy replay", "legacy live", "cold resume"] as const)(
+  "shell refreshes both rows after a native task update on %s",
+  (mode) =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       const now = DateTime.makeUnsafe("2026-10-27T00:00:00.000Z");
@@ -535,7 +532,7 @@ it.effect.each([
       const childId = ThreadId.make("thread:resume-child");
       const driver = ProviderDriverKind.make("claudeAgent");
       const providerInstanceId = ProviderInstanceId.make("claudeAgent");
-      const [taskUpdate] = yield* store.appendAgentEvents({
+      const recordTask = store.appendAgentEvents({
         events: [
           {
             id: EventId.make("event:resume-parent:task"),
@@ -566,10 +563,14 @@ it.effect.each([
           },
         ],
       });
+      const beforeTask = yield* store.latestApplicationSequence;
+      const taskSequence = beforeTask + 1;
+      if (mode !== "legacy live") yield* recordTask;
       const shell = (id: string) =>
         ({
           id: ThreadId.make(id),
           archivedAt: null,
+          status: id === childId ? "completed" : "running",
           lineage: {
             rootThreadId: parentId,
             parentThreadId: id === childId ? parentId : null,
@@ -579,13 +580,20 @@ it.effect.each([
       // A client that applied the parent's row at this sequence, and lost the connection before
       // the child's, resumes from it.
       const items = yield* subscribeOrchestrationV2Shell({
-        afterSequence: taskUpdate!.sequence - (afterTask ? 0 : 1),
-        acceptShellDeltas,
+        afterSequence: mode === "cold resume" ? taskSequence : beforeTask,
+        acceptShellDeltas: mode === "cold resume",
         requestCompletionMarker: true,
       }).pipe(
         Effect.flatMap((stream) =>
           stream.pipe(
-            Stream.takeUntil((item) => item.kind === "synchronized"),
+            Stream.tap((item) =>
+              mode === "legacy live" && item.kind === "synchronized"
+                ? recordTask.pipe(Effect.flatMap(store.publishCommitted))
+                : Effect.void,
+            ),
+            Stream.takeUntil((item) =>
+              mode === "legacy live" ? item.kind === "snapshot" : item.kind === "synchronized",
+            ),
             Stream.runCollect,
           ),
         ),
@@ -596,7 +604,7 @@ it.effect.each([
             Effect.succeed(
               Effect.succeed({
                 schemaVersion: 1,
-                snapshotSequence: taskUpdate!.sequence,
+                snapshotSequence: taskSequence,
                 threads: [shell(parentId), shell(childId)],
                 archivedThreads: [],
               }),
@@ -604,7 +612,7 @@ it.effect.each([
           getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
             Effect.succeed({
               schemaVersion: 1,
-              snapshotSequence: taskUpdate!.sequence,
+              snapshotSequence: taskSequence,
               threads: (options?.threadIds ?? []).map(shell),
               archivedThreads: [],
             }),
@@ -634,12 +642,12 @@ it.effect.each([
             ? [
                 [
                   item.snapshot.snapshotSequence,
-                  ...item.snapshot.threads.map((thread) => thread.id),
+                  ...item.snapshot.threads.map((thread) => [thread.id, thread.status]),
                 ],
               ]
             : [],
         ),
-        [[taskUpdate!.sequence, parentId, childId]],
+        [[taskSequence, [parentId, "running"], [childId, "completed"]]],
       );
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );

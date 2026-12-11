@@ -1807,7 +1807,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       stream.pipe(
         Stream.groupedWithin(SHELL_EVENT_BATCH_SIZE, Duration.millis(50)),
         Stream.mapEffect((events) => projectShellItems(events.flat())),
-        Stream.flatMap(Stream.fromIterable),
+        Stream.flatMap((events) => Stream.fromIterable<(typeof events)[number]>(events)),
       );
 
     const liveFrom = (afterSequence: number) =>
