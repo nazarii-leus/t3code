@@ -140,7 +140,7 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const LaunchModelSelection = Schema.Struct({
   instanceId: Schema.optional(ProviderInstanceId).annotate({
     description:
-      "Provider instance, as `orchestrator_capabilities` lists them. Without it or `provider`, `model` runs on an instance that is allowed in the project and known to advertise it: your own if it is one, else the only one, else the project default model's; if several others remain, the launch is refused with their list. If no instance is known to advertise it, the launch tries your own or, outside a thread, the project default model's.",
+      "Provider instance, as `orchestrator_capabilities` lists them. Without it or `provider`, `model` runs on an instance that is allowed in the project and known to advertise it: your own if it is one, else the only one, else the project default model's; if several others remain, the launch is refused with their list. If no instance is known to advertise it, the launch tries your own or, outside a thread, the project default model's. Without a catalog for that instance, the model may be accepted without validation. Older linked environments may require an explicit `instanceId`. If one refuses a model-only launch, retry with an instance ID from that environment's `orchestrator_capabilities`.",
   }),
   provider: Schema.optional(ProviderInstanceId).annotate({
     description: "Same as `instanceId`, which wins when both are given.",

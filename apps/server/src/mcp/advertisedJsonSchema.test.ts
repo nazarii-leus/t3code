@@ -112,8 +112,8 @@ it("advertises that t3_thread_launch takes a model without its provider instance
     properties: {
       instanceId: {
         type: "string",
-        description: expect.stringContaining(
-          "Without it or `provider`, `model` runs on an instance that is allowed in the project and known to advertise it",
+        description: expect.stringMatching(
+          /Without a catalog for that instance, the model may be accepted without validation\. Older linked environments may require an explicit `instanceId`\./,
         ),
       },
       model: {

@@ -188,7 +188,7 @@ it.effect("names a tool the linked environment does not have", () =>
         .pipe(Effect.flip);
       expect([failure.code, failure.message]).toEqual([
         "invalid_request",
-        "The linked environment has no t3_thread_family tool for this link: its T3 Code predates the tool, or does not offer it to linked environments. If it predates the tool, update T3 Code there.",
+        "The linked environment has no t3_thread_family tool for this link: its T3 Code predates the tool, or does not offer it to linked environments. If it predates the tool, update T3 Code there. If available, t3_thread_list with the same environmentId and subSessionOf set to the parent thread id lists only its direct, unarchived child sessions.",
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
