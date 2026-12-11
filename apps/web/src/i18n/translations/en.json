@@ -9097,8 +9097,11 @@
   "2aded6ac67e2c420": ["This also clears the histories of ", ["count"], " subagents."],
   "ae666187ed75cbe7": "This also clears 1 side chat.",
   "5db323a3817542bb": ["This also clears ", ["count"], " side chats."],
-  "0baec534840d98fd": "1 deleted thread is still working; its work stops.",
-  "1d2357df1ad6e05c": [["count"], " deleted threads are still working; their work stops."],
+  "f62b3055d197b609": "1 deleted thread has unfinished work (running, queued or waiting for an answer); it stops.",
+  "0fb1ada4134b5038": [
+    ["count"],
+    " deleted threads have unfinished work (running, queued or waiting for an answer); it stops."
+  ],
   "eb51999b0d0b8022": "1 child session stays, as a thread of its own.",
   "0a4261473824d629": [["count"], " child sessions stay, as threads of their own."],
   "f435707ce90f0cd4": "1 fork stays, as a thread of its own.",

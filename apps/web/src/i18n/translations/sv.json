@@ -9195,8 +9195,11 @@
   "2aded6ac67e2c420": ["Det här rensar också historiken för ", ["count"], " subagenter."],
   "ae666187ed75cbe7": "Det här rensar också 1 sidochatt.",
   "5db323a3817542bb": ["Det här rensar också ", ["count"], " sidochattar."],
-  "0baec534840d98fd": "1 borttagen tråd arbetar fortfarande; dess arbete stoppas.",
-  "1d2357df1ad6e05c": [["count"], " borttagna trådar arbetar fortfarande; deras arbete stoppas."],
+  "f62b3055d197b609": "1 borttagen tråd har oavslutat arbete (pågår, står i kö eller väntar på ett svar); det stoppas.",
+  "0fb1ada4134b5038": [
+    ["count"],
+    " borttagna trådar har oavslutat arbete (pågår, står i kö eller väntar på ett svar); det stoppas."
+  ],
   "eb51999b0d0b8022": "1 undersession finns kvar som en egen tråd.",
   "0a4261473824d629": [["count"], " undersessioner finns kvar som egna trådar."],
   "f435707ce90f0cd4": "1 forkad tråd finns kvar som en egen tråd.",

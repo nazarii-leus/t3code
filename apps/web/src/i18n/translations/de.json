@@ -9345,8 +9345,11 @@
   "2aded6ac67e2c420": ["Dadurch werden auch die Verläufe von ", ["count"], " Subagenten gelöscht."],
   "ae666187ed75cbe7": "Dadurch wird auch 1 Nebenchat gelöscht.",
   "5db323a3817542bb": ["Dadurch werden auch ", ["count"], " Nebenchats gelöscht."],
-  "0baec534840d98fd": "1 gelöschter Thread arbeitet noch; seine Arbeit wird beendet.",
-  "1d2357df1ad6e05c": [["count"], " gelöschte Threads arbeiten noch; ihre Arbeit wird beendet."],
+  "f62b3055d197b609": "1 gelöschter Thread hat unerledigte Arbeit (läuft, steht in der Warteschlange oder wartet auf eine Antwort); sie wird beendet.",
+  "0fb1ada4134b5038": [
+    ["count"],
+    " gelöschte Threads haben unerledigte Arbeit (läuft, steht in der Warteschlange oder wartet auf eine Antwort); sie wird beendet."
+  ],
   "eb51999b0d0b8022": "1 untergeordnete Sitzung bleibt als eigener Thread erhalten.",
   "0a4261473824d629": [["count"], " untergeordnete Sitzungen bleiben als eigene Threads erhalten."],
   "f435707ce90f0cd4": "1 Fork bleibt als eigener Thread erhalten.",

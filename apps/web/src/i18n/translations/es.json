@@ -9250,8 +9250,11 @@
   "2aded6ac67e2c420": ["Esto también borra los historiales de ", ["count"], " subagentes."],
   "ae666187ed75cbe7": "Esto también borra 1 chat lateral.",
   "5db323a3817542bb": ["Esto también borra ", ["count"], " chats laterales."],
-  "0baec534840d98fd": "1 hilo eliminado sigue trabajando; su trabajo se detiene.",
-  "1d2357df1ad6e05c": [["count"], " hilos eliminados siguen trabajando; su trabajo se detiene."],
+  "f62b3055d197b609": "1 hilo eliminado tiene trabajo sin terminar (en curso, en cola o esperando una respuesta); se detiene.",
+  "0fb1ada4134b5038": [
+    ["count"],
+    " hilos eliminados tienen trabajo sin terminar (en curso, en cola o esperando una respuesta); se detiene."
+  ],
   "eb51999b0d0b8022": "1 sesión secundaria se conserva como hilo independiente.",
   "0a4261473824d629": [["count"], " sesiones secundarias se conservan como hilos independientes."],
   "f435707ce90f0cd4": "1 hilo bifurcado se conserva como hilo independiente.",

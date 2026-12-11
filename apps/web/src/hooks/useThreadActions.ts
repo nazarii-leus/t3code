@@ -329,8 +329,14 @@ function deletionPreviewLines({
       ? []
       : [
           working === 1
-            ? m(msg("1 deleted thread is still working; its work stops."))
-            : m(msg`${{ count: working }} deleted threads are still working; their work stops.`),
+            ? m(
+                msg(
+                  "1 deleted thread has unfinished work (running, queued or waiting for an answer); it stops.",
+                ),
+              )
+            : m(
+                msg`${{ count: working }} deleted threads have unfinished work (running, queued or waiting for an answer); it stops.`,
+              ),
         ]),
     ...(childSessions === 0
       ? []

@@ -1672,7 +1672,7 @@ describe("sidebar folders", () => {
         "This permanently clears conversation history for this thread.",
         "This also clears the histories of 2 subagents.",
         "This also clears 1 side chat.",
-        "1 deleted thread is still working; its work stops.",
+        "1 deleted thread has unfinished work (running, queued or waiting for an answer); it stops.",
         "1 child session stays, as a thread of its own.",
         "1 fork stays, as a thread of its own.",
       ].join("\n"),

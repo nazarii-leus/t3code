@@ -9306,8 +9306,11 @@
   "2aded6ac67e2c420": ["Cela efface aussi les historiques de ", ["count"], " sous-agents."],
   "ae666187ed75cbe7": "Cela efface aussi 1 discussion annexe.",
   "5db323a3817542bb": ["Cela efface aussi ", ["count"], " discussions annexes."],
-  "0baec534840d98fd": "1 fil supprimé est encore en cours ; son travail s’arrête.",
-  "1d2357df1ad6e05c": [["count"], " fils supprimés sont encore en cours ; leur travail s’arrête."],
+  "f62b3055d197b609": "1 fil supprimé a du travail inachevé (en cours, en file d’attente ou en attente d’une réponse) ; il s’arrête.",
+  "0fb1ada4134b5038": [
+    ["count"],
+    " fils supprimés ont du travail inachevé (en cours, en file d’attente ou en attente d’une réponse) ; il s’arrête."
+  ],
   "eb51999b0d0b8022": "1 session enfant est conservée en tant que fil indépendant.",
   "0a4261473824d629": [
     ["count"],

@@ -9279,10 +9279,10 @@
   "2aded6ac67e2c420": ["Isso também apaga os históricos de ", ["count"], " subagentes."],
   "ae666187ed75cbe7": "Isso também apaga 1 chat paralelo.",
   "5db323a3817542bb": ["Isso também apaga ", ["count"], " chats paralelos."],
-  "0baec534840d98fd": "1 thread excluída ainda está em execução; o trabalho dela será interrompido.",
-  "1d2357df1ad6e05c": [
+  "f62b3055d197b609": "1 thread excluída tem trabalho não concluído (em execução, na fila ou aguardando uma resposta); ele será interrompido.",
+  "0fb1ada4134b5038": [
     ["count"],
-    " threads excluídas ainda estão em execução; o trabalho delas será interrompido."
+    " threads excluídas têm trabalho não concluído (em execução, na fila ou aguardando uma resposta); ele será interrompido."
   ],
   "eb51999b0d0b8022": "1 sessão filha permanece como thread independente.",
   "0a4261473824d629": [["count"], " sessões filhas permanecem como threads independentes."],

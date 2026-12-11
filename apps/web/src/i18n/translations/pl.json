@@ -10185,11 +10185,11 @@
   "2aded6ac67e2c420": ["To czyści też historie ", ["count"], " subagentów."],
   "ae666187ed75cbe7": "To czyści też 1 czat boczny.",
   "5db323a3817542bb": ["To czyści też czaty boczne: ", ["count"], "."],
-  "0baec534840d98fd": "1 usuwany wątek nadal działa; jego praca zostanie zatrzymana.",
-  "1d2357df1ad6e05c": [
-    "Usuwane wątki, które nadal działają: ",
+  "f62b3055d197b609": "1 usuwany wątek ma niedokończoną pracę (trwa, czeka w kolejce lub czeka na odpowiedź); zostanie zatrzymana.",
+  "0fb1ada4134b5038": [
+    "Usuwane wątki z niedokończoną pracą (trwa, czeka w kolejce lub czeka na odpowiedź): ",
     ["count"],
-    "; ich praca zostanie zatrzymana."
+    "; zostanie zatrzymana."
   ],
   "eb51999b0d0b8022": "1 sesja podrzędna pozostaje jako osobny wątek.",
   "0a4261473824d629": ["Sesje podrzędne, które pozostają jako osobne wątki: ", ["count"], "."],

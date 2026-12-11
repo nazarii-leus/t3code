@@ -4841,7 +4841,7 @@ export const OrchestrationV2ThreadDeletionPreview = Schema.Struct({
   subagents: NonNegativeInt,
   /** Side chats deleted with them. */
   sideChats: NonNegativeInt,
-  /** Deleted threads, the requested ones included, whose running or queued work stops. */
+  /** Deleted threads, the requested ones included, with work that stops: a running turn, background work, a queued message or an open request. */
   working: NonNegativeInt,
   /** Unarchived child sessions of a deleted thread; they stay as threads of their own. */
   childSessions: NonNegativeInt,
