@@ -2909,7 +2909,7 @@ it.effect("reads a thread's family in one transaction", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("finds a family's forks and tasks through the root thread index", () =>
+it.effect("finds a family's fork through the root thread index", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const parentId = ThreadId.make("thread:family-plan");

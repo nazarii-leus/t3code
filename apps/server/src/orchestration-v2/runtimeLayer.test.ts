@@ -3845,20 +3845,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         defaultModelSelection: null,
         createdAt: "2026-09-07T00:00:00.000Z",
       });
-      const parentTag = `parent:${"p".repeat(75)}`;
-      yield* orchestrator.dispatch({
+      const parentId = ThreadId.make("p".repeat(75));
+      const parentTag = threadParentTag(parentId);
+      const create = {
         type: "thread.create",
         createdBy: "agent",
         creationSource: "mcp",
-        commandId: CommandId.make("runtime-layer-folder-create"),
-        threadId,
         projectId,
-        title: "Filed thread",
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
         worktreePath: null,
+      } as const;
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("runtime-layer-folder-create-parent"),
+        threadId: parentId,
+        title: "Parent thread",
+      });
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("runtime-layer-folder-create"),
+        threadId,
+        title: "Filed thread",
         tags: ["in:Team", parentTag, "in:Team"],
       });
       const tagsNow = Effect.map(
