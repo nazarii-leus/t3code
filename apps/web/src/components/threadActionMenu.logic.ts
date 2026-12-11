@@ -47,9 +47,16 @@ export type MoveToFolderMenuId =
   | "move-to-folder:none"
   | `move-to-folder:path:${string}`;
 
-/** "Move to folder" with every folder, a new one, and back to the thread's project. */
+/**
+ * "Move to folder" with every folder, a new one, and back to the thread's project. `current` is
+ * the folder all moved threads share; `filed` whether any of them is in a folder.
+ */
 export function buildMoveToFolderMenuItem(
-  folders: { readonly paths: ReadonlyArray<string>; readonly current: string | null },
+  folders: {
+    readonly paths: ReadonlyArray<string>;
+    readonly current: string | null;
+    readonly filed: boolean;
+  },
   resolve: MessageResolver = m,
   shortcut?: string | null,
 ): ContextMenuItem<MoveToFolderMenuId> {
@@ -72,7 +79,7 @@ export function buildMoveToFolderMenuItem(
       {
         id: "move-to-folder:none" as const,
         label: resolve(msg("No folder")),
-        disabled: folders.current === null,
+        disabled: !folders.filed,
       },
     ],
   };
@@ -389,7 +396,11 @@ export function buildThreadActionMenuItems(
             icon: "corner-down-right",
             ...detail(state.shortcuts?.newSubSession),
           },
-          buildMoveToFolderMenuItem(state.folders, resolve, state.shortcuts?.moveToFolder),
+          buildMoveToFolderMenuItem(
+            { ...state.folders, filed: state.folders.current !== null },
+            resolve,
+            state.shortcuts?.moveToFolder,
+          ),
           ...(state.canDetach
             ? [
                 {

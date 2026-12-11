@@ -431,8 +431,13 @@ export function useSidebarFolderActions(input: {
   };
 
   /** The menu items behind "Move to folder" for these threads, and what to do with the pick. */
-  const moveMenu = (current: string | null) =>
-    buildMoveToFolderMenuItem({ paths: knownPaths, current });
+  /** The menu for threads now in `folders`, one entry per thread. */
+  const moveMenu = (folders: ReadonlyArray<string | null>) =>
+    buildMoveToFolderMenuItem({
+      paths: knownPaths,
+      current: folders.every((folder) => folder === folders[0]) ? (folders[0] ?? null) : null,
+      filed: folders.some((folder) => folder !== null),
+    });
   const applyMoveMenuPick = (refs: ReadonlyArray<ScopedThreadRef>, picked: MoveToFolderMenuId) => {
     if (picked === "move-to-folder:new") {
       startEdit({ kind: "new", parent: null, threads: refs }, "");
@@ -444,14 +449,14 @@ export function useSidebarFolderActions(input: {
   };
   const showMoveMenu = async (
     refs: ReadonlyArray<ScopedThreadRef>,
-    current: string | null,
+    folders: ReadonlyArray<string | null>,
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => {
     const api = readLocalApi();
     if (!api || refs.length === 0) return;
     const clicked = await settlePromise(() =>
-      api.contextMenu.show(moveMenu(current).children ?? [], position, source),
+      api.contextMenu.show(moveMenu(folders).children ?? [], position, source),
     );
     if (clicked._tag === "Failure" || clicked.value === null) return;
     applyMoveMenuPick(refs, clicked.value);

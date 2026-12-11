@@ -505,6 +505,87 @@ describe("sidebar folders", () => {
     expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain(`Delete (${selected})`);
   });
 
+  it("opens a delegated child's own menu where a counter's filter draws it in a folded folder", async () => {
+    const { stack, show } = setup({
+      threads: [
+        ...THREADS,
+        thread(7, "Lead", { tags: ["in:Team"], childAsks: true }),
+        thread(8, "Worker", {
+          tags: ["in:Team"],
+          childOf: { parent: 7, by: "mcp" },
+          live: true,
+          hasPendingApprovals: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 6,
+    });
+    using _stack = stack;
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:Team": false } });
+    await using screen = await renderSidebar();
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Worker")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("Worker"), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    expect(JSON.stringify(show.mock.lastCall?.[0])).not.toContain("Delete (");
+  });
+
+  it("moves the focused row with Alt+M where a counter's filter draws it in a folded folder", async () => {
+    const { stack, show } = setup({
+      threads: [...THREADS, thread(9, "Asker", { tags: ["in:Team"], hasPendingApprovals: true })],
+      layout: [],
+      routeThread: 6,
+    });
+    using _stack = stack;
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:Team": false } });
+    await using screen = await renderSidebar();
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    const row = screen.getByText("Asker");
+    await expect.element(row).toBeInTheDocument();
+    row.element().closest<HTMLElement>("[data-sidebar-row]")!.focus();
+    await userEvent.keyboard("{Alt>}m{/Alt}");
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    const items = show.mock.lastCall![0] as Array<{ id: string; checked?: boolean }>;
+    expect(items.find((item) => item.checked)?.id).toBe("move-to-folder:path:Team");
+  });
+
+  it("lets a selection with a filed thread go back to no folder, from its menu and Alt+M", async () => {
+    const { stack, show } = setup({ threads: THREADS, layout: [], routeThread: 2 });
+    using _stack = stack;
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    await using screen = await renderSidebar();
+    await userEvent.click(screen.getByText("Unfiled question"), { modifiers: ["Control"] });
+    await userEvent.click(screen.getByText("Daily plan"), { modifiers: ["Control"] });
+    await vi.waitFor(() =>
+      expect([...useThreadSelectionStore.getState().selectedThreadKeys]).toEqual(
+        expect.arrayContaining(["local:thread-1", "local:thread-6"]),
+      ),
+    );
+    await userEvent.click(screen.getByText("Unfiled question"), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    type Item = { id: string; checked?: boolean; disabled?: boolean; children?: Item[] };
+    const moveItems = (show.mock.lastCall![0] as Item[]).find(
+      (item) => item.id === "move-to-folder",
+    )!.children!;
+    expect(moveItems.find((item) => item.id === "move-to-folder:none")?.disabled).toBe(false);
+    // Two folders: neither is ticked.
+    expect(moveItems.some((item) => item.checked)).toBe(false);
+
+    screen
+      .getByText("Unfiled question")
+      .element()
+      .closest<HTMLElement>("[data-sidebar-row]")!
+      .focus();
+    await userEvent.keyboard("{Alt>}m{/Alt}");
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+    const altItems = show.mock.lastCall![0] as Item[];
+    expect(altItems.find((item) => item.id === "move-to-folder:none")?.disabled).toBe(false);
+  });
+
   it("acts only on selected rows still drawn after their folder folds", async () => {
     const { stack, show } = setup({ threads: THREADS, layout: [], routeThread: 6 });
     using _stack = stack;

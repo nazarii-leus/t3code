@@ -3649,7 +3649,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ? []
               : [
                   {
-                    ...folderActions.moveMenu(null),
+                    ...folderActions.moveMenu(selectedThreads.map(listedThreadFolder)),
                     disabled: !canOperateThreads(selectedThreads),
                   },
                 ]),
@@ -3943,8 +3943,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           await handleMultiSelectContextMenu(position, source);
           return;
         }
-        // Search results also reach threads in collapsed shelves, which are not rendered rows.
+        // A counter's filter draws rows of folded folders; search results reach collapsed shelves.
         const thread =
+          listedThreadByKeyRef.current.get(threadKey) ??
           threadByKeyRef.current.get(threadKey) ??
           searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
@@ -4388,9 +4389,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? document.activeElement.closest<HTMLElement>("[data-sidebar-row]")
             : null;
         const focusedKey = focusedRow?.dataset.sidebarRow;
+        // A counter's filter draws rows of folded folders too.
+        const rowThread = (key: string) =>
+          listedThreadByKeyRef.current.get(key) ?? threadByKey.get(key);
         const targetKey =
-          focusedKey !== undefined && threadByKey.has(focusedKey) ? focusedKey : routeRowThreadKey;
-        const target = targetKey === null ? undefined : threadByKey.get(targetKey);
+          focusedKey !== undefined && rowThread(focusedKey) ? focusedKey : routeRowThreadKey;
+        const target = targetKey === null ? undefined : rowThread(targetKey);
         if (targetKey === null || target === undefined) return;
         event.preventDefault();
         event.stopPropagation();
@@ -4416,7 +4420,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const ref = parseScopedThreadKey(key);
           return ref ? [ref] : [];
         });
-        void folderActions.showMoveMenu(refs, listedThreadFolder(target), position, "keyboard");
+        const folders = refs.map((ref) => {
+          const thread = rowThread(scopedThreadKey(ref));
+          return thread ? listedThreadFolder(thread) : null;
+        });
+        void folderActions.showMoveMenu(refs, folders, position, "keyboard");
         return;
       }
       const navigateToRowKey = (targetRowKey: string | null) => {
