@@ -264,6 +264,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     recoverDelegatedTask: unused,
     cancelDelegatedTask: unused,
     delegatedTaskResultPending: unused,
+    autoArmLimitRecovery: unused,
     streamStoredEvents: Stream.empty,
     streamStoredEventsFrom: () => Stream.empty,
     streamDomainEvents: options.domainEvents ?? Stream.empty,

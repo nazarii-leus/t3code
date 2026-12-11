@@ -34,7 +34,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { switchLimitedRun } from "./UsageLimitRecoveryWorker.ts";
+import { recoverLimitedRun } from "./UsageLimitRecoveryWorker.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
@@ -173,7 +173,7 @@ export const layerExecutor: Layer.Layer<
           case "usage-limit.switch": {
             const { sourceRunId } = effect.request;
             const updateTask = threads.recoverDelegatedTask(effect.threadId, { sourceRunId });
-            return switchLimitedRun(effect.threadId, sourceRunId, {
+            return recoverLimitedRun(effect.threadId, sourceRunId, {
               projections: projectionStore,
               threads,
               settings,

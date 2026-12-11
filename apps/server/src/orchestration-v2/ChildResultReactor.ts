@@ -30,6 +30,7 @@ import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 const RESULT_MAX_CHARS = 4_000;
 const CURSOR_FILE = "child-result-cursor";
 const CONTINUATION_RETRY_GRACE = "5 seconds";
+const deliveryRetry = Schedule.spaced("5 seconds");
 const ENDED = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const LIVE = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 
@@ -101,11 +102,26 @@ const make = Effect.gen(function* () {
         (message?.creationSource === "server" && message.notification?.source.kind !== "monitor")
       );
     };
+    const failureOf = (run: OrchestrationV2Run) =>
+      projections
+        .getThreadRecords(thread.id, ["turnItems"], {
+          turnItemRunIds: [run.id],
+          turnItemTypes: ["error"],
+        })
+        .pipe(Effect.map(({ turnItems }) => latestRootProviderFailure(run, turnItems)));
     const byOrdinal = runs.toSorted((left, right) => left.ordinal - right.ordinal);
     // Back from the ended turn to the one that read the parent's message, over the app's wakes.
     const work: Array<OrchestrationV2Run> = [];
     for (let index = byOrdinal.indexOf(ended); index >= 0;) {
       const run = byOrdinal[index]!;
+      // An ordinary queued wake cannot take over a request that stopped at a usage limit.
+      if (
+        run !== ended &&
+        run.status === "failed" &&
+        work[0]?.usageLimitContinuationOfRunId !== run.id &&
+        (yield* failureOf(run))?.class === "usage_limit"
+      )
+        return null;
       work.unshift(run);
       // The continuation resumed a specific turn, even if the queue ran other work in between.
       const source = run.usageLimitContinuationOfRunId;
@@ -128,23 +144,14 @@ const make = Effect.gen(function* () {
     );
     const result = work.findLast((run) => !cancelledBeforeStart(run)) ?? work[0];
     const stopped = result.status === "cancelled" || result.status === "interrupted";
-    if (next !== undefined) {
+    const failure = result.status === "failed" ? yield* failureOf(result) : undefined;
+    const limited = failure?.class === "usage_limit";
+    if (next !== undefined && !limited && result.usageLimitContinuationOfRunId === undefined) {
       // The app goes on with this work in the next turn, so the answer is not final yet.
       if (wokenByApp(next) && !readsParent(next)) return null;
       // The parent stopped its own request for a new one.
       if (stopped && !cancelledBeforeStart(result) && readsParent(next)) return null;
     }
-    const failure =
-      result.status === "failed"
-        ? latestRootProviderFailure(
-            result,
-            (yield* projections.getThreadRecords(thread.id, ["turnItems"], {
-              turnItemRunIds: [result.id],
-              turnItemTypes: ["error"],
-            })).turnItems,
-          )
-        : undefined;
-    const limited = failure?.class === "usage_limit";
     if (result.status !== "completed" && thread.deletedAt === null) {
       if (
         runs.some(
@@ -169,16 +176,23 @@ const make = Effect.gen(function* () {
           .filter((message) => message.role === "assistant" && message.runId === result.id)
           .at(-1)
           ?.text.trim() ?? "");
+    const resultKey =
+      work.find((run, index) => work[index + 1]?.usageLimitContinuationOfRunId === run.id)?.id ??
+      result.id;
+    let retryDelivery = false;
     for (const [index, requester] of requesters.entries()) {
       const parent = yield* projections.findThread(ThreadId.make(requester));
-      if (parent === null || parent.archivedAt !== null || parent.deletedAt !== null) continue;
+      if (parent === null || parent.deletedAt !== null) continue;
+      if (parent.archivedAt !== null) {
+        retryDelivery = true;
+        continue;
+      }
       const kind = requester === parentId ? "child session" : "thread";
       const name = `${kind} "${thread.title.replaceAll('"', "'")}" (${thread.id})`;
-      // Keyed by the turn that answered, so a replayed or later event never sends it twice.
       const key =
-        index === 0 ? `${thread.id}:${result.id}` : `${thread.id}:${result.id}:${requester}`;
+        index === 0 ? `${thread.id}:${resultKey}` : `${thread.id}:${resultKey}:${requester}`;
       // One card that keeps failing does not hold back the others of this turn.
-      yield* engine
+      const accepted = yield* engine
         .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`server:child-result:${key}`),
@@ -223,43 +237,70 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.sandbox,
           Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
+          Effect.as(true),
           Effect.catchCause((cause) =>
             Effect.logWarning("bringing a child session's result to a thread failed", {
               threadId: thread.id,
               to: requester,
               cause,
-            }),
+            }).pipe(Effect.as(false)),
           ),
         );
+      retryDelivery ||= !accepted;
     }
-    return null;
+    return retryDelivery ? ("retry" as const) : null;
   });
 
-  // A busy database or a parent in the middle of a change passes; what stays broken is logged.
-  const attempt = (event: OrchestrationV2DomainEvent, decided: boolean) =>
+  const attempt = (event: OrchestrationV2DomainEvent, decided = false) =>
     settle(event, decided).pipe(
       Effect.sandbox,
-      Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
       Effect.catchCause((cause) =>
         Effect.logWarning("bringing a child session's result to its parent failed", {
           threadId: event.threadId,
           runId: event.runId,
           cause,
-        }).pipe(Effect.as(null)),
+        }).pipe(Effect.as("retry" as const)),
       ),
     );
 
+  const finish = Effect.fn("ChildResultReactor.finish")(function* (
+    event: OrchestrationV2DomainEvent,
+    initial: Exclude<Effect.Success<ReturnType<typeof attempt>>, null>,
+  ) {
+    let candidate = initial;
+    let decided = false;
+    for (;;) {
+      if (candidate === "retry") {
+        yield* Effect.sleep("5 seconds");
+      } else {
+        // The retry of a failed restart continuation is written in answer to this same event.
+        if (candidate.status === "failed" && candidate.restartContinuationOfRunId !== undefined) {
+          yield* Effect.sleep(CONTINUATION_RETRY_GRACE);
+        }
+        yield* engine.awaitRunContinuation(candidate).pipe(
+          Effect.sandbox,
+          Effect.tapError((cause) =>
+            Effect.logWarning("waiting for a child session's continuation failed", {
+              threadId: event.threadId,
+              runId: event.runId,
+              cause,
+            }),
+          ),
+          Effect.retry(deliveryRetry),
+          Effect.orDie,
+        );
+        decided = true;
+      }
+      const result = yield* attempt(event, decided);
+      if (result === null) return;
+      candidate = result;
+    }
+  });
+
   const handle: ChildResultReactor["Service"]["handle"] = Effect.fn("ChildResultReactor.handle")(
     function* (event) {
-      const run = yield* attempt(event, false);
-      if (run === null) return;
-      // The retry of a failed continuation is written in answer to this same event.
-      if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
-        yield* Effect.sleep(CONTINUATION_RETRY_GRACE);
-      }
-      // Once it is decided, the continuation's own turn answers, or this one is final.
-      yield* engine.awaitRunContinuation(run);
-      yield* attempt(event, true);
+      const result = yield* attempt(event);
+      if (result !== null) yield* finish(event, result);
     },
   );
 
@@ -312,10 +353,11 @@ const make = Effect.gen(function* () {
           Effect.fnUntraced(function* (stored) {
             const { event, sequence } = stored;
             if (event.type !== "run.updated" || !ENDED.has(event.payload.status)) return;
-            if ((yield* attempt(event, false)) !== null) {
+            const result = yield* attempt(event);
+            if (result !== null) {
               open.add(sequence);
               yield* Effect.forkScoped(
-                handle(event).pipe(
+                finish(event, result).pipe(
                   Effect.andThen(Effect.sync(() => open.delete(sequence))),
                   Effect.andThen(savePosition),
                 ),

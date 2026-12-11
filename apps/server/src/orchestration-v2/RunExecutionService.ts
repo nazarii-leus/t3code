@@ -901,9 +901,7 @@ export const layer: Layer.Layer<
                     },
                   },
                 ]
-              : input.terminal.status === "failed" &&
-                  input.terminal.failure.class === "usage_limit" &&
-                  (yield* serverSettings.getSettings).switchAccountsAtUsageLimits
+              : input.terminal.status === "failed" && input.terminal.failure.class === "usage_limit"
                 ? [
                     {
                       id: usageLimitSwitchEffectId(input.run.id),

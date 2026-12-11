@@ -111,6 +111,7 @@ function limitSwitchEligible(
     thread.settledOverride === "settled" ||
     thread.pendingRuntimeRequest !== null ||
     (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
+    (thread.limitRecovery?.runId === thread.latestRunId && !thread.limitRecovery.autoResume) ||
     Orchestrator.userChoseLimitRecovery(thread.limitRecovery, thread.latestRunId)
   );
 }
@@ -192,33 +193,22 @@ const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("provider-session.") ||
   (event.type === "turn-item.updated" && event.payload.type === "error");
 
-/** Decides the account switch for the failure whose transaction queued this effect. */
-export const switchLimitedRun = Effect.fn("UsageLimitRecoveryWorker.switchLimitedRun")(function* (
-  threadId: ThreadId,
-  sourceRunId: RunId,
-  services: {
-    readonly projections: ProjectionStore.ProjectionStoreV2["Service"];
-    readonly threads: ThreadManagement.ThreadManagementService["Service"];
-    readonly settings: ServerSettings.ServerSettingsService["Service"];
-    readonly registry: Option.Option<ProviderRegistry.ProviderRegistry["Service"]>;
-    readonly instances: Option.Option<ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]>;
-  },
+interface RecoveryServices {
+  readonly projections: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly threads: ThreadManagement.ThreadManagementService["Service"];
+  readonly settings: ServerSettings.ServerSettingsService["Service"];
+  readonly registry: Option.Option<ProviderRegistry.ProviderRegistry["Service"]>;
+  readonly instances: Option.Option<ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]>;
+}
+
+const trySwitch = Effect.fn("UsageLimitRecoveryWorker.trySwitch")(function* (
+  thread: ProjectionStore.ProjectionLimitSwitchCandidate,
+  preferences: ServerSettingsValue,
+  nowMs: number,
+  { registry, instances, threads }: RecoveryServices,
 ) {
-  const { projections, threads, settings, registry, instances } = services;
-  if (Option.isNone(registry)) return;
-  const preferences = yield* settings.getSettings;
-  if (!preferences.switchAccountsAtUsageLimits) return;
-  const now = yield* DateTime.now;
-  const nowMs = DateTime.toEpochMillis(now);
-  const [thread] = yield* projections.getLimitRecoveryCandidates({
-    threadId,
-    now,
-    autoResume: false,
-    snooze: false,
-    switchAccounts: true,
-  });
-  if (thread?.latestRunId !== sourceRunId || !limitSwitchEligible(thread, preferences, nowMs))
-    return;
+  if (Option.isNone(registry) || !limitSwitchEligible(thread, preferences, nowMs))
+    return { switched: false, mayChange: false };
   const providers = yield* registry.value.getProviders;
   const instanceId = resolveProviderInstanceAlias(preferences, thread.modelSelection.instanceId);
   const provider = providers.find((entry) => entry.instanceId === instanceId);
@@ -239,7 +229,108 @@ export const switchLimitedRun = Effect.fn("UsageLimitRecoveryWorker.switchLimite
       ? accountSwitchCommand(thread)
       : null
     : limitSwitchCommand(thread, providers, preferences, nowMs);
-  if (command !== null) yield* threads.dispatch(command);
+  if (command === null) {
+    return {
+      switched: false,
+      mayChange:
+        accounts === undefined
+          ? providers.some(
+              (candidate) =>
+                candidate.instanceId !== instanceId &&
+                candidate.driver === provider?.driver &&
+                candidate.enabled &&
+                candidate.models.some((model) => model.slug === thread.modelSelection.model) &&
+                !thread.limitedInstanceIds.includes(candidate.instanceId),
+            )
+          : provider?.accounts?.accounts.some(
+              (candidate) =>
+                candidate.autoSwitch && !candidate.active && candidate.state === "ready",
+            ) === true,
+    };
+  }
+  yield* threads.dispatch(command);
+  return { switched: true, mayChange: false };
+});
+
+const applyRecoveryCommand = (
+  command: OrchestrationV2Command,
+  { threads }: Pick<RecoveryServices, "threads">,
+) =>
+  command.type === "thread.metadata.update" && command.limitRecovery != null
+    ? threads.autoArmLimitRecovery({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        limitRecovery: command.limitRecovery,
+      })
+    : threads.dispatch(command).pipe(Effect.asVoid);
+
+/** The failure and its undecided recovery commit together. Settle the decision after arming or switching. */
+export const recoverLimitedRun = Effect.fn("UsageLimitRecoveryWorker.recoverLimitedRun")(function* (
+  threadId: ThreadId,
+  sourceRunId: RunId,
+  services: RecoveryServices,
+) {
+  const { projections, settings, registry } = services;
+  const read = Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const preferences = yield* settings.getSettings;
+    const [thread] = yield* projections.getLimitRecoveryCandidates({
+      threadId,
+      now,
+      // Include a fresh failure even if preferences leave it stopped.
+      autoResume: true,
+      snooze: preferences.snoozeLimitedThreads,
+      switchAccounts: true,
+    });
+    return {
+      thread: thread?.latestRunId === sourceRunId ? thread : undefined,
+      preferences,
+      nowMs: DateTime.toEpochMillis(now),
+    };
+  });
+  const { thread, preferences, nowMs } = yield* read;
+  if (thread === undefined) return;
+  const initial = yield* trySwitch(thread, preferences, nowMs, services);
+  if (initial.switched) return;
+  // A scheduled retry stays open and can switch earlier when usage arrives. With no scheduled
+  // retry, give in-flight reports one bounded chance to arrive before reporting the stop.
+  if (!preferences.autoResumeLimitedThreads && initial.mayChange && Option.isSome(registry)) {
+    const decision = yield* Stream.merge(Stream.make(undefined), registry.value.streamChanges).pipe(
+      Stream.mapEffect(() => read),
+      Stream.mapEffect(({ thread, preferences, nowMs }) =>
+        thread === undefined
+          ? Effect.succeed({ switched: true, mayChange: false })
+          : trySwitch(thread, preferences, nowMs, services),
+      ),
+      Stream.filter((result) => !result.mayChange),
+      Stream.runHead,
+      Effect.timeoutOption("15 seconds"),
+    );
+    if (Option.exists(Option.flatten(decision), (result) => result.switched)) return;
+  }
+  const current = yield* read;
+  if (current.thread === undefined) return;
+  const arm = limitRecoveryCommand(
+    current.thread,
+    current.preferences.autoResumeLimitedThreads,
+    current.nowMs,
+    current.preferences.snoozeLimitedThreads,
+  );
+  if (arm !== null) {
+    yield* applyRecoveryCommand(arm, services);
+  } else if (current.thread.limitRecovery?.runId !== sourceRunId) {
+    const decline = limitRecoveryCommand(current.thread, true, current.nowMs);
+    if (decline?.type === "thread.metadata.update" && decline.limitRecovery != null) {
+      yield* applyRecoveryCommand(
+        {
+          ...decline,
+          commandId: CommandId.make(`limit-decline:${threadId}:${sourceRunId}`),
+          limitRecovery: { ...decline.limitRecovery, autoResume: false },
+        },
+        services,
+      );
+    }
+  }
 });
 
 const makeSweep = Effect.gen(function* () {
@@ -247,6 +338,9 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const instances = yield* Effect.serviceOption(ProviderInstanceRegistry.ProviderInstanceRegistry);
+  const services = { projections, threads, settings, registry, instances };
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -254,6 +348,8 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  if (Option.isSome(registry))
+    yield* forkParked(Stream.runForEach(registry.value.streamChanges, () => due.invalidate));
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -264,6 +360,7 @@ const makeSweep = Effect.gen(function* () {
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
+      switchAccounts: preferences.switchAccountsAtUsageLimits,
     });
     let acted = false;
     for (const thread of candidates) {
@@ -275,32 +372,28 @@ const makeSweep = Effect.gen(function* () {
         acted = true;
         continue;
       }
-      const command = limitRecoveryCommand(
-        thread,
-        preferences.autoResumeLimitedThreads,
-        nowMs,
-        preferences.snoozeLimitedThreads,
-      );
-      if (command === null) continue;
-      acted = true;
-      yield* Effect.gen(function* () {
-        if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
-          yield* orchestrator.autoArmLimitRecovery({
-            commandId: command.commandId,
-            threadId: command.threadId,
-            limitRecovery: command.limitRecovery,
-          });
-        } else {
-          yield* threads.dispatch(command);
-        }
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
-            threadId: thread.id,
-            cause,
-          }),
-        ),
-      );
+      acted =
+        (yield* Effect.gen(function* () {
+          // Fresh failures are decided by the outbox. Reconcile older failures and recheck
+          // armed resets when provider usage changes.
+          if ((yield* trySwitch(thread, preferences, nowMs, services)).switched) return true;
+          const command = limitRecoveryCommand(
+            thread,
+            preferences.autoResumeLimitedThreads,
+            nowMs,
+            preferences.snoozeLimitedThreads,
+          );
+          if (command === null) return false;
+          yield* applyRecoveryCommand(command, services);
+          return true;
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
+              threadId: thread.id,
+              cause,
+            }).pipe(Effect.as(true)),
+          ),
+        )) || acted;
     }
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;

@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -90,7 +91,9 @@ const harness = (
     /** Runs whose restart continuation is not decided yet, and what deciding it does. */
     pending?: Set<string>;
     decide?: () => void;
-    awaitDecision?: Effect.Effect<void>;
+    awaitDecision?: ReturnType<Orchestrator.OrchestratorV2["Service"]["awaitRunContinuation"]>;
+    leadArchived?: () => boolean;
+    onLeadRead?: Effect.Effect<void>;
     /** The continuation stays undecided for as long as this server runs. */
     undecided?: boolean;
     events?: ReadonlyArray<{ sequence: number; id: string; status: string }>;
@@ -139,7 +142,8 @@ const harness = (
               failures -= 1;
               return Effect.die("the database is busy");
             }
-            dispatched.push(command as never);
+            if (!dispatched.some((entry) => entry.commandId === command.commandId))
+              dispatched.push(command as never);
             return Effect.succeed({ sequence: 1 } as never);
           }),
       }),
@@ -173,7 +177,18 @@ const harness = (
           ),
         findThread: (threadId) =>
           Effect.succeed(
-            (threadId === "child" ? thread : threadId === "peer" ? peer : lead) as never,
+            (threadId === "child"
+              ? thread
+              : threadId === "peer"
+                ? peer
+                : {
+                    ...lead,
+                    archivedAt: options.leadArchived?.() === true ? DateTime.makeUnsafe(0) : null,
+                  }) as never,
+          ).pipe(
+            Effect.tap(() =>
+              threadId === "lead" ? (options.onLeadRead ?? Effect.void) : Effect.void,
+            ),
           ),
         getThreadRecords: (threadId) =>
           Effect.succeed(
@@ -200,15 +215,7 @@ const harness = (
     yield* (yield* ChildResultReactor).start();
     yield* Deferred.await(followed);
   }).pipe(Effect.scoped, Effect.provide(provided));
-  /** As `ended`, letting the time pass that it waits for. */
-  const endedAfterWaiting = (id: string, status: string) =>
-    Effect.gen(function* () {
-      const reactor = yield* ChildResultReactor;
-      const handling = yield* Effect.forkChild(reactor.handle(event(id, status)));
-      yield* TestClock.adjust("1 minute");
-      yield* Fiber.join(handling);
-    }).pipe(Effect.provide(provided));
-  return { dispatched, streamedFrom, asked, ended, endedAfterWaiting, follow };
+  return { dispatched, streamedFrom, asked, ended, follow };
 };
 const cards = (dispatched: ReadonlyArray<Record<string, unknown>>) =>
   dispatched.map((command) => [command.commandId, command.text]);
@@ -299,9 +306,87 @@ it.effect("keeps a requested reply open while the account switch is being decide
     yield* ended("r2", "completed");
     yield* ended("r1", "failed");
     expect(cards(dispatched)).toEqual([
-      ["server:child-result:child:r2", expect.stringContaining("Codeword HERON.")],
+      ["server:child-result:child:r1", expect.stringContaining("Codeword HERON.")],
     ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports a stopped limited turn ahead of an unrelated queued wake", () =>
+  Effect.gen(function* () {
+    const { dispatched, ended } = harness(
+      [run("r1", "failed"), run("r2", "queued")],
+      [fromLead("m1", "r1"), fromApp("m2", "r2")],
+      { turnItems: [usageLimit] },
+    );
+    yield* ended("r1", "failed");
+    expect(cards(dispatched)).toEqual([
+      ["server:child-result:child:r1", expect.stringContaining("stopped at a usage limit")],
+    ]);
+  }),
+);
+
+it.effect("retries an unavailable recovery decision before delivering a result", () =>
+  Effect.gen(function* () {
+    const read = yield* Deferred.make<void>();
+    const switched = yield* Deferred.make<void>();
+    const runs = [run("r1", "failed")];
+    const messages = [fromLead("m1", "r1")];
+    let reads = 0;
+    const { dispatched, ended } = harness(runs, messages, {
+      turnItems: [usageLimit],
+      awaitDecision: Effect.suspend(() => {
+        reads += 1;
+        return reads === 1
+          ? Deferred.succeed(read, undefined).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new Orchestrator.OrchestratorProjectionError({
+                    threadId: ThreadId.make("child"),
+                    cause: "outbox unavailable",
+                  }),
+                ),
+              ),
+            )
+          : Deferred.await(switched);
+      }),
+    });
+    const waiting = yield* ended("r1", "failed").pipe(Effect.forkChild);
+    yield* Deferred.await(read);
+    yield* TestClock.adjust("10 seconds");
+    expect(reads).toBe(2);
+    expect(dispatched).toEqual([]);
+
+    runs.push(run("r2", "completed", { usageLimitContinuationOfRunId: "r1" }));
+    messages.push(fromApp("m2", "r2", "system"), answer("r2", "Codeword HERON."));
+    yield* Deferred.succeed(switched, undefined);
+    yield* Fiber.join(waiting);
+    yield* ended("r2", "completed");
+    expect(dispatched.map((command) => command.text)).toEqual([
+      expect.stringContaining("Codeword HERON."),
+    ]);
+  }),
+);
+
+it.effect("keeps a usage-limit result for an archived requester until unarchive", () =>
+  Effect.gen(function* () {
+    let archived = true;
+    const read = yield* Deferred.make<void>();
+    const { dispatched, ended } = harness([run("r1", "failed")], [fromLead("m1", "r1")], {
+      turnItems: [usageLimit],
+      leadArchived: () => archived,
+      onLeadRead: Deferred.succeed(read, undefined).pipe(Effect.asVoid),
+    });
+    const waiting = yield* ended("r1", "failed").pipe(Effect.forkChild);
+    yield* Deferred.await(read);
+    yield* TestClock.adjust("10 seconds");
+    expect(dispatched).toEqual([]);
+    archived = false;
+    yield* TestClock.adjust("10 seconds");
+    yield* Fiber.join(waiting);
+    expect(dispatched.map((command) => command.text)).toEqual([
+      expect.stringContaining("stopped at a usage limit"),
+    ]);
+  }),
 );
 
 it.effect("follows a usage-limit continuation back to its requester across another run", () =>
@@ -581,13 +666,13 @@ it.effect("tells the parent at once when the user stops the child and its queue 
   }),
 );
 
-it.effect("waits when a continuation failed to start and T3 tries it again", () =>
+it.live("waits when a continuation failed to start and T3 tries it again", () =>
   Effect.gen(function* () {
     const runs = [
       run("r1", "cancelled"),
       run("r2", "failed", { restartContinuationOfRunId: "r1" }),
     ];
-    const { dispatched, ended, endedAfterWaiting } = harness(
+    const { dispatched, ended } = harness(
       runs,
       [
         fromLead("m1", "r1"),
@@ -597,7 +682,7 @@ it.effect("waits when a continuation failed to start and T3 tries it again", () 
       ],
       { decide: () => runs.push(run("r3", "running", { restartContinuationOfRunId: "r2" })) },
     );
-    yield* endedAfterWaiting("r2", "failed");
+    yield* ended("r2", "failed");
     expect(dispatched).toEqual([]);
     runs[2] = run("r3", "completed", { restartContinuationOfRunId: "r2" });
     yield* ended("r3", "completed");
@@ -607,14 +692,14 @@ it.effect("waits when a continuation failed to start and T3 tries it again", () 
   }),
 );
 
-it.effect("tries a card again when sending it fails", () =>
+it.live("tries a card again when sending it fails", () =>
   Effect.gen(function* () {
-    const { dispatched, endedAfterWaiting } = harness(
+    const { dispatched, ended } = harness(
       [run("r1", "completed")],
       [fromLead("m1", "r1"), answer("r1", "Codeword HERON.")],
       { failures: 2 },
     );
-    yield* endedAfterWaiting("r1", "completed");
+    yield* ended("r1", "completed");
     expect(dispatched).toHaveLength(1);
   }),
 );
@@ -740,7 +825,7 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.live("still answers the next sender when one sender's card keeps failing", () =>
+it.live("answers the next sender, then retries a card after its dispatch attempts fail", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
@@ -751,8 +836,7 @@ it.live("still answers the next sender when one sender's card keeps failing", ()
       { stateDir, failures: 4 },
     );
     yield* asked({ messageId: "m2", sender: "peer", reply: true });
-    // Real time: the retries wait 3.5 s in all.
     yield* ended("r1", "completed");
-    expect(dispatched.map((command) => command.threadId)).toEqual(["peer"]);
+    expect(dispatched.map((command) => command.threadId)).toEqual(["peer", "lead"]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

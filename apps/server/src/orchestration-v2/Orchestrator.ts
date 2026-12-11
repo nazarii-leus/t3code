@@ -521,10 +521,11 @@ export interface OrchestratorV2Shape {
     OrchestratorV2Error
   >;
   readonly runContinuationPending: (
-    run: Pick<OrchestrationV2Run, "id" | "status">,
+    run: Pick<OrchestrationV2Run, "id" | "status"> & Partial<Pick<OrchestrationV2Run, "threadId">>,
   ) => Effect.Effect<boolean>;
-  /** Declined continuations emit no thread event; this still wakes waiters. */
-  readonly awaitRunContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
+  readonly awaitRunContinuation: (
+    run: OrchestrationV2Run,
+  ) => Effect.Effect<void, OrchestratorProjectionError>;
   readonly dispatch: (
     command: DispatchCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
@@ -989,14 +990,6 @@ function threadCreateInitialMessage(
   };
 }
 
-function accountSwitchSource(
-  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-) {
-  return command.usageLimitSwitchedAccount === true || command.modelSelection !== undefined
-    ? command.usageLimitContinuationOfRunId
-    : undefined;
-}
-
 // Provider wakes can start follow-up work; monitor updates only report progress.
 // Dispatch takes the parent's lock for follow-ups because intake writes the parent.
 function mayStartSubagentFollowup(
@@ -1005,7 +998,7 @@ function mayStartSubagentFollowup(
   if (
     command.scheduledTaskId !== undefined ||
     command.restartContinuationOfRunId !== undefined ||
-    accountSwitchSource(command) !== undefined
+    command.usageLimitContinuationOfRunId !== undefined
   )
     return false;
   if (isCompactionCommandMessage({ role: "user", ...command })) return false;
@@ -1013,11 +1006,7 @@ function mayStartSubagentFollowup(
     return (
       command.notification.source.kind !== "monitor" || command.notification.outcome !== "updated"
     );
-  return (
-    command.createdBy === "user" ||
-    command.creationSource === "mcp" ||
-    command.usageLimitContinuationOfRunId !== undefined
-  );
+  return command.createdBy === "user" || command.creationSource === "mcp";
 }
 
 /**
@@ -1034,6 +1023,13 @@ export function userChoseLimitRecovery(
     !recovery.requestId.startsWith("limit-arm:")
   );
 }
+
+const armedLimitRecovery = (thread: OrchestrationV2AppThread, runId: RunId) =>
+  thread.limitRecovery?.runId === runId &&
+  thread.limitRecovery.autoResume &&
+  thread.archivedAt === null &&
+  thread.deletedAt === null &&
+  thread.settledOverride !== "settled";
 
 /** Waiting runs only drain post-terminal output; their agent turn is over and still needs a wake. */
 function isLiveRun(run: OrchestrationV2Run): boolean {
@@ -2379,6 +2375,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const records = yield* readWorkRecords(threadId);
     const turnBlocker = turnWorkBlocker(records);
     if (turnBlocker !== null) return blocked(turnBlocker);
+    const recoveryBlocker = yield* pendingLimitRecoveryBlocker(records);
+    if (recoveryBlocker !== null) return recoveryBlocker;
     const { lineage } = records.thread;
     if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
       // A provider's own subagent works in its parent's session; its task there says whether it does.
@@ -3090,6 +3088,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+  const pendingLimitRecoveryBlocker = Effect.fn("Orchestrator.pendingLimitRecoveryBlocker")(
+    function* ({ thread, runs }: Pick<ThreadWorkRecords, "thread" | "runs">) {
+      const latest = latestExecutedRun(runs);
+      if (latest?.status !== "failed") return null;
+      const armed =
+        armedLimitRecovery(thread, latest.id) &&
+        (yield* runHasArmedLimitRecovery(thread.id, latest.id));
+      if (!armed && !(yield* accountSwitchPending(latest.id))) return null;
+      return {
+        threadId: thread.id,
+        reason: "has usage-limit recovery pending. Wait for it to finish or stop it, then archive.",
+      };
+    },
+    (effect, { thread }) =>
+      effect.pipe(
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
+      ),
+  );
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -3132,6 +3149,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
+      if (
+        recent?.status === "failed" &&
+        armedLimitRecovery(projection.thread, recent.id) &&
+        storedQueuedRun?.usageLimitContinuationOfRunId !== recent.id &&
+        latestRootProviderFailure(recent, projection.turnItems)?.resetAt ===
+          projection.thread.limitRecovery?.resetAt
+      )
+        return;
       while (
         storedQueuedRun !== undefined &&
         isStalePullRequestWatchWake(projection, storedQueuedRun)
@@ -5890,7 +5915,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
-              ? { ...thread.limitRecovery, autoResume: false, snooze: false }
+              ? {
+                  ...thread.limitRecovery,
+                  autoResume: false,
+                  snooze: false,
+                  requestId: command.commandId,
+                }
               : thread.limitRecovery,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             unsettledAt: null,
@@ -8245,6 +8275,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (
+      command.notification?.source.kind === "subagent" &&
+      command.commandId.startsWith("server:child-result:") &&
+      projection.thread.archivedAt !== null
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The result's recipient is archived.",
+      });
+    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -8326,6 +8367,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.modelSelection.instanceId !== run?.providerInstanceId);
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
+        projection.runs.some(
+          (candidate) =>
+            candidate.status === "queued" && candidate.usageLimitContinuationOfRunId === run.id,
+        ) ||
         failure?.class !== "usage_limit" ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
         (switching
@@ -8450,8 +8495,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
 
-    // An automatic account switch stays in the task whose turn hit the limit.
-    const continuationOf = command.restartContinuationOfRunId ?? accountSwitchSource(command);
+    const continuationOf =
+      command.restartContinuationOfRunId ?? command.usageLimitContinuationOfRunId;
     const continuedTaskId = projection.runs.find((run) =>
       continuationOf === undefined
         ? command.senderThreadId === command.threadId && isActiveRun(run)
@@ -11385,7 +11430,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parentThreadId === null ||
       (command.notification === undefined &&
         command.createdBy !== "user" &&
-        command.usageLimitContinuationOfRunId === undefined &&
         command.senderThreadId === child.id)
     )
       return;
@@ -16696,13 +16740,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const awaitsRestartContinuation = (run: Pick<OrchestrationV2Run, "id">) =>
     getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
 
-  const runContinuationPending = (run: Pick<OrchestrationV2Run, "id" | "status">) =>
-    awaitsRestartContinuation(run).pipe(
-      Effect.filterOrElse(
-        (pending) => pending || run.status !== "failed",
-        () => accountSwitchPending(run.id),
-      ),
+  const runHasArmedLimitRecovery = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
+    const thread = yield* findThread(threadId);
+    if (thread === null || !armedLimitRecovery(thread, runId)) return false;
+    const { runs, turnItems } = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "turnItems"],
+      {
+        includeLatestExecutedRun: true,
+        runStatuses: ["queued"],
+        turnItemTypes: ["error"],
+        turnItemRunIds: [runId],
+      },
     );
+    const latest = latestExecutedRun(runs);
+    const failure = latestRootProviderFailure(latest, turnItems);
+    return (
+      latest?.id === runId &&
+      latest.providerInstanceId === thread.providerInstanceId &&
+      failure?.class === "usage_limit" &&
+      failure.resetAt === thread.limitRecovery?.resetAt &&
+      !runs.some((run) => run.usageLimitContinuationOfRunId === runId)
+    );
+  });
+
+  const runContinuationPending = Effect.fn("Orchestrator.runContinuationPending")(function* (
+    run: Parameters<OrchestratorV2Shape["runContinuationPending"]>[0],
+    decisionAlreadyMade = false,
+  ) {
+    if (!decisionAlreadyMade && (yield* awaitsRestartContinuation(run))) return true;
+    if (run.status !== "failed") return false;
+    if (!decisionAlreadyMade && (yield* accountSwitchPending(run.id))) return true;
+    return run.threadId === undefined
+      ? false
+      : yield* runHasArmedLimitRecovery(run.threadId, run.id);
+  });
 
   const childAwaitsRunContinuation = (
     runs: ReadonlyArray<OrchestrationV2Run>,
@@ -16710,12 +16782,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     settledContinuationOf?: RunId,
   ) =>
     Effect.forEach(
-      runs.filter(
-        (run) =>
-          run.id !== settledContinuationOf &&
-          (run.id === resultRun.id || runRanAfter(run, resultRun)),
-      ),
-      runContinuationPending,
+      runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
+      (run) => runContinuationPending(run, run.id === settledContinuationOf),
     ).pipe(Effect.map((pending) => pending.includes(true)));
 
   const planDelegatedCompletionDelivery = Effect.fn(
@@ -18877,7 +18945,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A queued message must not take the place of the run the account switch is resuming.
           yield* effectOutbox
             .awaitSettled(EffectOutbox.usageLimitSwitchEffectId(run.id))
-            .pipe(Effect.ignore);
+            .pipe(Effect.retry(Schedule.spaced("5 seconds")));
         }
         // Before the parent hears of the failure: a pending continuation keeps the task open.
         if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
@@ -19078,6 +19146,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const holdingTaskIdsByProviderThread = new Map<string, ReadonlySet<string>>();
   const settlesChildWork = (stored: OrchestrationV2StoredEvent) => {
     const { event } = stored;
+    if (event.type === "thread.metadata-updated" || event.type === "thread.settled") {
+      return (
+        event.payload.lineage.relationshipToParent === "subagent" &&
+        (event.payload.limitRecovery?.autoResume === false || event.payload.limitRecovery === null)
+      );
+    }
     if (event.type === "subagent.updated")
       return !isOrchestrationV2WorkActive(event.payload.status);
     if (event.type !== "provider-thread.updated") return false;
@@ -19091,12 +19165,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     else holdingTaskIdsByProviderThread.delete(event.payload.id);
     return previous !== undefined && [...previous].some((taskId) => !holding.has(taskId));
   };
-  yield* Stream.merge(
-    eventSink.stream({
-      afterSequence: terminalEventsAfterSequence,
-      eventType: "provider-thread.updated",
-    }),
-    eventSink.stream({ afterSequence: terminalEventsAfterSequence, eventType: "subagent.updated" }),
+  yield* Stream.mergeAll(
+    (
+      [
+        "provider-thread.updated",
+        "subagent.updated",
+        "thread.metadata-updated",
+        "thread.settled",
+      ] as const
+    ).map((eventType) =>
+      eventSink.stream({ afterSequence: terminalEventsAfterSequence, eventType }),
+    ),
+    { concurrency: "unbounded" },
   ).pipe(
     Stream.filter(settlesChildWork),
     Stream.runForEach((stored) =>
@@ -19325,12 +19405,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const followUpRun = child.runs
           .filter((run) => run.delegatedTaskId === input.taskId)
           .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+        const progress = progressAfterTurn(child);
+        const resultRun = followUpRun ?? progress.resultRun;
+        const awaitingContinuation =
+          resultRun?.status === "failed" &&
+          (yield* runContinuationPending(resultRun).pipe(mapDispatchError(command)));
         const unsettled =
           followUpRun === undefined
             ? child.thread.forkedFrom?.type === "node" &&
               child.thread.forkedFrom.nodeId === input.taskId &&
-              progressAfterTurn(child).state !== "result_available"
+              (progress.state !== "result_available" || awaitingContinuation)
             : delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
+              awaitingContinuation ||
               delegatedTaskAwaitsWork(delegatedTaskRuns(child, input.taskId), child);
         yield* threadDispatch.withLock(
           command.threadId,
@@ -19364,7 +19450,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             yield* dispatchWithReceiptEffect(command, [], cancelledTask);
           }),
         );
-        yield* finalizeAppOwnedSubagent(command.threadId).pipe(mapDispatchError(command));
+        yield* finalizeAppOwnedSubagent(
+          command.threadId,
+          resultRun?.status === "failed" && awaitingContinuation
+            ? { settledContinuationOf: resultRun.id }
+            : undefined,
+        ).pipe(mapDispatchError(command));
       }),
     );
   });
@@ -19386,19 +19477,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     delegatedTaskResultPending,
     interruptRunFollowingRestart,
     runContinuationPending: Effect.fn("OrchestratorV2.runContinuationPending")(function (run) {
-      return runContinuationPending(run).pipe(Effect.orElseSucceed(() => false));
+      return runContinuationPending(run).pipe(Effect.orElseSucceed(() => true));
     }),
-    awaitRunContinuation: Effect.fn("OrchestratorV2.awaitRunContinuation")(function (run) {
-      return Effect.all(
-        [
-          effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`),
-          ...(run.status === "failed"
-            ? [effectOutbox.awaitSettled(EffectOutbox.usageLimitSwitchEffectId(run.id))]
-            : []),
-        ],
-        { concurrency: "unbounded", discard: true },
-      ).pipe(Effect.ignore);
-    }),
+    awaitRunContinuation: Effect.fn("OrchestratorV2.awaitRunContinuation")(
+      function* (run) {
+        yield* effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`);
+        if (run.status !== "failed") return;
+        yield* effectOutbox.awaitSettled(EffectOutbox.usageLimitSwitchEffectId(run.id));
+        const afterSequence = yield* eventSink.latestSequence();
+        const armed = runHasArmedLimitRecovery(run.threadId, run.id);
+        if (!(yield* armed)) return;
+        yield* eventSink.stream({ afterSequence, threadId: run.threadId }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "thread.metadata-updated" ||
+              event.type === "thread.deleted" ||
+              event.type === "thread.archived" ||
+              event.type === "thread.settled" ||
+              (event.type === "turn-item.updated" && event.payload.type === "error") ||
+              event.type === "run.created" ||
+              event.type === "run.updated",
+          ),
+          Stream.filterEffect(() => armed.pipe(Effect.map((pending) => !pending))),
+          Stream.runHead,
+        );
+      },
+      (effect, run) =>
+        effect.pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: run.threadId, cause }),
+          ),
+        ),
+    ),
     dispatch: dispatchWithReceipt,
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(

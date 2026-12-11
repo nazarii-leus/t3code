@@ -16,6 +16,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -40,6 +41,7 @@ import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderRepl
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -145,7 +147,9 @@ const makeLayer = (
   sweeps: Map<string, Effect.Effect<void>>,
   switching?: {
     readonly getProvider: Effect.Effect<ServerProvider>;
-    readonly onSwitch: Effect.Effect<void>;
+    readonly onSwitch: Effect.Effect<boolean | void>;
+    readonly streamChanges?: Stream.Stream<ReadonlyArray<ServerProvider>>;
+    readonly autoResume?: boolean;
     readonly alternate?: {
       readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
       readonly getProvider: Effect.Effect<ServerProvider>;
@@ -156,35 +160,45 @@ const makeLayer = (
   const layerAdapters = ProviderAdapterRegistry.layerFromAdapters(
     alternate === undefined ? [adapter] : [adapter, alternate.adapter],
   );
+  const settings = ServerSettings.layerTest({
+    autoResumeLimitedThreads: switching?.autoResume ?? true,
+    switchAccountsAtUsageLimits: switching !== undefined,
+    ...(alternate === undefined
+      ? {}
+      : {
+          providerInstances: { [alternateInstanceId]: { driver, config: {}, enabled: true } },
+        }),
+  });
+  const instances: Partial<ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]> = {
+    getInstance: () =>
+      Effect.succeed(
+        switching !== undefined && alternate === undefined
+          ? ({
+              accounts: {
+                switchForLimit: () =>
+                  switching.onSwitch.pipe(
+                    Effect.map((allowed) =>
+                      allowed === false
+                        ? undefined
+                        : {
+                            fromName: "Original account",
+                            toName: "Replacement account",
+                          },
+                    ),
+                  ),
+              },
+              snapshot: { getSnapshot: switching.getProvider },
+            } as never)
+          : undefined,
+      ),
+  };
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "task-cancel-usage-limit" },
     layerAdapters,
     {
       runEffectWorker: false,
-      switchAccountsAtUsageLimits: switching !== undefined,
-      ...(alternate === undefined
-        ? {}
-        : {
-            additionalProviderInstances: {
-              [alternateInstanceId]: { driver, config: {}, enabled: true },
-            },
-          }),
-      providerInstances: {
-        getInstance: () =>
-          Effect.succeed(
-            switching !== undefined && alternate === undefined
-              ? ({
-                  accounts: {
-                    switchForLimit: () =>
-                      switching.onSwitch.pipe(
-                        Effect.as({ fromName: "Original account", toName: "Replacement account" }),
-                      ),
-                  },
-                  snapshot: { getSnapshot: switching.getProvider },
-                } as never)
-              : undefined,
-          ),
-      },
+      serverSettings: settings,
+      providerInstances: instances,
     },
   );
   const layerOrchestration = Layer.merge(
@@ -206,7 +220,8 @@ const makeLayer = (
             }),
         }),
         ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-        ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
+        settings,
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)(instances),
       ),
     ),
   );
@@ -228,7 +243,7 @@ const makeLayer = (
               : alternate === undefined
                 ? switching.getProvider.pipe(Effect.map((provider) => [provider]))
                 : Effect.all([switching.getProvider, alternate.getProvider]),
-          streamChanges: Stream.never,
+          streamChanges: switching?.streamChanges ?? Stream.never,
         }),
         Layer.mock(ProjectService.ProjectService)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
@@ -246,10 +261,12 @@ const makeLayer = (
 // A delegated child that fails on a usage limit is armed to continue at the reset.
 // Once its parent cancels the task, nothing is waiting for that continuation.
 it.effect.each([
-  { cancel: "after its limit", cancelStatus: "failed", resumed: false },
+  { cancel: "after its limit", cancelStatus: "cancel_requested", resumed: false },
   { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
   { cancel: "never", cancelStatus: null, resumed: true },
   { cancel: "when it can switch", cancelStatus: null, resumed: true },
+  { cancel: "when another account reports usage late", cancelStatus: null, resumed: true },
+  { cancel: "when late usage is the only recovery option", cancelStatus: null, resumed: true },
   { cancel: "with a known limit before the task starts", cancelStatus: null, resumed: true },
   { cancel: "with a known limit across provider instances", cancelStatus: null, resumed: true },
 ] as const)(
@@ -262,7 +279,12 @@ it.effect.each([
       const turns: Array<StartedTurn> = [];
       const adapter = makeAdapter(cwd, turns, () => limitInFlight);
       const sweeps = new Map<string, Effect.Effect<void>>();
-      const automaticSwitch = cancel === "when it can switch";
+      const switchOnly = cancel === "when late usage is the only recovery option";
+      const lateUsage = cancel === "when another account reports usage late" || switchOnly;
+      const automaticSwitch = cancel === "when it can switch" || lateUsage;
+      const changes = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const checked = yield* Deferred.make<void>();
+      let alternateHasRoom = !lateUsage;
       const acrossInstances = cancel === "with a known limit across provider instances";
       const preflight = cancel === "with a known limit before the task starts" || acrossInstances;
       let exhausted = false;
@@ -274,7 +296,14 @@ it.effect.each([
               ({
                 instanceId: id,
                 driver,
-                ...(!acrossInstances ? { accounts: { supported: true } } : {}),
+                ...(!acrossInstances
+                  ? {
+                      accounts: {
+                        supported: true,
+                        accounts: [{ autoSwitch: true, active: false, state: "ready" }],
+                      },
+                    }
+                  : {}),
                 enabled: true,
                 installed: true,
                 version: null,
@@ -313,9 +342,13 @@ it.effect.each([
           ? {
               getProvider: provider(instanceId),
               onSwitch: Effect.sync(() => {
+                if (!alternateHasRoom) return false;
                 switches += 1;
                 exhausted = false;
-              }),
+                return true;
+              }).pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
+              streamChanges: Stream.fromQueue(changes),
+              autoResume: !switchOnly,
               ...(acrossInstances
                 ? {
                     alternate: {
@@ -478,10 +511,10 @@ it.effect.each([
           yield* hitLimit;
         }
         yield* Fiber.join(childFailed);
-        if (automaticSwitch) {
+        if (automaticSwitch || cancel === "never") {
           assert.isTrue(
             yield* orchestrator.delegatedTaskResultPending(childThreadId, task.id),
-            "the task still owes work while its account switch is being decided",
+            "the task still owes work while its recovery is being decided",
           );
           const childBefore = (yield* orchestrator.getShellSnapshot()).threads.find(
             (row) => row.id === childThreadId,
@@ -493,7 +526,46 @@ it.effect.each([
             DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
           );
           const continuedRunning = yield* turnRunning();
-          yield* worker.drain();
+          if (switchOnly) {
+            const draining = yield* worker.drain().pipe(Effect.forkChild);
+            yield* Deferred.await(checked);
+            assert.isTrue(yield* orchestrator.delegatedTaskResultPending(childThreadId, task.id));
+            assert.isNull(
+              (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.result,
+            );
+            alternateHasRoom = true;
+            yield* Queue.offer(changes, [yield* provider(instanceId)]);
+            yield* Fiber.join(draining);
+          } else {
+            yield* worker.drain();
+          }
+          if ((lateUsage && !switchOnly) || cancel === "never") {
+            assert.isTrue(
+              yield* orchestrator.runContinuationPending(
+                (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!,
+              ),
+            );
+            assert.isNull(
+              (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.result,
+            );
+            if (lateUsage) {
+              yield* sweep;
+              alternateHasRoom = true;
+              yield* Queue.offer(changes, [yield* provider(instanceId)]);
+              yield* TestClock.adjust(1);
+            } else {
+              yield* TestClock.adjust("1 minute");
+            }
+            yield* sweep;
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)
+                ?.usageLimitContinuationOfRunId,
+              child.turn.runId,
+              JSON.stringify(
+                (yield* orchestrator.getThreadProjection(childThreadId)).thread.limitRecovery,
+              ),
+            );
+          }
           yield* Fiber.join(continuedRunning);
           const continued = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
           assert.equal(continued.usageLimitContinuationOfRunId, child.turn.runId);
@@ -539,8 +611,13 @@ it.effect.each([
         }
         yield* worker.drain();
 
-        // The sweep runs every few seconds, so it arms the child before a parent reacts.
-        yield* sweep;
+        if (cancel === "after its limit") {
+          const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+          assert.deepEqual(
+            tasks.map((row) => [row.id, row.result]),
+            [[task.id, null]],
+          );
+        }
         if (cancel === "after its limit") cancelled = yield* cancelTask;
         assert.equal(cancelled, cancelStatus);
         if (cancel === "after its limit") {

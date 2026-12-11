@@ -13741,6 +13741,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "rearm",
     "snooze-race",
     "archive",
+    "archive-pending-switch",
     "replacement",
     "manual-snooze",
     "invalid-snooze",
@@ -13765,12 +13766,30 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         defaultModelSelection: modelSelection,
         createdAt: DateTime.formatIso(yield* DateTime.now),
       });
+      const parentId = ThreadId.make(`${threadId}:parent`);
+      if (scenario === "archive-pending-switch") {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`recovery:create:${parentId}`),
+          threadId: parentId,
+          projectId,
+          title: "Requester",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make(`recovery:create:${scenario}`),
         threadId,
         projectId,
         title: "Limited thread",
+        ...(scenario === "archive-pending-switch" ? { tags: [`parent:${parentId}`] } : {}),
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -13813,8 +13832,19 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               "Z",
               scenario === "wake" ? "+00:00" : "Z",
             );
-      yield* events.write({
+      yield* events.writeWithEffects({
         commandId: CommandId.make(`recovery:failure:${scenario}`),
+        effects:
+          scenario === "archive-pending-switch"
+            ? [
+                {
+                  id: EffectOutbox.usageLimitSwitchEffectId(run.id),
+                  commandId: CommandId.make(`recovery:switch:${scenario}`),
+                  threadId,
+                  request: { type: "usage-limit.switch", sourceRunId: run.id },
+                },
+              ]
+            : [],
         events: [
           {
             id: EventId.make(`recovery:run:${scenario}`),
@@ -13855,6 +13885,18 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           },
         ],
       });
+      if (scenario === "archive-pending-switch") {
+        const archive = yield* orchestrator
+          .dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make(`recovery:archive:${parentId}`),
+            threadId: parentId,
+          })
+          .pipe(Effect.exit);
+        assert.equal(archive._tag, "Failure");
+        assert.isNull((yield* orchestrator.getThreadProjection(parentId)).thread.archivedAt);
+        return;
+      }
       if (scenario === "queued-resume") {
         const queuedRun = projection.runs[1]!;
         yield* events.write({
@@ -14177,12 +14219,27 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: { runId: run.id, resetAt, autoResume: false },
         });
-      if (scenario === "archive")
+      if (scenario === "archive") {
+        const archive = yield* orchestrator
+          .dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make(`recovery:archive:${scenario}`),
+            threadId,
+          })
+          .pipe(Effect.exit);
+        assert.equal(archive._tag, "Failure");
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:disarm:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: false },
+        });
         yield* orchestrator.dispatch({
           type: "thread.archive",
-          commandId: CommandId.make(`recovery:archive:${scenario}`),
+          commandId: CommandId.make(`recovery:archive-after-disarm:${scenario}`),
           threadId,
         });
+      }
       if (scenario === "stop") {
         yield* orchestrator.dispatch({
           type: "thread.stop",

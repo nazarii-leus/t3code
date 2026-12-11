@@ -3624,8 +3624,17 @@ const make = Effect.gen(function* () {
         } satisfies OrchestratorMcpTaskCancelResult;
       }
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
+      const stoppedRun = child.runs.find(
+        (run) => run.id === current.childRunId && run.status === "failed",
+      );
       if (
         current.workState !== "waiting_for_children" &&
+        !(
+          stoppedRun !== undefined &&
+          (yield* threadManagement
+            .delegatedTaskResultPending(childThreadId, stoppedRun.delegatedTaskId)
+            .pipe(Effect.mapError(threadManagementFailure)))
+        ) &&
         ThreadManagementService.latestActiveRun(child) === undefined &&
         !child.runs.some(
           (run) =>

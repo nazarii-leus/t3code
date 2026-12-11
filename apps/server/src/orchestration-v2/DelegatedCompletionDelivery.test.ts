@@ -3099,7 +3099,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
-    it.effect("tracks a child's usage-limit auto-resume as a follow-up", () =>
+    it.effect("continues a legacy limited thread without creating a second task result", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -3195,12 +3195,14 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const resumed = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
           (run) => run.userMessageId === resume.messageId,
         );
-        assert.isDefined(resumed?.delegatedTaskId);
-        const followup = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
-          (task) => task.id === resumed?.delegatedTaskId,
+        assert.equal(resumed?.usageLimitContinuationOfRunId, childRun.id);
+        const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.filter(
+          (task) => task.childThreadId === child.childThreadId,
         );
-        assert.equal(followup?.childThreadId, child.childThreadId);
-        assert.isNull(followup?.result);
+        assert.deepEqual(
+          tasks.map((task) => [task.id, task.status]),
+          [[child.taskId, "failed"]],
+        );
       }),
     );
   },
