@@ -202,23 +202,26 @@ const service = Effect.fn("service")(function* (
     },
     runClaude: () => Effect.succeed({ code: 0 }),
     // The active account is out of usage until long after the test clock.
-    activeSnapshot: Effect.succeed({
-      version: "2.1.328",
-      auth: { status: "authenticated" },
-      models: [{ slug: "claude-fable-5-2" }],
-      usageLimits: activeUsage ?? {
-        checkedAt: "2026-11-21T12:00:00.000Z",
-        windows: [
-          {
-            id: "five_hour",
-            kind: "session",
-            label: "5-hour",
-            usedPercent: 100,
-            resetsAt: "2100-01-01T00:00:00.000Z",
+    activeSnapshot: Effect.sync(
+      () =>
+        ({
+          version: "2.1.328",
+          auth: { status: "authenticated" },
+          models: [{ slug: "claude-fable-5-2" }],
+          usageLimits: (typeof activeUsage === "function" ? activeUsage() : activeUsage) ?? {
+            checkedAt: "2026-11-21T12:00:00.000Z",
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "5-hour",
+                usedPercent: 100,
+                resetsAt: "2100-01-01T00:00:00.000Z",
+              },
+            ],
           },
-        ],
-      },
-    } as unknown as ServerProvider),
+        }) as unknown as ServerProvider,
+    ),
     refreshActive,
   });
   const folderToken = fileSystem
@@ -261,7 +264,15 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
       "switches from the limited account, and a later failure report doesn't switch again",
       () =>
         Effect.gen(function* () {
-          const t = yield* service();
+          let switched = false;
+          const t = yield* service({}, undefined, () =>
+            switched
+              ? {
+                  checkedAt: "2026-11-21T12:00:00.000Z",
+                  windows: [{ id: "five_hour", kind: "session", label: "5-hour", usedPercent: 20 }],
+                }
+              : undefined,
+          );
           yield* t.accounts.checkUsage(null);
           const failedAt = DateTime.formatIso(yield* DateTime.now);
           const input = {
@@ -277,10 +288,48 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           const after = yield* t.accounts.snapshot;
           expect(after.history[0]?.reason).toBe("usage_limit");
           // Another thread can report the same limit after T3 has switched to B.
+          switched = true;
           const second = yield* t.accounts.switchForLimit(input);
           expect(second).toEqual(first);
           expect(yield* t.folderToken).toBe("rt-b");
         }),
+    );
+
+    it.effect("skips a previously activated account whose model is now limited", () =>
+      Effect.gen(function* () {
+        const reading = {
+          checkedAt: "2026-11-21T12:00:00.000Z",
+          windows: [
+            { id: "five_hour", kind: "session" as const, label: "5-hour", usedPercent: 20 },
+          ],
+        };
+        const t = yield* service({}, () => ({ usageLimits: reading }), {
+          ...reading,
+          windows: [
+            {
+              id: "fable_weekly",
+              kind: "weekly",
+              label: "Fable",
+              usedPercent: 100,
+              modelIds: ["claude-fable-5-2"],
+              resetsAt: "2100-01-02T00:00:00.000Z",
+            },
+          ],
+        });
+        yield* t.accounts.checkUsage(null);
+        const failedAt = DateTime.formatIso(yield* DateTime.now);
+        const input = {
+          failedAt,
+          windowId: "five_hour",
+          windowLabel: "5-hour",
+          resetAt: "2100-01-01T00:00:00.000Z",
+          modelsInUse: ["claude-fable-5-2"],
+        };
+        yield* t.accounts.switchForLimit(input);
+        expect(yield* t.folderToken).toBe("rt-b");
+        yield* t.accounts.switchForLimit(input);
+        expect(yield* t.folderToken).toBe("rt-c");
+      }),
     );
 
     it.effect(

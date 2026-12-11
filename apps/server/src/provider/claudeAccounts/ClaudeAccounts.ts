@@ -185,6 +185,18 @@ const contradicts = (
   );
 };
 
+const accountHasRoom = (
+  account: ProviderAccount,
+  limitedUntil: StoreIndex["limitedUntil"],
+  now: number,
+  models: ReadonlyArray<string>,
+) =>
+  account.state === "ready" &&
+  (account.usageLimits?.windows.length ?? 0) > 0 &&
+  !limitInForce(limitedUntil[account.id], now) &&
+  !exhaustedWindow(account.usageLimits, now, models) &&
+  (account.models === null || models.every((model) => account.models?.includes(model)));
+
 /** The candidate of the automatic switch (plan 5.7): room for every model in use, soonest weekly reset first. */
 export const pickAccountSwitchTarget = (input: {
   readonly accounts: ReadonlyArray<ProviderAccount>;
@@ -205,14 +217,12 @@ export const pickAccountSwitchTarget = (input: {
   };
   return (
     input.accounts
-      .filter((account) => {
-        if (account.active || !account.autoSwitch || account.state !== "ready") return false;
-        if (!account.usageLimits || account.usageLimits.windows.length === 0) return false;
-        if (limitInForce(input.limitedUntil[account.id], input.now)) return false;
-        if (exhaustedWindow(account.usageLimits, input.now, input.modelsInUse)) return false;
-        const models = account.models;
-        return !models || input.modelsInUse.every((model) => models.includes(model));
-      })
+      .filter(
+        (account) =>
+          !account.active &&
+          account.autoSwitch &&
+          accountHasRoom(account, input.limitedUntil, input.now, input.modelsInUse),
+      )
       // An account whose last check failed has room only as far as an older reading says.
       .toSorted(
         (a, b) =>
@@ -1065,11 +1075,15 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
         }
         const nameOfId = (id: string | null | undefined) =>
           before.accounts.find((entry) => entry.id === id)?.name ?? "Claude";
-        // Someone switched since the failure: the thread just continues on the active account.
-        if (active && failedId && active.id !== failedId) {
+        const current = yield* Ref.get(index);
+        if (
+          active &&
+          failedId &&
+          active.id !== failedId &&
+          accountHasRoom(active, current.limitedUntil, now, input.modelsInUse)
+        ) {
           return { fromName: nameOfId(failedId), toName: active.name };
         }
-        const current = yield* Ref.get(index);
         if (current.pausedUntil && Date.parse(current.pausedUntil) > now) return undefined;
         const rendered = yield* render();
         const target = pickAccountSwitchTarget({
