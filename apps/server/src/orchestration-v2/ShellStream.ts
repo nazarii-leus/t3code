@@ -748,6 +748,31 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
       };
 }
 
+/**
+ * A provider-native child has no run of its own: its parent's task record carries its state, so an
+ * update of that record changes the child's row as well as the parent's.
+ */
+export function shellTaskChildOf(
+  event: Extract<ApplicationStoredEvent, { readonly event: unknown }>["event"],
+): ThreadId | null {
+  return event.type === "subagent.updated" &&
+    event.payload.origin === "provider_native" &&
+    event.payload.childThreadId !== null &&
+    event.payload.childThreadId !== event.threadId
+    ? event.payload.childThreadId
+    : null;
+}
+
+export function toShellApplicationEvents(
+  stored: ApplicationStoredEvent,
+): ReadonlyArray<ShellApplicationEvent> {
+  const projected = toShellApplicationEvent(stored);
+  const child = "aggregateKind" in stored ? null : shellTaskChildOf(stored.event);
+  return child === null
+    ? [projected]
+    : [projected, { sequence: stored.sequence, event: { threadId: child } }];
+}
+
 export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
   events: ReadonlyArray<A>,
 ): ReadonlyArray<A> {

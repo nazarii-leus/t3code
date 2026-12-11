@@ -7,7 +7,7 @@ import {
   coalesceShellApplicationEvents,
   planShellResume,
   shouldPublishShellApplicationEvent,
-  toShellApplicationEvent,
+  toShellApplicationEvents,
 } from "./ShellStream.ts";
 
 const threadEvent = (sequence: number, threadId: string, type: string, payload: object = {}) =>
@@ -37,6 +37,8 @@ const THREAD_UPDATES: ReadonlyArray<readonly [string, object?]> = [
   ["turn-item.updated", { type: "command_execution" }],
   ["turn-item.updated", { type: "secret_request" }],
   ["run.updated"],
+  ["subagent.updated", { origin: "provider_native", childThreadId: "child" }],
+  ["subagent.updated", { origin: "app_owned", childThreadId: "late-child" }],
   ["thread.settled"],
   ["thread.pinned"],
   ["thread.deleted"],
@@ -85,7 +87,7 @@ describe("shellReplayFromChanges", () => {
                 stored.sequence > afterSequence &&
                 shouldPublishShellApplicationEvent(stored, replayedIds),
             )
-            .map(toShellApplicationEvent),
+            .flatMap(toShellApplicationEvents),
         );
         const loggedIds = new Set(active);
         const changes = log.changesAfter(afterSequence);

@@ -2608,6 +2608,100 @@ it.effect("SQL projection keeps background thread updates out of updatedAt", () 
   backgroundThreadUpdatesKeepTimestamp.pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a run-less provider subagent's shell takes its state from its owning task", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parentId = ThreadId.make("thread:runless-owner");
+    yield* store.apply(recordsThreadCreated(parentId));
+    const childOf = (index: number) => ThreadId.make(`thread:runless-owner:child-${index}`);
+    for (const index of [0, 1]) {
+      const created = recordsThreadCreated(childOf(index)) as {
+        readonly payload: Record<string, unknown>;
+      };
+      yield* store.apply({
+        ...created,
+        payload: {
+          ...created.payload,
+          createdBy: "agent",
+          creationSource: "provider",
+          lineage: {
+            parentThreadId: parentId,
+            relationshipToParent: "subagent",
+            rootThreadId: parentId,
+          },
+        },
+      } as never);
+    }
+    const task = (index: number, status: "running" | "completed" | "failed") => {
+      const id = NodeId.make(`node:runless-owner:task-${index}`);
+      return store.apply({
+        id: EventId.make(`event:runless-owner:task-${index}:${status}`),
+        type: "subagent.updated",
+        threadId: parentId,
+        nodeId: id,
+        driver,
+        providerInstanceId,
+        occurredAt: recordsAt(20 + index),
+        payload: {
+          id,
+          threadId: parentId,
+          runId: null,
+          parentNodeId: NodeId.make("node:runless-owner:root"),
+          origin: "provider_native",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: childOf(index),
+          nativeTaskRef: { driver, nativeId: `runless-owner-${index}`, strength: "strong" },
+          prompt: "Do the work",
+          title: `Task ${index}`,
+          model: null,
+          status,
+          result: status === "running" ? null : "done",
+          startedAt: recordsAt(10),
+          completedAt: status === "running" ? null : recordsAt(20 + index),
+          updatedAt: recordsAt(20 + index),
+        },
+      });
+    };
+    const shellsOf = Effect.fnUntraced(function* (childThreadId: ThreadId) {
+      const owner = (yield* store.getThreadProjection(parentId)).subagents.find(
+        (subagent) => subagent.childThreadId === childThreadId,
+      );
+      return [
+        yield* store.getThreadShell(childThreadId),
+        (yield* store.getShellSnapshot()).threads.find((shell) => shell.id === childThreadId),
+        ProjectionStore.threadShellFromProjection(
+          yield* store.getThreadProjection(childThreadId),
+          owner ?? null,
+        ),
+      ];
+    });
+
+    yield* task(0, "running");
+    for (const shell of yield* shellsOf(childOf(0))) {
+      assert.equal(shell?.status, "running");
+      assert.isNull(shell?.latestRunCompletedAt);
+    }
+    assert.isTrue(
+      (yield* store.listActiveShellIndex()).find((entry) => entry.id === childOf(0))?.mayBeLive,
+    );
+
+    yield* task(0, "completed");
+    for (const shell of yield* shellsOf(childOf(0))) {
+      assert.equal(shell?.status, "completed");
+      assert.deepEqual(shell?.latestRunCompletedAt, recordsAt(20));
+    }
+
+    yield* task(1, "failed");
+    for (const shell of yield* shellsOf(childOf(1))) {
+      assert.equal(shell?.status, "failed");
+      assert.deepEqual(shell?.latestRunCompletedAt, recordsAt(21));
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const runlessNativeSubagentNeedsRecovery = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = yield* addRolledBackRecoveryCandidate("runless-native-recovery");

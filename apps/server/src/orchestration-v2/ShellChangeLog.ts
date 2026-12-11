@@ -2,6 +2,7 @@ import type { ApplicationStoredEvent, ThreadId } from "@t3tools/contracts";
 
 import {
   isSubagentTranscriptEvent,
+  shellTaskChildOf,
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./ShellStream.ts";
@@ -46,11 +47,12 @@ export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
 
   const recordThread = (
     stored: Extract<ApplicationStoredEvent, { readonly event: unknown }>,
+    threadId: ThreadId,
     previous: ThreadChange | undefined,
   ): ThreadChange => {
     const { event, sequence } = stored;
     return {
-      threadId: event.threadId,
+      threadId,
       sequence,
       subagentSequence: isSubagentTranscriptEvent(event)
         ? (previous?.subagentSequence ?? 0)
@@ -66,6 +68,16 @@ export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
     };
   };
 
+  const put = (key: string, change: ShellChange) => {
+    changes.delete(key);
+    changes.set(key, change);
+    if (changes.size > maxChanges) {
+      const [oldestKey, oldest] = changes.entries().next().value!;
+      changes.delete(oldestKey);
+      coveredAfter = Math.max(coveredAfter, oldest.sequence);
+    }
+  };
+
   return {
     /** Records committed events in the order they were published. */
     record(events: ReadonlyArray<ApplicationStoredEvent>): void {
@@ -77,30 +89,26 @@ export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
           if (stored.sequence <= head) continue;
         }
         head = stored.sequence;
-        const key =
-          "aggregateKind" in stored
-            ? `project:${stored.aggregateId}`
-            : `thread:${stored.event.threadId}`;
-        const previous = changes.get(key);
-        changes.delete(key);
-        changes.set(
-          key,
-          "aggregateKind" in stored
-            ? {
-                aggregateKind: stored.aggregateKind,
-                aggregateId: stored.aggregateId,
-                type: stored.type,
-                sequence: stored.sequence,
-              }
-            : recordThread(
-                stored,
-                previous === undefined || "aggregateKind" in previous ? undefined : previous,
-              ),
-        );
-        if (changes.size > maxChanges) {
-          const [oldestKey, oldest] = changes.entries().next().value!;
-          changes.delete(oldestKey);
-          coveredAfter = Math.max(coveredAfter, oldest.sequence);
+        if ("aggregateKind" in stored) {
+          put(`project:${stored.aggregateId}`, {
+            aggregateKind: stored.aggregateKind,
+            aggregateId: stored.aggregateId,
+            type: stored.type,
+            sequence: stored.sequence,
+          });
+          continue;
+        }
+        for (const threadId of [stored.event.threadId, shellTaskChildOf(stored.event)]) {
+          if (threadId === null) continue;
+          const previous = changes.get(`thread:${threadId}`);
+          put(
+            `thread:${threadId}`,
+            recordThread(
+              stored,
+              threadId,
+              previous === undefined || "aggregateKind" in previous ? undefined : previous,
+            ),
+          );
         }
       }
     },

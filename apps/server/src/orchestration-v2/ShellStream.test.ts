@@ -38,6 +38,7 @@ import {
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
+  toShellApplicationEvents,
 } from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
@@ -77,6 +78,21 @@ describe("subagent shell events", () => {
     expect(shouldPublishShellApplicationEvent(stored("child", "run.updated"), subagents)).toBe(
       true,
     );
+  });
+
+  it("refreshes a provider subagent's row when its parent's task record changes", () => {
+    const taskUpdate = (origin: string, childThreadId: string | null) =>
+      ({
+        sequence: 7,
+        event: { threadId: "parent", type: "subagent.updated", payload: { origin, childThreadId } },
+      }) as ApplicationStoredEvent;
+    const parent = { sequence: 7, event: { threadId: "parent" } };
+    expect(toShellApplicationEvents(taskUpdate("provider_native", "child"))).toEqual([
+      parent,
+      { sequence: 7, event: { threadId: "child" } },
+    ]);
+    expect(toShellApplicationEvents(taskUpdate("app_owned", "child"))).toEqual([parent]);
+    expect(toShellApplicationEvents(taskUpdate("provider_native", null))).toEqual([parent]);
   });
 
   it("tracks subagents created after the subscription starts", () => {

@@ -1483,6 +1483,8 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
+  readonly owner_task_status: string | null;
+  readonly owner_task_completed_at: string | null;
 };
 
 type ShellRunRow = {
@@ -2074,8 +2076,10 @@ const waitsOnUser = (
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
+/** `ownerTask`: the parent's task record of a provider-native child, which carries its state. */
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
+  ownerTask: Pick<OrchestrationV2Subagent, "origin" | "status" | "completedAt"> | null = null,
 ): OrchestrationV2ThreadShell {
   const providerSession =
     projection.providerSessions
@@ -2171,6 +2175,8 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
+  const runlessTask =
+    latestRun == null && ownerTask?.origin === "provider_native" ? ownerTask : null;
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2216,7 +2222,8 @@ export function threadShellFromProjection(
     latestRunId: latestRun?.id ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
-    latestRunCompletedAt: latestRun?.completedAt ?? null,
+    latestRunCompletedAt:
+      latestRun?.completedAt ?? (runlessTask === null ? null : runlessTask.completedAt),
     latestRunStopRequested:
       latestRun != null &&
       projection.turnItems.some(
@@ -2232,7 +2239,9 @@ export function threadShellFromProjection(
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
-    status: latestRun?.status ?? "idle",
+    status:
+      latestRun?.status ??
+      (runlessTask === null ? "idle" : shellStatusFromTaskStatus(runlessTask.status)),
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
@@ -2414,6 +2423,12 @@ function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2S
     default:
       return "failed";
   }
+}
+
+/** The status a provider-native task gives its child thread, which has no run of its own. */
+function shellStatusFromTaskStatus(status: string): OrchestrationV2ShellThreadStatus {
+  if (status === "pending") return "queued";
+  return status === "idle" ? "idle" : shellStatusFromStoredRunStatus(status);
 }
 
 function itemCountThroughRun(input: {
@@ -10691,7 +10706,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              owner_task.status AS owner_task_status,
+              owner_task.completed_at AS owner_task_completed_at
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -10719,6 +10736,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
             ) AND blocked.status = 'failed'
+            -- A provider-native child has no run of its own; its task record carries its state.
+            LEFT JOIN orchestration_v2_projection_subagents owner_task
+              ON presented.run_id IS NULL AND owner_task.subagent_id = (
+                SELECT owned.subagent_id FROM orchestration_v2_projection_subagents owned
+                WHERE owned.child_thread_id = t.thread_id AND owned.origin = 'provider_native'
+                ORDER BY owned.updated_at DESC, owned.subagent_id DESC
+                LIMIT 1
+              )
             WHERE ${includeDeleted ? sql`1 = 1` : sql`t.deleted_at IS NULL`}${
               listedOnly
                 ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
@@ -11396,6 +11421,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : DateTime.makeUnsafe(row.latest_run_completed_at);
         let latestRunStopRequested = row.latest_run_stop_requested === 1;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
+        if (latestRunId === null && row.owner_task_status !== null) {
+          latestRunStatus = shellStatusFromTaskStatus(row.owner_task_status);
+          latestRunCompletedAt =
+            row.owner_task_completed_at === null
+              ? null
+              : DateTime.makeUnsafe(row.owner_task_completed_at);
+        }
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
             row.blocking_failure_payload_json,
@@ -11730,6 +11762,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT provider_thread.thread_id
         FROM orchestration_v2_projection_provider_threads provider_thread
         WHERE ${providerThreadHasPendingTasksSql}
+      )
+      -- A provider-native child's state is its task's. Only live tasks leave the status index.
+      OR t.thread_id IN (
+        SELECT task.child_thread_id FROM orchestration_v2_projection_subagents task
+          INDEXED BY orchestration_v2_projection_subagents_settled_idx
+        WHERE task.status IN ('pending', 'running', 'waiting')
+          AND task.origin = 'provider_native'
       )
       -- Only a thread with a pull request link reads its payload. CASE, not AND: SQLite
       -- 3.50 evaluates both AND operands here.

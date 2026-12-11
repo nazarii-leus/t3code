@@ -191,7 +191,7 @@ import {
   shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
-  toShellApplicationEvent,
+  toShellApplicationEvents,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
@@ -1802,11 +1802,19 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const liveFrom = (afterSequence: number) =>
       bufferShellLiveStream(
         toShellStream(
-          applicationEvents.streamProjectedApplicationEvents({
-            afterSequence,
-            project: toShellApplicationEvent,
-            filter: filterSubagentTranscript,
-          }),
+          applicationEvents
+            .streamProjectedApplicationEvents({
+              afterSequence,
+              project: (stored) => ({
+                sequence: stored.sequence,
+                events: toShellApplicationEvents(stored),
+              }),
+              filter: filterSubagentTranscript,
+            })
+            .pipe(
+              Stream.map(({ events }) => events),
+              Stream.flattenIterable,
+            ),
         ),
       );
 
@@ -1954,7 +1962,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             yield* Fiber.interrupt(projectMetadata);
             return yield* fromSnapshot;
           }
-          replayed = events.map(toShellApplicationEvent);
+          replayed = events.flatMap(toShellApplicationEvents);
         }
       }
       const loaded = yield* Fiber.join(projectMetadata);
