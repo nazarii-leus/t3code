@@ -351,6 +351,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
               shell === undefined ? null : threadDrawnParentOf(shell),
               shell?.archivedAt,
               shell?.runningSubagentCount,
+              shell?.familyTaskRevision,
               shell?.pendingBackgroundTasks?.filter((task) => task.kind === "subagent"),
             ]);
           }

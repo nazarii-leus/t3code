@@ -2319,12 +2319,28 @@ describe("environment query lifecycle", () => {
         });
         expect(yield* read).toEqual(entries);
 
+        // A task-only update can change the family without changing counts or membership.
+        entries = entries.map((entry) =>
+          entry.taskId === null ? entry : { ...entry, title: "Updated task" },
+        );
+        registry.set(shellState, {
+          ...registry.get(shellState),
+          snapshot: Option.some({
+            ...snapshot,
+            threads: [
+              parent,
+              { ...child, runningSubagentCount: 1, familyTaskRevision: "new-digest" },
+            ],
+          }),
+        });
+        expect(yield* read).toEqual(entries);
+
         registry.set(shellState, {
           ...registry.get(shellState),
           removedAt: new Map([[ThreadId.make("unrelated"), 5]]),
         });
         expect(yield* read).toEqual(entries);
-        expect(executions).toBe(3);
+        expect(executions).toBe(4);
       }),
   );
 
