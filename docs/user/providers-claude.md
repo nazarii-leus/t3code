@@ -31,7 +31,7 @@ Earlier versions of this fork kept each extra account in its own folder under `~
 
 - **Add server** adds a remote (HTTP or SSE) server or a local command, for all projects, the project only for you, or shared through `.mcp.json`. Header and environment values stay on the machine and are never shown again.
 - **Sign in** signs Claude in to a server that needs it; sign-ins are shared by all accounts. **Reconnect in running threads** applies it to running threads.
-- **Turn off in this project**, **Edit** and **Remove** change Claude's own configuration. Plugin, claude.ai and organization servers are managed there.
+- **Turn off in this project**, **Edit** and **Remove** change Claude's own configuration. Claude turns a server off by its name, so a server of the same name in another scope goes off too, and a check does not start a server that is off. Plugin, claude.ai and organization servers are managed there.
 
 ## Separate configurations
 

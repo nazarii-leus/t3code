@@ -256,7 +256,10 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
     return ref;
   });
 
-  /** Merges the files into the list; servers a check found keep their live state. */
+  /**
+   * Merges the files into the list. Claude's profile says which servers are off in the project; the
+   * others keep the state a check found.
+   */
   const reloadConfigured = Effect.fn("ClaudeMcpManager.reloadConfigured")(function* (
     project: ProviderMcpProject | null,
     ref: SubscriptionRef.SubscriptionRef<ProviderMcpSnapshot>,
@@ -274,7 +277,7 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
         disabled.has(entry.name) ? "disabled" : "unknown",
       );
       const known = byKey.get(fresh.key);
-      return known
+      return known && fresh.state !== "disabled" && known.state !== "disabled"
         ? { ...fresh, state: known.state, error: known.error, tools: known.tools }
         : fresh;
     });
@@ -359,7 +362,16 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
         key === null || server.key === key ? { ...server, checking: true } : server,
       ),
     });
-    const { list, signedIn } = yield* configured(project);
+    const { list, disabled, signedIn } = yield* configured(project);
+    // A check starts the server, so a server off in this project is not checked.
+    if (target && disabled.has(target.name)) {
+      yield* SubscriptionRef.update(ref, (snapshot) => ({
+        ...snapshot,
+        servers: snapshot.servers.map((server) => ({ ...server, checking: false })),
+      }));
+      yield* reloadConfigured(project, ref);
+      return null;
+    }
     const only = target
       ? list.find((entry) => entry.name === target.name && entry.scope === target.scope)
       : undefined;
@@ -386,7 +398,7 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
         error: key === null ? "Couldn't check the servers. Try again." : after.error,
         servers: after.servers.map((server) => ({ ...server, checking: false })),
       });
-      return;
+      return target ? `Couldn't check ${target.name}: ${statuses.failure.detail}` : null;
     }
     const checked = statuses.success.map((status) =>
       statusToServer(project, status, signedIn, activeName),
@@ -409,6 +421,7 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
       servers: merged.map((server) => ({ ...server, checking: false })),
     });
     yield* reloadConfigured(project, ref);
+    return null;
   });
 
   const claudeEnv = () => options.environment;
@@ -484,7 +497,11 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
   const check = (project: ProviderMcpProject | null, key: string | null) =>
     lock
       .withPermits(1)(runCheck(project, key))
-      .pipe(Effect.andThen(refOf(project)), Effect.flatMap(SubscriptionRef.get));
+      .pipe(
+        Effect.flatMap((failed) => (failed ? Effect.fail(failure("check", failed)) : Effect.void)),
+        Effect.andThen(refOf(project)),
+        Effect.flatMap(SubscriptionRef.get),
+      );
 
   const get = Effect.fn("ClaudeMcpManager.get")(function* (
     project: ProviderMcpProject | null,
@@ -744,12 +761,13 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
         }
         if (enabled) yield* runCheck(project, key);
         yield* reloadConfigured(project, ref);
-        // Checking a server starts it, so a server turned off is shown off without one.
+        // Checking a server starts it, so a server turned off is shown off without one. Claude turns
+        // off a name, so every row of that name is off.
         if (!enabled) {
           yield* SubscriptionRef.update(ref, (snapshot) => ({
             ...snapshot,
             servers: snapshot.servers.map((candidate) =>
-              candidate.key === key
+              candidate.name === server.name && candidate.canToggle
                 ? { ...candidate, state: "disabled" as const, error: null, tools: null }
                 : candidate,
             ),
@@ -778,6 +796,13 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
       });
     }
     yield* lock.withPermits(1)(runCheck(project, key));
+    // A thread without the server fails too, so only "none of them" is reported as a failure.
+    if (reconnected === 0 && failed > 0) {
+      return yield* failure(
+        "reconnect",
+        `${server.name} did not reconnect in any running thread (${failed} tried).`,
+      );
+    }
     return { reconnected };
   });
 

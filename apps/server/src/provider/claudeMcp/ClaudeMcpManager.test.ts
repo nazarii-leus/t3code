@@ -1,12 +1,18 @@
+// @effect-diagnostics nodeBuiltinImport:off - the fake Claude edits its profile the way Claude does.
+import * as NodeFS from "node:fs";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 
-import type { ClaudeMcpQuery } from "../ClaudeProvider.ts";
+import { ClaudeMcpQueryError, type ClaudeMcpQuery } from "../ClaudeProvider.ts";
 import { makeClaudeMcpManager, redactMcpTarget } from "./ClaudeMcpManager.ts";
+import { liveClaudeQueryKey, trackLiveClaudeQuery } from "./liveClaudeQueries.ts";
 
 describe("redactMcpTarget", () => {
   it("keeps only the origin and path of a URL", () => {
@@ -71,7 +77,7 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
         JSON.stringify({ mcpServers: { jira: { type: "http", url: "https://jira/mcp" } } }),
       );
       const toggled: Array<[string, boolean]> = [];
-      // Claude keeps where a server is off to itself; T3 learns it only from Claude's answer.
+      // This fake does not write the profile, as if Claude wrote it late.
       const query: ClaudeMcpQuery = {
         mcpServerStatus: async () =>
           [{ name: "jira", status: "connected", scope: "user" }] as never,
@@ -97,6 +103,171 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
 
       expect(toggled).toEqual([["jira", false]]);
       expect(after.servers.find((server) => server.key === jira.key)?.state).toBe("disabled");
+    }),
+  );
+
+  type Profile = {
+    mcpServers?: object;
+    projects?: Record<string, { disabledMcpServers?: string[] }>;
+  };
+
+  /**
+   * A manager over a fake Claude that keeps "off in this project" where Claude does (the project's
+   * `disabledMcpServers` in its profile) and reports such a server as disabled.
+   */
+  const setUp = Effect.fn("setUp")(function* (input: {
+    readonly profile: Profile;
+    readonly mcpJson?: object;
+    readonly failChecks?: boolean;
+  }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-mcp-" });
+    const profileFile = path.join(root, ".claude.json");
+    const read = (): Profile => JSON.parse(NodeFS.readFileSync(profileFile, "utf8"));
+    const write = (profile: Profile) => NodeFS.writeFileSync(profileFile, JSON.stringify(profile));
+    const disabledHere = () => read().projects?.[root]?.disabledMcpServers ?? [];
+    write(input.profile);
+    if (input.mcpJson)
+      NodeFS.writeFileSync(path.join(root, ".mcp.json"), JSON.stringify(input.mcpJson));
+    const checkedAlone: string[] = [];
+    const query = (only?: { readonly name: string }): ClaudeMcpQuery => ({
+      mcpServerStatus: async () => {
+        const names = only ? [only.name] : Object.keys(read().mcpServers ?? {});
+        return names.map((name) => ({
+          name,
+          status: !only && disabledHere().includes(name) ? "disabled" : "connected",
+          scope: "user",
+        })) as never;
+      },
+      toggleMcpServer: async (name, enabled) => {
+        const profile = read();
+        const project = profile.projects?.[root] ?? {};
+        const others = (project.disabledMcpServers ?? []).filter((other) => other !== name);
+        write({
+          ...profile,
+          projects: {
+            ...profile.projects,
+            [root]: { ...project, disabledMcpServers: enabled ? others : [...others, name] },
+          },
+        });
+      },
+      reconnectMcpServer: async () => undefined,
+    });
+    const manager = yield* makeClaudeMcpManager({
+      instanceId: ProviderInstanceId.make("claude"),
+      folder: root,
+      profileFile,
+      neutralCwd: root,
+      binaryPath: "claude",
+      environment: { CLAUDE_CONFIG_DIR: root },
+      query: (request) => {
+        if (request.only) checkedAlone.push(request.only.name);
+        return input.failChecks && request.only
+          ? Effect.fail(new ClaudeMcpQueryError({ detail: "Check timed out after 45 s." }))
+          : Effect.promise(() => request.use(query(request.only)));
+      },
+      activeAccountName: Effect.succeed(null),
+    });
+    return { manager, root, project: { id: "p1", name: "Probe", root }, write, read, checkedAlone };
+  });
+
+  const jira = { type: "http", url: "https://jira/mcp" };
+  const stateOf = (servers: ReadonlyArray<{ name: string; scope: string; state: string }>) =>
+    servers.map((server) => `${server.scope} ${server.name} ${server.state}`);
+
+  it.effect("shows a server turned off in Claude itself as off when Settings opens again", () =>
+    Effect.gen(function* () {
+      const { manager, project, read, write, root } = yield* setUp({
+        profile: { mcpServers: { jira } },
+      });
+      expect(stateOf((yield* manager.check(project, null)).servers)).toEqual([
+        "user jira connected",
+      ]);
+
+      write({ ...read(), projects: { [root]: { disabledMcpServers: ["jira"] } } });
+      const reopened = yield* Stream.runHead(manager.subscribe(project));
+
+      expect(stateOf(Option.getOrThrow(reopened).servers)).toEqual(["user jira disabled"]);
+    }),
+  );
+
+  it.effect("does not start a server that is off to check it", () =>
+    Effect.gen(function* () {
+      const { manager, project, checkedAlone } = yield* setUp({
+        profile: { mcpServers: { jira } },
+      });
+      const key = (yield* manager.check(project, null)).servers[0]!.key;
+      yield* manager.setEnabled(project, key, false);
+
+      const after = yield* manager.check(project, key);
+
+      expect(checkedAlone).toEqual([]);
+      expect(stateOf(after.servers)).toEqual(["user jira disabled"]);
+    }),
+  );
+
+  it.effect("shows a server turned on as unchecked, not off, when its check fails", () =>
+    Effect.gen(function* () {
+      const { manager, project, read, write, root } = yield* setUp({
+        profile: { mcpServers: { jira } },
+        failChecks: true,
+      });
+      write({ ...read(), projects: { [root]: { disabledMcpServers: ["jira"] } } });
+      const key = (yield* manager.check(project, null)).servers[0]!.key;
+
+      const after = yield* manager.setEnabled(project, key, true);
+
+      expect(stateOf(after.servers)).toEqual(["user jira unknown"]);
+    }),
+  );
+
+  it.effect("turns off every row of a name, as Claude does, when two scopes share it", () =>
+    Effect.gen(function* () {
+      const { manager, project } = yield* setUp({
+        profile: { mcpServers: { jira } },
+        mcpJson: { mcpServers: { jira } },
+      });
+      const checked = yield* manager.check(project, null);
+      const projectRow = checked.servers.find((server) => server.scope === "project")!;
+
+      const after = yield* manager.setEnabled(project, projectRow.key, false);
+
+      expect(stateOf(after.servers)).toEqual(["user jira disabled", "project jira disabled"]);
+    }),
+  );
+
+  it.effect("says why Check again failed", () =>
+    Effect.gen(function* () {
+      const { manager, project } = yield* setUp({
+        profile: { mcpServers: { jira } },
+        failChecks: true,
+      });
+      const key = (yield* manager.check(project, null)).servers[0]!.key;
+
+      const error = yield* Effect.flip(manager.check(project, key));
+
+      expect(error.detail).toBe("Couldn't check jira: Check timed out after 45 s.");
+    }),
+  );
+
+  it.effect("says so when no running thread could reconnect a server", () =>
+    Effect.gen(function* () {
+      const { manager, project, root } = yield* setUp({ profile: { mcpServers: { jira } } });
+      const key = (yield* manager.check(project, null)).servers[0]!.key;
+      let exit!: () => void;
+      const exited = new Promise<void>((resolve) => (exit = resolve));
+      trackLiveClaudeQuery(
+        liveClaudeQueryKey({ CLAUDE_CONFIG_DIR: root }),
+        { reconnectMcpServer: async () => Promise.reject(new Error("no such server")) },
+        exited,
+      );
+
+      const error = yield* Effect.flip(manager.reconnect(project, key)).pipe(
+        Effect.ensuring(Effect.sync(() => exit())),
+      );
+
+      expect(error.detail).toBe("jira did not reconnect in any running thread (1 tried).");
     }),
   );
 });
