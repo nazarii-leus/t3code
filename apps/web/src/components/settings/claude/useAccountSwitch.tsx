@@ -10,7 +10,7 @@ import { createContext, useState } from "react";
 
 import { useNowMinute } from "../../../hooks/useNowMinute";
 import { randomUUID } from "../../../lib/utils";
-import { useThreadShells } from "../../../state/entities";
+import { readThreadShells } from "../../../state/entities";
 import { appAtomRegistry } from "../../../rpc/atomRegistry";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -70,9 +70,9 @@ export function useAccountSwitch() {
     reportFailure: false,
     reportDefect: false,
   });
-  const shells = useThreadShells();
+  // Read when asked: the chat and the palette host this hook and should not redraw with every thread.
   const workingOf = (environmentId: EnvironmentId, instanceId: string) =>
-    shells.filter(
+    readThreadShells().filter(
       (shell) =>
         shell.environmentId === environmentId &&
         // Threads of a folded account instance run here too.

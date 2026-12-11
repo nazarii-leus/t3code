@@ -29,6 +29,7 @@ import { useNowMinute } from "../../../hooks/useNowMinute";
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { ensureLocalApi } from "../../../localApi";
 import { cn } from "../../../lib/utils";
+import { useThreadShells } from "../../../state/entities";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -95,6 +96,8 @@ export function ProviderAccountsSection({
   const checkUsage = useAtomCommand(serverEnvironment.checkProviderAccountsUsage, COMMANDS);
   const resume = useAtomCommand(serverEnvironment.resumeProviderAccountsAutoSwitch, COMMANDS);
   const accountSwitch = useAccountSwitch();
+  // The active row counts its working threads: redraw as they start and stop.
+  useThreadShells();
   const requestUse = (account: ProviderAccount) =>
     accountSwitch.requestUse({ environmentId, provider, account });
   // Read after a question was answered: another client or a switch may have changed the account.
