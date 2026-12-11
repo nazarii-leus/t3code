@@ -335,8 +335,16 @@ const make = Effect.gen(function* () {
         ),
       );
       if (body.error !== undefined) {
+        // Effect's MCP server words an unknown or hidden tool exactly this way.
+        const missing =
+          body.error.code === -32602 && body.error.message === `Tool '${input.tool}' not found`;
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: missing
+              ? `The linked environment has no ${input.tool} tool for this link: its T3 Code predates the tool, or does not offer it to linked environments. If it predates the tool, update T3 Code there.`
+              : body.error.message,
+          }),
         );
       }
       if (body.result === undefined) {

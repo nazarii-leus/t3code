@@ -163,6 +163,37 @@ it.effect.each([false])(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("names a tool the linked environment does not have", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const handlers = McpToolAccess.toLayer(toolkit, {
+        probe: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
+        refuse: McpToolAccess.reads(() => Effect.fail(refusal)),
+        hold: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
+      });
+      const box = descriptorOf("environment-box", "Box");
+      const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
+      const context = yield* Layer.build(
+        layerLinkingEnvironment(descriptorOf("environment-a", "A")),
+      );
+      yield* linkTo(Context.get(context, PeerLinks.PeerLinks), b);
+      const failure = yield* Context.get(context, PeerMcpClient.PeerMcpClient)
+        .call({
+          environmentId: box.environmentId,
+          tool: "t3_thread_family",
+          arguments: {},
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          success: Result,
+        })
+        .pipe(Effect.flip);
+      expect([failure.code, failure.message]).toEqual([
+        "invalid_request",
+        "The linked environment has no t3_thread_family tool for this link: its T3 Code predates the tool, or does not offer it to linked environments. If it predates the tool, update T3 Code there.",
+      ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("keeps the expiry the peer answers with, so a used link outlives its first 30 days", () =>
   Effect.scoped(
     Effect.gen(function* () {
