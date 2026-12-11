@@ -20,7 +20,6 @@ import {
   renameThreadFolderPath,
   setSidebarFolderAgentContextEdits,
   setSidebarFolderContext,
-  setSidebarFolderHideSettled,
   setSidebarFolderIcon,
   setSidebarFolderProject,
   setSidebarFolderSort,
@@ -40,7 +39,6 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { retagDraftFolders } from "../../lib/moveDraftToProject";
 import {
   planSidebarFolderDrop,
-  sidebarFolderSettledKey,
   sidebarUserFolderExpansionKey,
   type SidebarUserFolder,
 } from "../../sidebarUserFolders";
@@ -89,7 +87,7 @@ export type SidebarFolderEdit =
 /** Folds follow a folder to its new name; a removed folder's are forgotten. */
 const moveFolderFolds = (map: (path: string) => string | null | undefined) => {
   const { projectExpandedById, setProjectExpanded } = useUiStateStore.getState();
-  for (const keyOf of [sidebarUserFolderExpansionKey, sidebarFolderSettledKey]) {
+  for (const keyOf of [sidebarUserFolderExpansionKey]) {
     const prefix = keyOf("");
     for (const [key, expanded] of Object.entries(projectExpandedById)) {
       const next = key.startsWith(prefix) ? map(key.slice(prefix.length)) : undefined;
@@ -669,12 +667,6 @@ export function useSidebarFolderActions(input: {
             ],
           },
           { id: "context" as const, label: gt`Context…`, disabled: !writable },
-          {
-            id: "show-settled" as const,
-            label: gt`Show settled threads here`,
-            checked: entry?.hideSettled !== true,
-            disabled: !writable,
-          },
           ...(entry?.agentContextEdits === "allowed"
             ? [
                 {
@@ -766,11 +758,6 @@ export function useSidebarFolderActions(input: {
         }
         if (picked === "context") {
           setContextPath(path);
-          return;
-        }
-        if (picked === "show-settled") {
-          const hide = entry?.hideSettled !== true;
-          input.editLayout((layout) => setSidebarFolderHideSettled(layout, path, hide));
           return;
         }
         if (picked === "agent-context-off") {

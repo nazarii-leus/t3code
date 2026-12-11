@@ -1013,7 +1013,7 @@ describe("sidebar folders", () => {
       .toBeInTheDocument();
   });
 
-  it("moves a settled child to its folder's Settled list, saying whose it is", async () => {
+  it("moves a settled child to the Settled section, saying whose it is", async () => {
     const { stack } = setup({
       threads: [
         thread(1, "Lead", { tags: ["in:Team"] }),
@@ -1035,9 +1035,12 @@ describe("sidebar folders", () => {
       expect(treeRows(screen.container)).toContain("local:thread-3 <local:thread-1>"),
     );
     expect(row(2)).toBeNull();
-    await userEvent.click(page.getByRole("button", { name: "Settled", exact: true }));
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
     await vi.waitFor(() =>
-      expect(treeRows(screen.container)).toContain("local:thread-2 <ufolder:Team>"),
+      expect(treeRows(screen.container)).toContain("local:thread-2 <shelf:settled>"),
     );
     await expect
       .element(screen.getByRole("button", { name: /^Done child, Child of “Lead”/ }))
@@ -1196,17 +1199,11 @@ describe("sidebar folders", () => {
         thread(2, "Lead child", { tags: ["in:Team", "parent:thread-1"] }),
         thread(3, "Ops work", { tags: ["in:Team/Ops"] }),
         thread(4, "Deep work", { tags: ["in:Team/Ops/Deep"] }),
-        thread(5, "Ops done", { tags: ["in:Team/Ops"], settled: true }),
       ],
       layout: [],
       routeThread: 1,
     });
     using _stack = stack;
-    // Settled threads are listed once the server's config is known.
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
-    );
-    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
     // The real styles, so positions are what the app draws.
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -1231,7 +1228,6 @@ describe("sidebar folders", () => {
     await vi.waitFor(() => expect(session(4)).not.toBeNull());
     const near = (actual: number, expected: number) =>
       expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
-    const settled = page.getByRole("button", { name: "Settled", exact: true }).element();
     // The list's own edge: a heading's item spans it.
     const listLeft = () => folder("Team").closest("li")!.getBoundingClientRect().left;
     // Every distance is in rem, so a larger interface font keeps the layout.
@@ -1254,7 +1250,6 @@ describe("sidebar folders", () => {
       near(textX(session(3), "Ops work"), ops);
       near(deep, ops + 18 * scale);
       near(textX(session(4), "Deep work"), deep);
-      near(textX(settled, "Settled"), ops);
     }
   });
 
@@ -1404,45 +1399,6 @@ describe("sidebar folders", () => {
     );
   });
 
-  it("lists a folder's settled threads under its folded Settled row, not in the Settled list", async () => {
-    const { stack } = setup({
-      threads: [
-        ...THREADS,
-        thread(7, "Old PuL fix", { tags: ["in:Customers/PuL"], settled: true }),
-        thread(8, "Old question", { settled: true }),
-      ],
-      layout: [],
-      routeThread: 1,
-    });
-    using _stack = stack;
-    // Settling applies to environments the client has a server config for.
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
-    );
-    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
-    await using screen = await renderSidebar();
-    const row = (id: string) => screen.container.querySelector(`[data-sidebar-row="local:${id}"]`);
-    const toggle = page.getByRole("button", { name: "Settled", exact: true });
-    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(row("thread-7")).toBeNull();
-    await userEvent.click(toggle);
-    await vi.waitFor(() => expect(row("thread-7")).not.toBeNull());
-
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
-    await vi.waitFor(() =>
-      expect(
-        [
-          ...screen.container.querySelectorAll<HTMLElement>(
-            '[data-sidebar-parent="shelf:settled"][data-sidebar-row]',
-          ),
-        ].map((element) => element.dataset.sidebarRow),
-      ).toEqual(["local:thread-8"]),
-    );
-  });
-
   it("lists a delegated child under the thread that started it, but not a provider's own subagent", async () => {
     const { stack } = setup({
       threads: [
@@ -1556,13 +1512,8 @@ describe("sidebar folders", () => {
     );
     // Unread, it stays under its parent and says so.
     expect(row(2)!.querySelector("[data-testid=sidebar-row-state] svg")).not.toBeNull();
-    // Read, it goes to the folder's Settled list.
-    expect(row(3)).toBeNull();
-    await userEvent.click(page.getByRole("button", { name: "Settled", exact: true }));
-    await vi.waitFor(() =>
-      expect(treeRows(screen.container)).toContain("local:thread-3 <ufolder:Team>"),
-    );
-    // Where no Settled list is drawn, it stays under its parent.
+    // Read, it stays under its parent too: the Settled section lists no tasks.
+    expect(row(3)?.dataset.sidebarParent).toBe("local:thread-1");
     expect(row(5)?.dataset.sidebarParent).toBe("local:thread-4");
     expect(row(7)?.dataset.sidebarParent).toBe("local:thread-6");
   });
@@ -1596,7 +1547,7 @@ describe("sidebar folders", () => {
     expect(row()!.className).toContain("text-sidebar-muted-foreground");
   });
 
-  it("leaves a settled parent in Settled with its unread finished task", async () => {
+  it("lists a settled parent in the Settled section and keeps its unread task with it, uncounted", async () => {
     const { stack } = setup({
       threads: [
         thread(1, "Old lead", { tags: ["in:Team"], settled: true }),
@@ -1626,15 +1577,17 @@ describe("sidebar folders", () => {
     await vi.waitFor(() =>
       expect(treeRows(screen.container)).toContain("local:thread-3 <ufolder:Team>"),
     );
-    expect(screen.container.querySelector('[data-sidebar-row="local:thread-1"]')).toBeNull();
-    await userEvent.click(page.getByRole("button", { name: "Settled", exact: true }));
+    // Neither is drawn in the folder, and the unread task is not counted.
+    expect(treeRows(screen.container)).not.toContain("local:thread-1 <ufolder:Team>");
+    expect(screen.container.querySelector('[data-sidebar-row="local:thread-2"]')).toBeNull();
+    expect(page.getByRole("button", { name: /^Unread/ }).query()).toBeNull();
+    // The parent is listed at the bottom; its tasks are in its Subagents tab.
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
     await vi.waitFor(() =>
-      expect(treeRows(screen.container)).toEqual(
-        expect.arrayContaining([
-          "local:thread-1 <ufolder:Team>",
-          "local:thread-2 <local:thread-1>",
-        ]),
-      ),
+      expect(treeRows(screen.container)).toContain("local:thread-1 <shelf:settled>"),
     );
   });
 
@@ -1997,5 +1950,45 @@ describe("sidebar folders", () => {
       await userEvent.click(menu);
       await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
     }
+  });
+  it("lists a folder's settled threads only in the bottom Settled section", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Done in Team", { tags: ["in:Team"], settled: true }),
+        thread(3, "Done in Ops", { tags: ["in:Team/Ops"], settled: true }),
+        thread(4, "Ops live", { tags: ["in:Team/Ops"] }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    await using screen = await renderSidebar();
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-4 <ufolder:Team/Ops>"),
+    );
+    // No folder draws a Settled list.
+    expect(page.getByRole("button", { name: "Settled", exact: true }).query()).toBeNull();
+    expect(screen.container.textContent).not.toContain("Only the newest are loaded");
+    // The bottom section lists them.
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    await vi.waitFor(() =>
+      expect(
+        [
+          ...screen.container.querySelectorAll<HTMLElement>(
+            '[data-sidebar-parent="shelf:settled"][data-sidebar-row]',
+          ),
+        ]
+          .map((element) => element.dataset.sidebarRow)
+          .toSorted(),
+      ).toEqual(["local:thread-2", "local:thread-3"]),
+    );
   });
 });

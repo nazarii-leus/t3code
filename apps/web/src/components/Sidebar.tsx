@@ -101,7 +101,6 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 import {
   CheckIcon,
   ChevronDownIcon,
-  ChevronRightIcon,
   FolderIcon,
   FolderPlusIcon,
   PlusIcon,
@@ -380,7 +379,6 @@ import {
   sidebarSessionRows,
   sidebarSubSessionRequests,
   withoutTreeLines,
-  sidebarFolderSettledKey,
   sidebarUserFolderExpansionKey,
   resolveAdjacentAttentionKey,
   type SidebarAttentionClass,
@@ -860,7 +858,6 @@ function useSidebarThreads(input: {
       : flattenSidebarUserFolders({
           folders: folderTree.folders,
           isCollapsed: isFolderCollapsed,
-          isSettledOpen: (path) => projectExpandedById[sidebarFolderSettledKey(path)] === true,
           routeKey: routeRowThreadKey,
         });
   // Once the user has folders, the sessions without one form a single Unfiled section, newest first.
@@ -1029,10 +1026,6 @@ function useSidebarThreads(input: {
     toggleUserFolder: (path: string) => {
       const keys = [sidebarUserFolderExpansionKey(path)];
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
-    },
-    toggleFolderSettled: (path: string) => {
-      const key = sidebarFolderSettledKey(path);
-      setProjectExpanded([key], projectExpandedById[key] !== true);
     },
     allFoldersFolded,
     // Folds every folder, or opens them all when all are folded already.
@@ -1838,7 +1831,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     attentionOrderedThreads,
     attentionOrderedKeys,
     toggleUserFolder,
-    toggleFolderSettled,
     allFoldersFolded,
     toggleAllFolders,
     renderedSettledThreads,
@@ -3203,15 +3195,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
       .join("\n") ?? "",
     userFolderRows
-      .map((row) =>
-        row.kind === "heading"
-          ? row.rowId
-          : row.kind === "settled"
-            ? `${sidebarFolderSettledKey(row.path)}:${row.expanded}`
-            : row.kind === "settled-more"
-              ? `settled-more:${row.path}`
-              : threadShellKey(row.thread),
-      )
+      .map((row) => (row.kind === "heading" ? row.rowId : threadShellKey(row.thread)))
       .join("\n"),
     draftIds.join("\n"),
   ].join("\0");
@@ -5524,47 +5508,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 </li>,
                               );
                             }
-                            continue;
-                          }
-                          if (row.kind === "settled") {
-                            items.push(
-                              <li
-                                key={`user-folder-settled:${row.path}`}
-                                className="list-none in-data-folder-drag:hidden"
-                              >
-                                <button
-                                  type="button"
-                                  aria-expanded={row.expanded}
-                                  onClick={() => toggleFolderSettled(row.path)}
-                                  className="flex h-7 w-full items-center gap-1 rounded-(--control-radius) text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                                  // Its word starts where the titles do; the chevron sits before it.
-                                  style={{
-                                    paddingInlineStart: `calc(${sessionRowInset(row.depth, 0)} - 1rem)`,
-                                  }}
-                                >
-                                  <ChevronRightIcon
-                                    aria-hidden
-                                    className={cn(
-                                      "size-3 shrink-0 transition-transform",
-                                      row.expanded && "rotate-90",
-                                    )}
-                                  />
-                                  {gt({ context: "finished threads of a folder" })`Settled`}
-                                </button>
-                              </li>,
-                            );
-                            continue;
-                          }
-                          if (row.kind === "settled-more") {
-                            items.push(
-                              <li
-                                key={`user-folder-settled-more:${row.path}`}
-                                className="flex h-7 list-none items-center text-xs text-sidebar-muted-foreground/70 in-data-folder-drag:hidden"
-                                style={{ paddingInlineStart: sessionRowInset(row.depth, 0) }}
-                              >
-                                {gt`Only the newest are loaded`}
-                              </li>,
-                            );
                             continue;
                           }
                           items.push(
