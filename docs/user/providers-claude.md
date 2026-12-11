@@ -17,8 +17,8 @@ One Claude folder (`~/.claude`, or the provider's **Claude folder**) can hold se
 - **Add account** signs in on Claude's page. The page signs in the account your browser is using, so open the link in a private window to add a different one. A new account becomes active only when no account is; otherwise choose **Use**.
 - **Use** makes an account active. When Claude threads are working, a confirmation names them: each finishes its current step, then continues on the new account.
 - Each row shows the account's plan, status and usage windows (5-hour, weekly, and each model's weekly window). **Check usage** reads them again, and says why when it cannot (an expired sign-in, for one). A sign-in lasts about 30 days; the row warns five days before it ends, and **Sign in again** renews it.
-- The menu also offers **Rename** and **Remove** (signs the account out on this machine; threads and their history stay).
-- With **Switch accounts at usage limits** on, T3 Code makes the next account active when the active one runs out of usage and continues the stopped threads. The Accounts section shows which account is next and the last switches.
+- The menu also offers **Rename**, **Remove** (signs the account out on this machine; threads and their history stay) and, on the active account, **Sign out**, which signs out only that account: if another one became active in the meantime, nothing is signed out.
+- With **Switch accounts at usage limits** on, T3 Code makes the next account active when the active one runs out of usage and continues the stopped threads. It switches only to an account whose usage it has read. The Accounts section shows which account is next, or names the accounts whose usage is not known yet, and the last switches.
 - Each account's own switch (on mobile, its menu) includes it in automatic switching or leaves it out. An account that came from a turned-off Claude provider arrives left out; when no included account has room, the Accounts section names the left-out accounts that have. An account that hit a usage limit says **Limited until** its reset and is not switched to before then; when a later usage check of that account, while another is active, shows room in every window and none of them resets at that time, the limit was another account's and is dropped.
 
 Switching needs Claude Code 2.1.328 or a later 2.1 release, on Linux. On macOS Claude keeps its login in the Keychain, and on Windows T3 Code can't sign Claude in yet, so there T3 Code manages one Claude account and the list shows why. On mobile, **Settings → Providers → Claude** offers the same list.
@@ -32,7 +32,8 @@ Earlier versions of this fork kept each extra account in its own folder under `~
 - **Add server** adds a remote (HTTP or SSE) server or a local command, for all projects, the project only for you, or shared through `.mcp.json`. Header and environment values stay on the machine and are never shown again.
 - **Sign in** signs Claude in to a server that needs it; sign-ins are shared by all accounts. **Reconnect in running threads** applies it to running threads.
 - **Turn off in this project**, **Edit** and **Remove** change Claude's own configuration. Claude turns a server off by its name, so a server of the same name in another scope goes off too, and a check does not start a server that is off. Plugin, claude.ai and organization servers are managed there.
-- A check that fails, also the one after **Turn on**, a reconnect or a sign-in, leaves the row saying **Couldn't check** and why, with **Retry**.
+- A check that fails, also the one after **Add server**, **Turn on**, a reconnect or a sign-in, leaves the row saying **Couldn't check** and why, with **Retry**. When Claude's settings file can't be read, the list stays as it was and says so.
+- claude.ai connectors come from a check under one account; their heading names that account until the next check.
 
 ## Separate configurations
 
