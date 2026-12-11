@@ -488,6 +488,24 @@ describe("mcpServerRowModel", () => {
       false,
       { menu: ["check", "reconnect", "sign-out", "edit", "remove"] },
     ],
+    [
+      "needs sign-in, project picked",
+      server({ state: "needs-auth", signedIn: false }),
+      true,
+      { menu: ["sign-in", "turn-off", "edit", "copy", "remove"] },
+    ],
+    [
+      "failed, project picked",
+      server({ state: "failed", error: "refused" }),
+      true,
+      { menu: ["check", "turn-off", "edit", "copy", "remove"] },
+    ],
+    [
+      "not checked, project picked",
+      server({ state: "unknown", signedIn: false }),
+      true,
+      { menu: ["check", "turn-off", "edit", "copy", "remove"] },
+    ],
   ] as const)("%s", (_name, value, projectPicked, expected) => {
     expect(mcpServerRowModel({ server: value, projectPicked, signingIn: false })).toMatchObject(
       expected,

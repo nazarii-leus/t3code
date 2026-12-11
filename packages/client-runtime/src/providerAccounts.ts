@@ -459,7 +459,13 @@ export function mcpServerRowModel(input: {
         status: resolve(msg("Sign-in needed")),
         tone: "warning",
         action: server.canSignIn ? "sign-in" : null,
-        menu: [...(server.canSignIn ? (["sign-in"] as const) : []), ...edit, ...copy, ...remove],
+        menu: [
+          ...(server.canSignIn ? (["sign-in"] as const) : []),
+          ...toggle("turn-off"),
+          ...edit,
+          ...copy,
+          ...remove,
+        ],
         managedReason,
       };
     case "failed":
@@ -467,7 +473,7 @@ export function mcpServerRowModel(input: {
         status: resolve(msg`Couldn't connect: ${{ error: server.error ?? "" }}`),
         tone: "error",
         action: "retry",
-        menu: ["check", ...edit, ...copy, ...remove],
+        menu: ["check", ...toggle("turn-off"), ...edit, ...copy, ...remove],
         managedReason,
       };
     case "disabled":
@@ -486,6 +492,7 @@ export function mcpServerRowModel(input: {
         menu: [
           "check",
           ...(server.signedIn ? (["sign-out"] as const) : []),
+          ...toggle("turn-off"),
           ...edit,
           ...copy,
           ...remove,

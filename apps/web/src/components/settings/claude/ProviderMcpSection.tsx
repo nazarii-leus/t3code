@@ -656,7 +656,11 @@ export function ProviderMcpSection({
                         <Button
                           size="xs"
                           variant="outline"
-                          disabled={(model.action === "sign-in" && flowActive) || server.checking}
+                          disabled={
+                            (model.action === "sign-in" && flowActive) ||
+                            // A sign-in still starting, or started elsewhere, has nothing to cancel here.
+                            (model.action === "cancel" ? !auth?.flowId : server.checking)
+                          }
                           aria-label={`${actionLabel} ${server.name}`}
                           onClick={() => {
                             if (model.action === "sign-in") void onMenu(server, "sign-in");

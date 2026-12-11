@@ -11,7 +11,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+
 import { act, render } from "../../../../test/render";
+import { toastManager } from "../../ui/toast";
 
 const commands = vi.hoisted(() => ({
   start: vi.fn(),
@@ -28,6 +32,8 @@ const state = vi.hoisted(() => ({
   show: vi.fn(),
   requestUse: vi.fn(),
   updateSettings: vi.fn(),
+  copy: vi.fn(),
+  openExternal: vi.fn(),
 }));
 
 vi.mock(import("../../../state/server"), async (original) => {
@@ -80,6 +86,11 @@ vi.mock(import("../useScopedSettings"), async (original) => ({
 vi.mock(import("../../../localApi"), async (original) => ({
   ...(await original()),
   readLocalApi: (() => ({ contextMenu: { show: state.show } })) as never,
+  ensureLocalApi: (() => ({ shell: { openExternal: state.openExternal } })) as never,
+}));
+vi.mock(import("../../../hooks/useCopyToClipboard"), async (original) => ({
+  ...(await original()),
+  writeTextToClipboard: state.copy as never,
 }));
 // Shows the scope a row declares; SettingsRow turns it into the project-scope behaviour.
 vi.mock(import("../settingsLayout"), async (original) => {
@@ -174,6 +185,8 @@ const success = { _tag: "Success", value: {} } as const;
 function setup() {
   for (const command of Object.values(commands)) command.mockReset().mockResolvedValue(success);
   state.show.mockReset().mockResolvedValue(null);
+  state.copy.mockReset().mockResolvedValue(true);
+  state.openExternal.mockReset().mockResolvedValue(undefined);
   state.requestUse.mockReset();
   state.updateSettings.mockReset();
   state.auth = { phase: "idle", methodId: null, flowId: null };
@@ -267,8 +280,9 @@ it("the automatic-switching setting is an environment setting, as on the Usage l
   expect(row?.getAttribute("data-setting-keys")).toBe("switchAccountsAtUsageLimits");
 });
 
-function mcp(servers: ProviderMcpServer[]) {
+function mcp(servers: ProviderMcpServer[], auth: unknown = null) {
   setup();
+  if (auth) state.auth = auth;
   state.mcp = {
     projectId: project.id,
     projectName: project.name,
@@ -308,4 +322,48 @@ it("right-clicking an MCP server row offers its ⋯ items and runs the chosen on
       environmentId,
       input: { instanceId, projectId: project.id, key: "user:-:jira", enabled: false },
     });
+});
+
+it("an MCP server's Cancel is off while its sign-in has no flow to cancel here", async () => {
+  await using screen = await mcp([server({ state: "needs-auth" })], {
+    phase: "starting",
+    methodId: "mcp:user:-:jira",
+    flowId: null,
+  });
+  await expect.element(screen.getByRole("button", { name: "Cancel jira" })).toBeDisabled();
+});
+
+it("says so when a copy, a cancel or the claude.ai link fails", async () => {
+  const toasts = vi.spyOn(toastManager, "add");
+  try {
+    const titles = () => toasts.mock.calls.map(([toast]) => toast.title);
+    {
+      await using screen = await accounts([account({ id: "a", name: "Personal", active: true })]);
+      state.copy.mockRejectedValueOnce(new Error("denied"));
+      state.show.mockResolvedValueOnce("copy-email");
+      await userEvent.click(screen.getByText("Personal", { exact: true }), { button: "right" });
+      await expect.poll(titles).toContain("Couldn't copy to the clipboard.");
+    }
+    {
+      await using screen = await mcp([server({ state: "needs-auth" })], {
+        phase: "waiting",
+        methodId: "mcp:user:-:jira",
+        flowId: "flow-1",
+      });
+      commands.cancel.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("gone"))));
+      await userEvent.click(screen.getByRole("button", { name: "Cancel jira" }));
+      await expect.poll(titles).toContain("Couldn't cancel the sign-in");
+    }
+    {
+      await using screen = await mcp([
+        server({ scope: "claudeai", scopeDetail: "Personal", canEdit: false, canRemove: false }),
+      ]);
+      state.openExternal.mockRejectedValueOnce(new Error("blocked"));
+      state.show.mockResolvedValueOnce("open-connectors");
+      await userEvent.click(screen.getByText("jira", { exact: true }), { button: "right" });
+      await expect.poll(titles).toContain("Couldn't open claude.ai connectors");
+    }
+  } finally {
+    toasts.mockRestore();
+  }
 });
