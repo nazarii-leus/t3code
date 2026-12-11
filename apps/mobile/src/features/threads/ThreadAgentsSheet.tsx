@@ -27,6 +27,7 @@ import { use, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Button } from "../../components/ui/Button";
 import { AppBar } from "../../components/ui/AppBar";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
@@ -122,7 +123,7 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
       ? null
       : orchestrationEnvironment.threadChildren(threadChildrenReadTarget(target)),
   );
-  return loaded || (familyRead.data?.length ?? 0) > 0;
+  return loaded || (familyRead.data?.length ?? 0) > 0 || familyRead.error !== null;
 }
 
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
@@ -143,6 +144,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const children = useEnvironmentQuery(
     orchestrationEnvironment.threadChildren(threadChildrenReadTarget(target)),
   );
+  const childrenFailed = children.error !== null && !children.isPending;
+  const loadingChildren = children.isPending && children.data === null;
   const [showArchived, setShowArchived] = useState(false);
   const hasArchived = children.data?.some((entry) => entry.archived === true) === true;
   const overview = deriveThreadSubagentsOverview({
@@ -249,10 +252,30 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
           onValueChange={setShowArchived}
         />
       ) : null}
+      {childrenFailed || loadingChildren ? (
+        <View className="items-center gap-2 pt-6">
+          <Text className="text-center text-sm text-foreground-muted">
+            {childrenFailed ? (
+              overview.rows.length === 0 ? (
+                <T>Could not load family entries.</T>
+              ) : (
+                <T>Some family entries could not be loaded.</T>
+              )
+            ) : (
+              <T>Loading…</T>
+            )}
+          </Text>
+          {childrenFailed ? (
+            <Button label={gt`Retry`} size="compact" tone="secondary" onPress={children.refresh} />
+          ) : null}
+        </View>
+      ) : null}
       {overview.rows.length === 0 ? (
-        <Text className="pt-6 text-center text-sm text-foreground-muted">
-          {hasArchived ? <T>All agents are archived</T> : <T>No agents yet</T>}
-        </Text>
+        !childrenFailed && !loadingChildren ? (
+          <Text className="pt-6 text-center text-sm text-foreground-muted">
+            <T>No entries shown</T>
+          </Text>
+        ) : null
       ) : (
         overview.rows.map((row) =>
           row.workflowGroup !== null && row.subagent !== null ? (

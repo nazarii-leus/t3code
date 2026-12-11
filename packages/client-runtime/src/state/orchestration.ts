@@ -294,6 +294,24 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     threadChildren: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-children",
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadChildren,
+      execute: (input) =>
+        request(ORCHESTRATION_V2_WS_METHODS.getThreadChildren, input).pipe(
+          Effect.catchCause((cause) => {
+            const [reason] = cause.reasons;
+            const unknownTag = `Unknown request tag: ${ORCHESTRATION_V2_WS_METHODS.getThreadChildren}`;
+            // Older hosts have no children RPC. Their loaded shells and projections still work.
+            if (cause.reasons.length === 1 && reason?._tag === "Die") {
+              const defect = reason.defect;
+              if (
+                defect === unknownTag ||
+                (defect instanceof Error && defect.message === unknownTag)
+              ) {
+                return Effect.succeed([]);
+              }
+            }
+            return Effect.failCause(cause);
+          }),
+        ),
       staleTimeMs: 0,
       idleTtlMs: 0,
       refreshTrigger: ({ environmentId, input }, query) => {

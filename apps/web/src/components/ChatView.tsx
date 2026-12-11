@@ -2392,7 +2392,7 @@ export default function ChatView(props: ChatViewProps) {
   const subagentsSurfaceAvailable =
     isServerThread &&
     activeThreadId !== null &&
-    (familyLoaded || (familyRead.data?.length ?? 0) > 0);
+    (familyLoaded || (familyRead.data?.length ?? 0) > 0 || familyRead.error !== null);
   const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
     (acc, shell) => {
       if (acc === "approval") return acc;

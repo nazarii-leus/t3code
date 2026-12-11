@@ -1,6 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetShellSnapshotError,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -820,11 +825,17 @@ it("a delegated thread names its source by the environment's current name in bot
     .toHaveTextContent("From Render scenarios");
 });
 
-it("offers the subagents panel for a thread whose only child is archived", async () => {
+it("keeps the family launcher on a failed children read and retries that read", async () => {
   const thread = threadWithHistory("thread-archived-family", 1);
   using _environment = installFakeEnvironment([thread]);
-  using _children = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadChildren, () =>
-    Effect.succeed([
+  let fail = true;
+  const readChildren = vi.fn((input: { readonly includeArchived: boolean }) => {
+    if (fail || !input.includeArchived) {
+      return Effect.fail(
+        new OrchestrationV2GetShellSnapshotError({ message: "Failed to read children" }),
+      );
+    }
+    return Effect.succeed([
       {
         kind: "child_session",
         threadId: ThreadId.make("thread-archived-child"),
@@ -839,8 +850,9 @@ it("offers the subagents panel for a thread whose only child is archived", async
         archived: true,
         children: 0,
       },
-    ]),
-  );
+    ] as const);
+  });
+  using _children = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadChildren, readChildren);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -858,7 +870,18 @@ it("offers the subagents panel for a thread whose only child is archived", async
   act(() => useRightPanelStore.getState().show(scopeThreadRef(ENVIRONMENT_ID, thread.id)));
 
   await expect.element(page.getByRole("heading", { name: "Open a surface" })).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: /^Subagents/ }), { timeout: 5_000 })
-    .toBeVisible();
+  const launch = page.getByRole("button", { name: /^Subagents/ });
+  await expect.element(launch, { timeout: 5_000 }).toBeVisible();
+  await launch.click();
+  await expect.element(page.getByText("Could not load family entries.")).toBeVisible();
+
+  const attempts = readChildren.mock.calls.length;
+  fail = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Show archived" })).toBeVisible();
+  expect(readChildren.mock.calls.length).toBeGreaterThan(attempts);
+  await page.getByRole("button", { name: "Show archived" }).click();
+  await expect.element(page.getByText("Old attempt")).toBeVisible();
+  await page.getByRole("link", { name: "View in Archive" }).click();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/archived"));
 });

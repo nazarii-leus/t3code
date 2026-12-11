@@ -42,6 +42,7 @@ vi.mock(import("../../state/query"), async (original) => ({
     data: atom?.children === undefined ? null : state.children(atom.children.includeArchived),
     isSuccess: atom?.children !== undefined,
     isPending: false,
+    error: null,
   })) as never,
 }));
 vi.mock(import("@effect/atom-react"), async (original) => ({
@@ -124,6 +125,7 @@ it("lists child sessions and forks, and archived ones on request", async () => {
   await expect.element(list.getByText("Review the parser")).toBeVisible();
   await expect.element(list.getByText("Try the other approach")).toBeVisible();
   await expect.element(list.getByText("Fix it")).toBeVisible();
+  await expect.element(screen.getByText(/3 family entries/)).toBeVisible();
   await expect.element(list.getByText("Old attempt")).not.toBeInTheDocument();
 
   await screen.getByRole("button", { name: "Show archived" }).click();
@@ -135,18 +137,28 @@ it("lists child sessions and forks, and archived ones on request", async () => {
   expect(screen.router?.history.location.pathname).toBe("/settings/archived");
 });
 
-it("says when every child is archived, and offers the switch only then", async () => {
+it("offers Show archived when a branch with a live grandchild is hidden", async () => {
   state.shells = [];
-  state.children = () => [entry("old", { title: "Old attempt", archived: true })];
+  state.children = () => [
+    entry("old", { title: "Old attempt", archived: true }),
+    entry("live-grandchild", {
+      parentThreadId: ThreadId.make("old"),
+      title: "Still running",
+      state: "running",
+    }),
+  ];
 
   await using screen = await render(
     <ThreadSubagentsPanel threadRef={scopeThreadRef(environmentId, parentId)} />,
   );
 
-  await expect.element(screen.getByText("All subagents are archived")).toBeVisible();
+  await expect.element(screen.getByText("No entries shown")).toBeVisible();
   await screen.getByRole("button", { name: "Show archived" }).click();
   await expect
     .element(screen.getByRole("list", { name: "Subagents" }).getByText("Old attempt"))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("list", { name: "Subagents" }).getByText("Still running"))
     .toBeVisible();
 });
 

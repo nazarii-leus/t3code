@@ -1834,7 +1834,10 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    const hasSubagents = activeFamilyLoaded || (activeFamilyRead.data?.length ?? 0) > 0;
+    const hasSubagents =
+      activeFamilyLoaded ||
+      (activeFamilyRead.data?.length ?? 0) > 0 ||
+      activeFamilyRead.error !== null;
     actionItems.push({
       kind: "action",
       value: "action:open-thread-subagents",

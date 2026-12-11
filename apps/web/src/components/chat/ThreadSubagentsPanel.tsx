@@ -856,6 +856,12 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const familyShells = useFamilyDescendantShells(threadRef);
   const [showArchived, setShowArchived] = useState(false);
   const children = useEnvironmentQuery(threadChildrenRead(threadRef));
+  const childrenFailed = children.error !== null && !children.isPending;
+  const familyFailed = childrenFailed || familyReadState === "failed";
+  const loadingChildren = children.isPending && children.data === null;
+  const retryFamily = childrenFailed
+    ? children.refresh
+    : () => threadFamilies.refresh(appAtomRegistry, environmentId, threadId);
   const providersByEnvironment = useEnvironmentProviders();
   const hiddenKeys = useHiddenThreadKeys();
   const allProjects = useProjects();
@@ -923,11 +929,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
 
   if (overview.rows.length === 0) {
     const loadingEmpty =
-      familyReadState === "pending" ||
-      (familyReadState !== "failed" &&
-        ((currentShell?.runningSubagentCount ?? 0) > 0 ||
-          (currentShell?.pendingBackgroundTasks.some((task) => task.kind === "subagent") ??
-            false)));
+      !familyFailed &&
+      (loadingChildren ||
+        familyReadState === "pending" ||
+        (currentShell?.runningSubagentCount ?? 0) > 0 ||
+        currentShell?.pendingBackgroundTasks.some((task) => task.kind === "subagent") === true);
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         {loadingEmpty ? (
@@ -941,25 +947,14 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           <>
             <BotIcon aria-hidden className="size-6 text-muted-foreground/60" />
             <p className="text-sm font-medium">
-              {familyReadState === "failed" ? (
-                <T>Could not load subagents</T>
-              ) : hasArchived ? (
-                <T>All subagents are archived</T>
-              ) : (
-                <T>No subagents yet</T>
-              )}
+              {familyFailed ? <T>Could not load family entries.</T> : <T>No entries shown</T>}
             </p>
-            {familyReadState === "failed" ? (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => threadFamilies.refresh(appAtomRegistry, environmentId, threadId)}
-              >
+            {familyFailed ? (
+              <Button size="xs" variant="outline" onClick={retryFamily}>
                 <T>Retry</T>
               </Button>
-            ) : (
-              archivedToggle
-            )}
+            ) : null}
+            {archivedToggle}
           </>
         )}
       </div>
@@ -997,18 +992,20 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                   <SubagentRowItem key={row.key} row={row} />
                 ))}
               </ul>
-              {familyReadState === "failed" ? (
+              {familyFailed || loadingChildren ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
-                  <span className="min-w-0 truncate">
-                    <T>Could not load subagents</T>
+                  <span>
+                    {familyFailed ? (
+                      <T>Some family entries could not be loaded.</T>
+                    ) : (
+                      <T>Loading…</T>
+                    )}
                   </span>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => threadFamilies.refresh(appAtomRegistry, environmentId, threadId)}
-                  >
-                    <T>Retry</T>
-                  </Button>
+                  {familyFailed ? (
+                    <Button size="xs" variant="outline" onClick={retryFamily}>
+                      <T>Retry</T>
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -1021,8 +1018,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
               {gt`${plural(
                 { count: overview.totalCount },
                 {
-                  one: part`${{ count: overview.totalCount }} subagent`,
-                  other: part`${{ count: overview.totalCount }} subagents`,
+                  one: part`${{ count: overview.totalCount }} family entry`,
+                  other: part`${{ count: overview.totalCount }} family entries`,
                 },
               )}`}
             </span>

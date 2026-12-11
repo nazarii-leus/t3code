@@ -1,4 +1,4 @@
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -58,6 +58,7 @@ import {
   threadEnvironment,
   threadFamilies,
 } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -129,7 +130,11 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       ? NO_FAMILY_READ
       : orchestrationEnvironment.threadChildren(threadChildrenReadTarget(threadRef)),
   );
-  return loaded || (AsyncResult.getOrElse(familyRead, () => null)?.length ?? 0) > 0;
+  return (
+    loaded ||
+    (AsyncResult.getOrElse(familyRead, () => null)?.length ?? 0) > 0 ||
+    AsyncResult.isFailure(familyRead)
+  );
 }
 
 /**
@@ -431,10 +436,12 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.familyDescendantsAtom(threadRef));
-  const children = AsyncResult.getOrElse(
-    useAtomValue(orchestrationEnvironment.threadChildren(threadChildrenReadTarget(threadRef))),
-    () => null,
-  );
+  const childrenAtom = orchestrationEnvironment.threadChildren(threadChildrenReadTarget(threadRef));
+  const childrenRead = useAtomValue(childrenAtom);
+  const retryChildren = useAtomRefresh(childrenAtom);
+  const children = AsyncResult.getOrElse(childrenRead, () => null);
+  const childrenFailed = AsyncResult.isFailure(childrenRead) && !childrenRead.waiting;
+  const loadingChildren = childrenRead.waiting && children === null;
   const [showArchived, setShowArchived] = useState(false);
   const hasArchived = children?.some((entry) => entry.archived === true) === true;
   const overview = useMemo(
@@ -551,16 +558,32 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             <Switch value={showArchived} onChange={setShowArchived} />
           </View>
         ) : null}
+        {childrenFailed || loadingChildren ? (
+          <View layout={{ alignItems: "center", gap: 8, paddingTop: 24 }}>
+            <Text fontSize={14} color={theme.muted} textAlign="center">
+              {childrenFailed
+                ? overview.rows.length === 0
+                  ? m(msg("Could not load family entries."))
+                  : m(msg("Some family entries could not be loaded."))
+                : m(msg("Loading…"))}
+            </Text>
+            {childrenFailed ? (
+              <Button label={m(msg("Retry"))} tone="secondary" compact onPress={retryChildren} />
+            ) : null}
+          </View>
+        ) : null}
         {overview.rows.length === 0 ? (
-          <Text
-            key="empty"
-            fontSize={14}
-            color={theme.muted}
-            textAlign="center"
-            layout={{ paddingTop: 24 }}
-          >
-            {m(hasArchived ? msg("All agents are archived") : msg("No agents yet"))}
-          </Text>
+          !childrenFailed && !loadingChildren ? (
+            <Text
+              key="empty"
+              fontSize={14}
+              color={theme.muted}
+              textAlign="center"
+              layout={{ paddingTop: 24 }}
+            >
+              {m(msg("No entries shown"))}
+            </Text>
+          ) : null
         ) : (
           overview.rows.map((row) =>
             row.workflowGroup !== null && row.subagent !== null ? (

@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetShellSnapshotError,
   ThreadId,
   threadParentTag,
   type OrchestrationV2ThreadFamilyEntry,
@@ -31,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { HttpClient } from "effect/http";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -145,7 +147,13 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     stateChanges: () => SubscriptionRef.changes(supervisorState),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
-    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+    Layer.merge(
+      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Unexpected HTTP request")),
+      ),
+    ),
   );
   const family = createEnvironmentQueryAtomFamily(runtime, {
     label: "test.environment-query",
@@ -2317,6 +2325,36 @@ describe("environment query lifecycle", () => {
         });
         expect(yield* read).toEqual(entries);
         expect(executions).toBe(3);
+      }),
+  );
+
+  it.effect(
+    "falls back to loaded shells only when the server does not implement the children read",
+    () =>
+      Effect.gen(function* () {
+        const unknownTag = `Unknown request tag: ${ORCHESTRATION_V2_WS_METHODS.getThreadChildren}`;
+        const readFailure = new OrchestrationV2GetShellSnapshotError({ message: unknownTag });
+        let unsupported = true;
+        const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, {
+          rpcSession: {
+            client: {
+              [ORCHESTRATION_V2_WS_METHODS.getThreadChildren]: () =>
+                unsupported ? Effect.die(unknownTag) : Effect.fail(readFailure),
+            },
+          } as unknown as RpcSession.RpcSession,
+        });
+        const query = createOrchestrationEnvironmentAtoms(runtime).threadChildren(
+          threadChildrenReadTarget({
+            environmentId: QUERY_ENVIRONMENT.environmentId,
+            threadId: v2ThreadShell.id,
+          }),
+        );
+        const registry = yield* mountEnvironmentQuery(query);
+        expect(yield* readEnvironmentQuery(registry, query)).toEqual([]);
+
+        unsupported = false;
+        registry.refresh(query);
+        expect(yield* Effect.flip(readEnvironmentQuery(registry, query))).toBe(readFailure);
       }),
   );
 

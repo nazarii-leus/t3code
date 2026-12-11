@@ -3904,6 +3904,8 @@
   "512c0fd8ae5f4b68": "Archiviert",
   "fff63a9c6fa847b3": "Im Archiv anzeigen",
   "b27e930ba50ceb72": "Archivierte anzeigen",
+  "c13f31e6dfbe0d59": "Familieneinträge konnten nicht geladen werden.",
+  "2d5816cf70f4354c": "Einige Familieneinträge konnten nicht geladen werden.",
   "fca50074a3e15aad": "Alle Agenten sind archiviert",
   "20102b1884591f73": "Noch keine Agenten",
   "c0ba1ec68e4e3faf": "Befehl",
@@ -13361,6 +13363,8 @@
     "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
     ["label"]
   ],
+  "440a3b0754a320dd": "Familieneinträge konnten nicht geladen werden.",
+  "5696d32af81b6338": "Einige Familieneinträge konnten nicht geladen werden.",
   "8a56a5cb59568207": "Alle Agenten sind archiviert",
   "2a61b633ec5035a5": "Noch keine Agenten",
   "9e0e71048f2e77ca": "Archiviert",
