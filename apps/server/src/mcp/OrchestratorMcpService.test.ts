@@ -2937,6 +2937,200 @@ describe("OrchestratorMcpService provider resolution", () => {
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect(
+    "counts archived ancestors in the child session depth and starts no child session under a delegated task",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("codex");
+        const cwd = yield* checkpointWorkspace("mcp-create-child-rules");
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          {
+            instanceId: codexInstanceId,
+            driver,
+            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+            planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+            openSession: () =>
+              Effect.die("These tests exercise committed commands before provider execution."),
+          },
+        ]);
+        const layerDatabase = SqlitePersistence.layerMemory;
+        const layerSettings = ServerSettings.layerTest({
+          providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+          childSessionMaxDepth: 2,
+        });
+        const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+          { name: "mcp-create-child-rules", runtimePolicyOverride: { cwd } },
+          layerRegistry,
+          { databaseLayer: layerDatabase, runEffectWorker: false, serverSettings: layerSettings },
+        );
+        const layerThreads = ThreadManagementService.layer.pipe(
+          Layer.provideMerge(layerOrchestrator),
+          Layer.provide(
+            LegacyV1ThreadImporter.layer.pipe(
+              Layer.provide(layerOrchestrator),
+              Layer.provide(layerDatabase),
+            ),
+          ),
+          Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+          Layer.provideMerge(layerSettings),
+        );
+        const layerTest = layerOrchestratorService.pipe(
+          Layer.provideMerge(layerThreads),
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerRegistry,
+              layerSettings,
+              providerRegistryLayer([
+                providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
+              ]),
+              Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+          const create = (threadId: ThreadId, tags: ReadonlyArray<string>) =>
+            orchestrator.dispatch({
+              type: "thread.create",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`create:${threadId}`),
+              threadId,
+              projectId,
+              title: threadId,
+              modelSelection,
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: cwd,
+              tags,
+            });
+          // The caller is a child session of a child session that was archived since.
+          const top = ThreadId.make("thread:child-rules-top");
+          const middle = ThreadId.make("thread:child-rules-middle");
+          yield* create(top, []);
+          yield* create(middle, [`parent:${top}`]);
+          yield* create(parentThreadId, [`parent:${middle}`]);
+          yield* orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("archive:child-rules-middle"),
+            threadId: middle,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("parent:start"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("parent:message"),
+            text: "Start a child session.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          const request = {
+            threads: [{ target: { driverKind: driver }, parent: "self" as const }],
+            clientRequestId: "child-rules",
+          };
+          const outcome = <A>(result: Result.Result<A, { readonly message: string }>) =>
+            Result.isSuccess(result) ? "accepted" : result.failure.message;
+          const tooDeep = yield* service.createThreads(scope, request).pipe(Effect.result);
+
+          // The refusal is not kept: once the user allows it, the same request starts the child,
+          // and a retry returns that child even after the limit is lowered again.
+          yield* settings.updateSettings({ childSessionMaxDepth: 3 });
+          const created = yield* service.createThreads(scope, request);
+          assert.deepEqual(
+            (yield* orchestrator.getThreadProjection(created.threads[0]!.threadId)).thread.tags,
+            [`parent:${parentThreadId}`],
+          );
+          yield* settings.updateSettings({ childSessionMaxDepth: 1 });
+          const retried = yield* service.createThreads(scope, request).pipe(Effect.result);
+
+          // A delegated task has no child sessions, whichever client asks for one.
+          yield* settings.updateSettings({ childSessionMaxDepth: 10 });
+          const parentRun = ThreadManagementService.latestActiveRun(
+            yield* orchestrator.getThreadProjection(parentThreadId),
+          )!;
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate:child-rules"),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Delegated work.",
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!
+            .childThreadId!;
+          const underTask = yield* create(ThreadId.make("thread:child-rules-under-task"), [
+            `parent:${task}`,
+          ]).pipe(Effect.result);
+          // A linked environment's task runs here as a thread of its own.
+          const linkedTask = ThreadId.make("thread:child-rules-linked-task");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make(`create:${linkedTask}`),
+            threadId: linkedTask,
+            projectId,
+            title: "Linked task",
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            linkOrigin: { sessionId: "mcp-session:linked", label: "Linked laptop" },
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("environment:linked"),
+              threadId: ThreadId.make("thread:remote-parent"),
+              title: "Remote parent",
+            },
+          });
+          const underLinkedTask = yield* create(
+            ThreadId.make("thread:child-rules-under-linked-task"),
+            [`parent:${linkedTask}`],
+          ).pipe(Effect.result);
+
+          assert.deepEqual(
+            {
+              tooDeep: Result.isFailure(tooDeep) ? tooDeep.failure.code : "accepted",
+              tooDeepMessage: outcome(tooDeep),
+              retried: Result.isSuccess(retried) ? retried.success : outcome(retried),
+              underTask: outcome(underTask),
+              underLinkedTask: outcome(underLinkedTask),
+            },
+            {
+              tooDeep: "invalid_request",
+              tooDeepMessage:
+                "A child session here would be 3 levels deep; the limit, set in Settings, Labs, Child session depth, is 2. Forks, delegated tasks and archived threads count as levels. An ordinary thread has no such limit.",
+              retried: created,
+              underTask:
+                "A delegated task cannot have child sessions. Start them from the thread it works for.",
+              underLinkedTask:
+                "A delegated task cannot have child sessions. Start them from the thread it works for.",
+            },
+          );
+          assert.isNull(
+            yield* orchestrator.getThreadShell(ThreadId.make("thread:child-rules-under-task")),
+          );
+        }).pipe(Effect.provide(layerTest));
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect.each(["local", "remote"] as const)(
     "a blocking %s delegation cancelled mid-wait wakes its parent like an async task",
     (placement) =>

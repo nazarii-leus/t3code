@@ -30,6 +30,7 @@ import {
   CommandId,
   type GuestMessageId,
   isCompactionCommandMessage,
+  isDelegatedAppThread,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
@@ -90,6 +91,8 @@ import {
   TurnItemId,
   TrimmedNonEmptyString,
   managedRuntimeModeCeilingMessage,
+  threadDrawnParentOf,
+  threadParentTagOf,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
@@ -358,6 +361,24 @@ export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<Or
   }
 }
 
+/** A new thread asked to be the child session of a thread that may have no more below it. */
+export class OrchestratorChildSessionRefusedError extends Schema.TaggedError<OrchestratorChildSessionRefusedError>()(
+  "OrchestratorChildSessionRefusedError",
+  {
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    refused: Schema.Literals(["delegated_task", "depth"]),
+    depth: Schema.Number,
+    maxDepth: Schema.Number,
+  },
+) {
+  override get message(): string {
+    return this.refused === "delegated_task"
+      ? "A delegated task cannot have child sessions. Start them from the thread it works for."
+      : `A child session here would be ${this.depth} levels deep; the limit, set in Settings, Labs, Child session depth, is ${this.maxDepth}. Forks, delegated tasks and archived threads count as levels. An ordinary thread has no such limit.`;
+  }
+}
+
 export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<OrchestratorProviderSelectionBusyError>()(
   "OrchestratorProviderSelectionBusyError",
   { commandId: CommandId, threadId: ThreadId },
@@ -434,6 +455,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorChildSessionRefusedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -4378,6 +4400,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  /**
+   * Every way of starting a child session ends here, so its rules hold for every caller: none under
+   * a delegated task, none deeper than the setting. Archived and deleted ancestors count.
+   */
+  const refuseChildSession = Effect.fn("orchestrationV2.dispatch.refuseChildSession")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
+    parentThreadId: ThreadId,
+  ) {
+    const parent = yield* findThread(parentThreadId);
+    const seen = new Set<string>([command.threadId, parentThreadId]);
+    let depth = 1;
+    for (
+      let id = parent === null ? null : threadDrawnParentOf(parent);
+      id !== null && !seen.has(id);
+    ) {
+      seen.add(id);
+      depth += 1;
+      const ancestor = yield* findThread(ThreadId.make(id));
+      id = ancestor === null ? null : threadDrawnParentOf(ancestor);
+    }
+    const maxDepth = (yield* serverSettings.getSettings.pipe(Effect.orDie)).childSessionMaxDepth;
+    const delegated = parent !== null && isDelegatedAppThread(parent);
+    if (delegated || depth > maxDepth) {
+      return yield* new OrchestratorChildSessionRefusedError({
+        commandId: command.commandId,
+        parentThreadId,
+        refused: delegated ? "delegated_task" : "depth",
+        depth,
+        maxDepth,
+      });
+    }
+  });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -4397,6 +4452,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
       });
     }
+    const parentTag = threadParentTagOf(command.tags);
+    if (parentTag !== null) yield* refuseChildSession(command, ThreadId.make(parentTag));
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -18033,10 +18090,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+          // Refusals depend on modes and settings the user can change; a recorded rejection would
+          // block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
+            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            cause._tag === "OrchestratorChildSessionRefusedError"
           ) {
             return yield* cause;
           }

@@ -26,7 +26,10 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorChildSessionRefusedError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -61,8 +64,9 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
+  /** The orchestrator refuses any new child session, as past the depth setting. */
+  readonly refusedChildSession?: true;
   readonly sidebarFolders?: ReadonlyArray<{ readonly path: string; readonly project?: string }>;
-  readonly childSessionMaxDepth?: number;
   /** Projects besides the target that the project service knows. */
   readonly otherProjectIds?: ReadonlyArray<ProjectId>;
   readonly archivedProjectIds?: ReadonlyArray<ProjectId>;
@@ -86,9 +90,6 @@ const clientLaunchHarness = (input: {
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
       ...(input.sidebarFolders === undefined ? {} : { sidebarFolders: [...input.sidebarFolders] }),
-      ...(input.childSessionMaxDepth === undefined
-        ? {}
-        : { childSessionMaxDepth: input.childSessionMaxDepth }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
@@ -172,6 +173,22 @@ const clientLaunchHarness = (input: {
                 runtimeMode: launch.runtimeMode,
                 maxRuntimeMode: "approval-required",
                 organization: "Example Corp",
+              }),
+            }),
+          );
+        }
+        if (input.refusedChildSession && launch.tags?.some((tag) => tag.startsWith("parent:"))) {
+          return Effect.fail(
+            new ThreadLaunch.ThreadLaunchError({
+              operation: "create-thread",
+              commandId: launch.commandId,
+              projectId: launch.projectId,
+              cause: new OrchestratorChildSessionRefusedError({
+                commandId: launch.commandId,
+                parentThreadId: ThreadId.make("thread:child"),
+                refused: "depth",
+                depth: 2,
+                maxDepth: 1,
               }),
             }),
           );
@@ -1291,13 +1308,13 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
   }),
 );
 
-it.effect("refuses a child session deeper than the user allows, and only a child session", () =>
+it.effect("a launch the orchestrator refuses as a child session tells the agent why", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const { dependencies } = clientLaunchHarness({
       runtimeModeCeiling: "full-access",
       launched,
-      childSessionMaxDepth: 1,
+      refusedChildSession: true,
       callerThread: {
         id: ThreadId.make("thread:child"),
         projectId: ProjectId.make("project:client-target"),
@@ -1329,10 +1346,9 @@ it.effect("refuses a child session deeper than the user allows, and only a child
       );
     expect(yield* launch({ parent: "self" })).toMatchObject({
       code: "invalid_request",
-      message: expect.stringContaining("2 levels deep; the user allows 1"),
+      message: expect.stringContaining("2 levels deep; the limit, set in Settings, Labs"),
     });
-    expect(launched).toEqual([]);
-    yield* launch({});
-    expect(launched).toHaveLength(1);
+    expect(launched[0]?.tags).toEqual(["parent:thread:child"]);
+    expect(yield* launch({})).toMatchObject({ threadId: launched[1]?.threadId });
   }),
 );

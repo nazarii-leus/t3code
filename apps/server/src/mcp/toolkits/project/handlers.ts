@@ -22,7 +22,10 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorChildSessionRefusedError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -66,14 +69,10 @@ import {
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 import { recordReplyRequest } from "../../../orchestration-v2/ReplyRequests.ts";
-import {
-  assertChildSessionDepth,
-  readThreadFolders,
-  resolveThreadFolder,
-  threadCreationTags,
-} from "../../threadFolders.ts";
+import { readThreadFolders, resolveThreadFolder, threadCreationTags } from "../../threadFolders.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isChildSessionRefusedError = Schema.is(OrchestratorChildSessionRefusedError);
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -311,9 +310,6 @@ const launchesThread = McpToolAccess.startsThreads(
       // The folder project the rule may take: a closed one is passed over.
       const callerFolder =
         caller === undefined || folders === null ? null : folders.folderOf(caller);
-      if (input.parent === "self" && caller !== undefined && folders !== null) {
-        yield* assertChildSessionDepth(caller, folders.shells);
-      }
       const candidateFolder = namedFolder === undefined ? callerFolder : namedFolder;
       const candidateProject =
         candidateFolder === null
@@ -647,8 +643,12 @@ const launchesThread = McpToolAccess.startsThreads(
               message: error.message,
             });
           }
-          // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-          if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
+          // The administrator's ceiling refuses the mode, or the parent takes no child session
+          // here; say so rather than "unavailable".
+          if (
+            error._tag === "ThreadLaunchError" &&
+            (isAboveCeilingError(error.cause) || isChildSessionRefusedError(error.cause))
+          ) {
             return new OrchestratorMcpFailure({
               code: "invalid_request",
               message: error.cause.message,
