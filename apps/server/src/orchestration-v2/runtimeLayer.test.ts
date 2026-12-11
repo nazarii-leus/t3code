@@ -73,6 +73,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { createAttachmentId } from "../attachmentStore.ts";
@@ -8614,7 +8615,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           threadId: id,
         });
 
-      yield* lifecycle("thread.archive", threadId, "parent-archive");
+      const archiveSpans: Array<string> = [];
+      const tracer = Tracer.make({
+        span(options) {
+          archiveSpans.push(options.name);
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      yield* lifecycle("thread.archive", threadId, "parent-archive").pipe(
+        Effect.withTracer(tracer),
+      );
+      assert.notInclude(archiveSpans, "ProjectionStore.listActiveShellIndex");
+      assert.lengthOf(
+        archiveSpans.filter((name) => name === "ProjectionStore.listChildSessionIds"),
+        1,
+      );
       assert.isNotNull(yield* fixture.archivedAt(threadId));
       assert.isNotNull(yield* fixture.archivedAt(first));
       assert.isNotNull(yield* fixture.archivedAt(second));

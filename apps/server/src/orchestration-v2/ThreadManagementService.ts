@@ -490,7 +490,9 @@ export interface ThreadManagementServiceShape {
   readonly listActiveSubagentThreadIds: Orchestrator.OrchestratorV2["Service"]["listActiveSubagentThreadIds"];
   readonly countThreads: Orchestrator.OrchestratorV2["Service"]["countThreads"];
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
+  readonly hasThreadFamilyChildren: Orchestrator.OrchestratorV2["Service"]["hasThreadFamilyChildren"];
   readonly getThreadChildren: Orchestrator.OrchestratorV2["Service"]["getThreadChildren"];
+  readonly getThreadChildrenPage: Orchestrator.OrchestratorV2["Service"]["getThreadChildrenPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
   readonly readShellSnapshot: (
     options?: Pick<ShellSnapshotOptions, "location" | "familyOf" | "worktreePath" | "threadIds">,
@@ -2260,6 +2262,8 @@ const make = Effect.gen(function* () {
     countThreads: orchestrator.countThreads,
     listActiveShellIndex: orchestrator.listActiveShellIndex,
     getThreadChildren: orchestrator.getThreadChildren,
+    getThreadChildrenPage: orchestrator.getThreadChildrenPage,
+    hasThreadFamilyChildren: orchestrator.hasThreadFamilyChildren,
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
     readShellSnapshot: orchestrator.readShellSnapshot,
     getThreadShell: orchestrator.getThreadShell,

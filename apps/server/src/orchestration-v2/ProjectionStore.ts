@@ -96,7 +96,6 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
-  subSessionParentOf,
   threadDrawnParentOf,
   threadParentTag,
 } from "@t3tools/contracts";
@@ -669,6 +668,23 @@ export interface OlderSettledThreadsListing {
   readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
+interface ThreadChildrenInput {
+  readonly threadId: ThreadId;
+  readonly depth: number;
+  readonly includeArchived: boolean;
+}
+
+interface ThreadChildrenPageInput extends ThreadChildrenInput {
+  readonly includeFinished: boolean;
+  readonly cursor: number;
+  readonly limit: number;
+}
+
+interface ThreadChildrenPage {
+  readonly entries: ReadonlyArray<OrchestrationV2ThreadFamilyEntry>;
+  readonly total: number;
+}
+
 export interface ProjectionStoreV2Shape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -712,11 +728,6 @@ export interface ProjectionStoreV2Shape {
   readonly listLiveNestedThreads: (
     threadId: ThreadId,
   ) => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
-    ProjectionStoreV2Error
-  >;
-  /** Undeleted child sessions, including archived ones, by their `parent:` tag. */
-  readonly listChildSessionEdges: () => Effect.Effect<
     ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
     ProjectionStoreV2Error
   >;
@@ -796,15 +807,24 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<ActiveShellIndexEntry>,
     ProjectionStoreV2Error
   >;
+  /** Child session ids by parent within a thread's archive cascade, including archived intermediates. */
+  readonly listChildSessionIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>>, ProjectionStoreV2Error>;
+  /** Whether a thread has any direct family entries, including archived children. */
+  readonly hasThreadFamilyChildren: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /**
    * The children of a thread down to `depth` levels, each before its own, newest first among
    * siblings. Archived children, and what is below them, only with `includeArchived`.
    */
-  readonly getThreadChildren: (input: {
-    readonly threadId: ThreadId;
-    readonly depth: number;
-    readonly includeArchived: boolean;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadFamilyEntry>, ProjectionStoreV2Error>;
+  readonly getThreadChildren: (
+    input: ThreadChildrenInput,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadFamilyEntry>, ProjectionStoreV2Error>;
+  readonly getThreadChildrenPage: (
+    input: ThreadChildrenPageInput,
+  ) => Effect.Effect<ThreadChildrenPage, ProjectionStoreV2Error>;
   /** Every active thread, or one project's. */
   readonly listActiveThreads: (
     projectId?: ProjectId,
@@ -2452,7 +2472,10 @@ function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2S
 
 // Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
 export function threadListStatus(
-  shell: OrchestrationV2ThreadShell,
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "activityRunStatus" | "pendingBackgroundTasks" | "status"
+  >,
 ): OrchestrationV2ShellThreadStatus {
   if (shell.activityRunStatus != null) return shell.activityRunStatus;
   if (shell.status === "failed") return shell.status;
@@ -8253,30 +8276,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
         Effect.mapError(controlReadError(threadId)),
       );
-    const listChildSessionEdges = Effect.fn("ProjectionStore.listChildSessionEdges")(
-      function* () {
-        const rows = yield* sql<{
-          readonly thread_id: string;
-          readonly relationship_to_parent: string | null;
-          readonly tags: string | null;
-        }>`SELECT
-          t.thread_id,
-          ${indexedField("$.lineage.relationshipToParent")} AS relationship_to_parent,
-          ${indexedField("$.tags")} AS tags
-        FROM orchestration_v2_projection_threads t
-        WHERE t.deleted_at IS NULL AND instr(t.payload_json, '"parent:') > 0`;
-        return rows.flatMap((row) => {
-          const parent = subSessionParentOf({
-            tags: row.tags === null ? undefined : decodeIndexTags(row.tags),
-            lineage: { relationshipToParent: row.relationship_to_parent },
-          });
-          return parent === null
-            ? []
-            : [{ threadId: ThreadId.make(row.thread_id), parentThreadId: ThreadId.make(parent) }];
-        });
-      },
-      (effect) => effect.pipe(Effect.mapError(shellSnapshotReadError)),
-    );
     const listThreadsNamingParents: ProjectionStoreV2Shape["listThreadsNamingParents"] = (
       threadIds,
     ) =>
@@ -12411,11 +12410,165 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
-    // One transaction, so the edges, tasks and shells of a response describe the same moment.
-    const getThreadChildren: ProjectionStoreV2Shape["getThreadChildren"] = Effect.fn(
-      "ProjectionStore.getThreadChildren",
+    const hasParentTag = sql`instr(t.payload_json, '"parent:') > 0`;
+    const lineageParent = indexedField("$.lineage.parentThreadId");
+    const lineageRelation = indexedField("$.lineage.relationshipToParent");
+    const sideChat = indexedField("$.lineage.sideChat");
+    // Match subSessionParentOf: ignore inherited fork/task tags and take the last parent tag.
+    const childSessionParent = sql`CASE
+      WHEN ${hasParentTag} AND json_valid(t.payload_json)
+        AND ${lineageRelation} IS NOT 'fork' AND ${lineageRelation} IS NOT 'subagent'
+      THEN (
+        SELECT CASE WHEN tag.value <> 'parent:none' THEN substr(tag.value, 8) END
+        FROM json_each(t.payload_json, '$.tags') tag
+        WHERE tag.type = 'text' AND substr(tag.value, 1, 7) = 'parent:' AND length(tag.value) > 7
+        ORDER BY tag.key DESC LIMIT 1
+      )
+    END`;
+
+    const listChildSessionIds: ProjectionStoreV2Shape["listChildSessionIds"] = Effect.fn(
+      "ProjectionStore.listChildSessionIds",
     )(
-      function* ({ threadId, depth, includeArchived }) {
+      function* (threadId) {
+        // Materialize the stored relationships once so the walk does not rescan the projection.
+        // UNION makes each thread appear once, including in cyclic legacy families.
+        const rows = yield* sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`
+        WITH RECURSIVE edges AS MATERIALIZED (
+          SELECT t.thread_id, ${childSessionParent} AS session_parent,
+            CASE WHEN ${lineageRelation} = 'subagent' OR ${sideChat} = 1
+              THEN ${lineageParent} END AS lineage_parent
+          FROM orchestration_v2_projection_threads t
+          WHERE t.deleted_at IS NULL
+            AND (${hasParentTag} OR ${lineageRelation} = 'subagent' OR ${sideChat} = 1)
+        ), branch(thread_id) AS (
+          SELECT ${threadId}
+          UNION
+          SELECT edge.thread_id FROM branch JOIN edges edge ON edge.session_parent = branch.thread_id
+          UNION
+          SELECT edge.thread_id FROM branch JOIN edges edge ON edge.lineage_parent = branch.thread_id
+        )
+        SELECT edge.thread_id, edge.session_parent AS parent_thread_id
+        FROM branch JOIN edges edge ON edge.session_parent = branch.thread_id
+        ORDER BY edge.thread_id
+      `;
+        const children = new Map<ThreadId, Array<ThreadId>>();
+        for (const row of rows) {
+          const parentId = ThreadId.make(row.parent_thread_id);
+          const siblings = children.get(parentId) ?? [];
+          siblings.push(ThreadId.make(row.thread_id));
+          children.set(parentId, siblings);
+        }
+        return children;
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
+    const hasThreadFamilyChildren: ProjectionStoreV2Shape["hasThreadFamilyChildren"] = Effect.fn(
+      "ProjectionStore.hasThreadFamilyChildren",
+    )(function* (threadId) {
+      const [row] = yield* sql<{ readonly has_children: number }>`
+          SELECT EXISTS (
+            SELECT 1
+            FROM orchestration_v2_projection_subagents task
+            LEFT JOIN orchestration_v2_projection_threads child
+              ON child.thread_id = task.child_thread_id AND child.deleted_at IS NULL
+            LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = task.run_id
+            WHERE task.thread_id = ${threadId}
+              AND (task.child_thread_id IS NULL OR child.thread_id <> ${threadId})
+              AND run.status IS NOT 'rolled_back'
+            UNION ALL
+            SELECT 1
+            FROM (
+              SELECT t.thread_id FROM orchestration_v2_projection_threads t
+              WHERE t.deleted_at IS NULL AND ${hasParentTag}
+                AND ${childSessionParent} = ${threadId}
+              UNION ALL
+              SELECT t.thread_id
+              FROM orchestration_v2_projection_threads t
+              WHERE t.deleted_at IS NULL AND ${lineageParent} = ${threadId}
+                AND ${lineageRelation} IN ('fork', 'subagent')
+                AND ${indexedField("$.lineage.rootThreadId")} = (
+                  SELECT CASE WHEN json_valid(parent.payload_json)
+                    THEN json_extract(parent.payload_json, '$.lineage.rootThreadId') END
+                  FROM orchestration_v2_projection_threads parent
+                  WHERE parent.thread_id = ${threadId}
+                )
+            ) edge
+            JOIN orchestration_v2_projection_threads t ON t.thread_id = edge.thread_id
+            WHERE t.thread_id <> ${threadId} AND t.deleted_at IS NULL
+              AND ${indexedField("$.lineage.sideChat")} IS NOT 1
+              AND NOT EXISTS (
+                SELECT 1 FROM json_each(
+                  CASE WHEN json_valid(t.payload_json) THEN t.payload_json END, '$.tags'
+                ) tag WHERE tag.value = 'parent:none'
+              )
+              AND NOT EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_subagents task
+                JOIN orchestration_v2_projection_runs run ON run.run_id = task.run_id
+                WHERE task.child_thread_id = t.thread_id AND task.thread_id = ${threadId}
+                  AND run.status = 'rolled_back'
+              )
+          ) AS has_children
+        `;
+      return row?.has_children === 1;
+    }, Effect.mapError(shellSnapshotReadError));
+
+    const getFamilyThreadStatuses = Effect.fn("ProjectionStore.getFamilyThreadStatuses")(function* (
+      threadIds: ReadonlyArray<ThreadId>,
+    ) {
+      if (threadIds.length === 0) return new Map<ThreadId, never>();
+      const rows = yield* selectShellThreadRows(undefined, { threadIds });
+      const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
+        yield* pendingBackgroundDataByThreadId({
+          providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
+          pendingTurnItemRows: yield* selectShellPendingTurnItemRows(
+            threadIds,
+            rows.flatMap((row) =>
+              row.active_run_id !== null && row.active_run_status === "running"
+                ? [row.active_run_id]
+                : [],
+            ),
+          ),
+        });
+      // A family row needs run and background state. It has no item counts or fork history.
+      const noHistory = new Map<never, never>();
+      const states = yield* Effect.forEach(rows, (row) =>
+        shellThreadStateFromRow({
+          row,
+          runsByThreadId: noHistory,
+          itemCountsByThreadId: noHistory,
+          shellItemCountsByThreadId: noHistory,
+          providerThreadsByThreadId,
+          pendingTurnItemsByThreadId,
+        }),
+      );
+      return new Map(
+        states.map(
+          (state) =>
+            [
+              state.thread.id,
+              {
+                status: threadListStatus({
+                  status: state.latestRunStatus,
+                  activityRunStatus: state.activityRunStatus,
+                  pendingBackgroundTasks: state.pendingBackgroundTasks,
+                }),
+                latestRunRequestedAt: state.latestRunRequestedAt,
+                latestRunCompletedAt: state.latestRunCompletedAt,
+                lastVisitedAt: state.thread.lastVisitedAt,
+              },
+            ] as const,
+        ),
+      );
+    });
+
+    // One transaction, so the edges, tasks and status of a response describe the same moment.
+    const readThreadChildren = Effect.fn("ProjectionStore.readThreadChildren")(
+      function* (
+        { threadId, depth, includeArchived }: ThreadChildrenInput,
+        page?: ThreadChildrenPageInput,
+      ): Effect.fn.Return<ThreadChildrenPage, unknown> {
         type ThreadRow = {
           readonly thread_id: string;
           readonly title: string;
@@ -12717,25 +12870,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         };
         visit(threadId);
 
-        // A thread here has its own runs, background work and the user's visits.
-        const shellIds = ordered.flatMap((member) =>
+        const filterFinished = page?.includeFinished === false;
+        const candidates =
+          page === undefined || filterFinished
+            ? ordered
+            : ordered.slice(page.cursor, page.cursor + page.limit);
+        const shellIds = candidates.flatMap((member) =>
           member.entry.kind !== "linked_task" && member.entry.threadId !== null
             ? [member.entry.threadId]
             : [],
         );
-        const snapshot =
-          shellIds.length === 0 ? null : yield* getShellSnapshot({ threadIds: shellIds });
-        const shells = new Map(
-          [...(snapshot?.threads ?? []), ...(snapshot?.archivedThreads ?? [])].map(
-            (shell) => [shell.id, shell] as const,
-          ),
-        );
-        return ordered.map((member): OrchestrationV2ThreadFamilyEntry => {
+        const statuses = yield* getFamilyThreadStatuses(shellIds);
+        const entries: Array<OrchestrationV2ThreadFamilyEntry> = [];
+        let eligibleCount = 0;
+        for (const member of candidates) {
           const shell =
             member.entry.kind === "linked_task" || member.entry.threadId === null
               ? undefined
-              : shells.get(member.entry.threadId);
-          const threadState = shell === undefined ? null : threadListStatus(shell);
+              : statuses.get(member.entry.threadId);
+          const threadState = shell?.status ?? null;
           const taskState =
             member.taskStatus === null ? null : shellStatusFromTaskStatus(member.taskStatus);
           const live = (status: OrchestrationV2ShellThreadStatus) =>
@@ -12753,28 +12906,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const finished = FINISHED_THREAD_STATUSES.has(state);
           const completedAt = shell?.latestRunCompletedAt ?? null;
           const lastVisitedAt = shell?.lastVisitedAt ?? null;
-          return {
+          const unreadResult =
+            finished &&
+            (member.owed ||
+              (threadState !== null &&
+                threadState !== "interrupted" &&
+                threadState !== "cancelled" &&
+                completedAt !== null &&
+                lastVisitedAt !== null &&
+                DateTime.isGreaterThan(completedAt, lastVisitedAt)));
+          if (filterFinished && finished && !unreadResult) continue;
+          const offset = eligibleCount++;
+          if (
+            page !== undefined &&
+            filterFinished &&
+            (offset < page.cursor || offset >= page.cursor + page.limit)
+          )
+            continue;
+          entries.push({
             ...member.entry,
             state,
             finished,
-            // Owed to its parent, or finished after the user last opened it, as the sidebar marks it.
-            unreadResult:
-              finished &&
-              (member.owed ||
-                (threadState !== null &&
-                  threadState !== "interrupted" &&
-                  threadState !== "cancelled" &&
-                  completedAt !== null &&
-                  lastVisitedAt !== null &&
-                  DateTime.isGreaterThan(completedAt, lastVisitedAt))),
+            unreadResult,
             children:
               member.entry.kind === "linked_task"
                 ? null
                 : member.entry.threadId === null
                   ? 0
                   : (membersOf.get(member.entry.threadId)?.length ?? 0),
-          };
-        });
+          });
+        }
+        return { entries, total: filterFinished ? eligibleCount : ordered.length };
       },
       sql.withTransaction,
       Effect.mapError(shellSnapshotReadError),
@@ -12795,7 +12957,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
-      getThreadChildren: readOnReader(getThreadChildren),
+      getThreadChildren: readOnReader((input: ThreadChildrenInput) =>
+        readThreadChildren(input).pipe(Effect.map(({ entries }) => entries)),
+      ),
+      getThreadChildrenPage: readOnReader((input: ThreadChildrenPageInput) =>
+        readThreadChildren(input, input),
+      ),
+      listChildSessionIds: readOnReader(listChildSessionIds),
+      hasThreadFamilyChildren: readOnReader(hasThreadFamilyChildren),
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
@@ -12841,7 +13010,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
-      listChildSessionEdges: readOnReader(listChildSessionEdges),
       listThreadsNamingParents: readOnReader(listThreadsNamingParents),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

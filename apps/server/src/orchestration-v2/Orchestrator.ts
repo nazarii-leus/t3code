@@ -636,9 +636,18 @@ export interface OrchestratorV2Shape {
     ReadonlyArray<ActiveShellIndexEntry>,
     OrchestratorV2Error
   >;
+  readonly hasThreadFamilyChildren: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, OrchestratorV2Error>;
   readonly getThreadChildren: (
     input: Parameters<ProjectionStoreV2Shape["getThreadChildren"]>[0],
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadFamilyEntry>, OrchestratorV2Error>;
+  readonly getThreadChildrenPage: (
+    input: Parameters<ProjectionStoreV2Shape["getThreadChildrenPage"]>[0],
+  ) => Effect.Effect<
+    Effect.Success<ReturnType<ProjectionStoreV2Shape["getThreadChildrenPage"]>>,
+    OrchestratorV2Error
+  >;
   readonly listActiveThreads: (
     projectId?: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
@@ -2292,31 +2301,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return queue.slice(1);
   });
 
-  /** Each thread's child sessions, including archived ones that lead to active descendants. */
-  const childSessionsByParent = Effect.fn("Orchestrator.childSessionsByParent")(function* (
-    threadId: ThreadId,
-  ) {
-    const edges = yield* projectionStore
-      .listChildSessionEdges()
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    const sessions = new Map<string, Array<ThreadId>>();
-    for (const { threadId, parentThreadId } of edges) {
-      const siblings = sessions.get(parentThreadId);
-      if (siblings === undefined) sessions.set(parentThreadId, [threadId]);
-      else siblings.push(threadId);
-    }
-    return sessions;
-  });
-
   interface ArchiveBlocker {
     readonly threadId: ThreadId;
     readonly reason: string;
   }
 
-  /** What one archive command has read: the child sessions, and each thread's blocker once found. */
   interface ArchiveCheck {
     readonly childSessions: Effect.Effect<
-      ReadonlyMap<string, ReadonlyArray<ThreadId>>,
+      ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>>,
       OrchestratorProjectionError
     >;
     readonly blockers: Map<ThreadId, ArchiveBlocker | null>;
@@ -2325,11 +2317,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   }
 
   const makeArchiveCheck = (threadId: ThreadId) =>
-    Effect.map(Effect.cached(childSessionsByParent(threadId)), (childSessions): ArchiveCheck => ({
-      childSessions,
-      blockers: new Map(),
-      families: new Map(),
-    }));
+    Effect.cached(
+      projectionStore
+        .listChildSessionIds(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+    ).pipe(
+      Effect.map((childSessions): ArchiveCheck => ({
+        childSessions,
+        blockers: new Map(),
+        families: new Map(),
+      })),
+    );
 
   /** The records that say whether a thread works: open runs, the latest run, and its tasks. */
   const readWorkRecords = (threadId: ThreadId) =>
@@ -19675,8 +19673,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     listActiveShellIndex: Effect.fn("OrchestratorV2.listActiveShellIndex")(function () {
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
     }),
+    hasThreadFamilyChildren: Effect.fn("OrchestratorV2.hasThreadFamilyChildren")(
+      function (threadId) {
+        return projectionStore
+          .hasThreadFamilyChildren(threadId)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     getThreadChildren: Effect.fn("OrchestratorV2.getThreadChildren")(function (input) {
       return projectionStore.getThreadChildren(input).pipe(Effect.mapError(shellProjectionError));
+    }),
+    getThreadChildrenPage: Effect.fn("OrchestratorV2.getThreadChildrenPage")(function (input) {
+      return projectionStore
+        .getThreadChildrenPage(input)
+        .pipe(Effect.mapError(shellProjectionError));
     }),
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(function (projectId) {
       return projectionStore

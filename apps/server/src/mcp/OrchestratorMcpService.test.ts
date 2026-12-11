@@ -5009,9 +5009,17 @@ describe("OrchestratorMcpService thread family", () => {
                   ? child
                   : null,
             ),
-          getThreadChildren: (input) => {
+          getThreadChildrenPage: (input) => {
             requests.push(input);
-            return Effect.succeed(family.filter((member) => member.depth <= input.depth));
+            const listed = family.filter(
+              (member) =>
+                member.depth <= input.depth &&
+                (input.includeFinished || !member.finished || member.unreadResult),
+            );
+            return Effect.succeed({
+              entries: listed.slice(input.cursor, input.cursor + input.limit),
+              total: listed.length,
+            });
           },
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
@@ -5037,7 +5045,16 @@ describe("OrchestratorMcpService thread family", () => {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
       requests.length = 0;
       const read = yield* mcp.threadFamily(client, { threadId: parentId, depth: 2 });
-      assert.deepEqual(requests, [{ threadId: parentId, depth: 2, includeArchived: false }]);
+      assert.deepEqual(requests, [
+        {
+          threadId: parentId,
+          depth: 2,
+          includeArchived: false,
+          includeFinished: true,
+          cursor: 0,
+          limit: 10,
+        },
+      ]);
       assert.deepEqual(
         read.entries.map((member) => [
           member.kind,
@@ -5057,7 +5074,14 @@ describe("OrchestratorMcpService thread family", () => {
       );
       assert.deepEqual([read.threadId, read.total, read.nextCursor], [parentId, 6, null]);
       yield* mcp.threadFamily(client, { threadId: parentId, include: { archived: true } });
-      assert.deepEqual(requests.at(-1), { threadId: parentId, depth: 1, includeArchived: true });
+      assert.deepEqual(requests.at(-1), {
+        threadId: parentId,
+        depth: 1,
+        includeArchived: true,
+        includeFinished: true,
+        cursor: 0,
+        limit: 10,
+      });
     }).pipe(Effect.provide(service)),
   );
 

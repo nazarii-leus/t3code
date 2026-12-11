@@ -5215,6 +5215,7 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
 const omittableShellTags = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
   ORCHESTRATION_V2_WS_METHODS.getThreadChildren,
+  ORCHESTRATION_V2_WS_METHODS.getThreadFamilyPresence,
   ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
 ] as const;
 const omittableShellRpcs = WsRpcGroup.omit(
@@ -5338,6 +5339,14 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
           .readShellSnapshot(options)
           .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError)));
       },
+      hasThreadFamilyChildren: (threadId) =>
+        projections
+          .hasThreadFamilyChildren(threadId)
+          .pipe(
+            Effect.mapError(
+              (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+            ),
+          ),
       getThreadChildren: (input) =>
         projections
           .getThreadChildren(input)
@@ -5481,6 +5490,37 @@ it.effect(
       assert.deepEqual(
         compactDecoded.threads.map((thread) => thread.id).toSorted(),
         [activeChildId, rootId].toSorted(),
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
+);
+
+it.effect(
+  "getThreadFamilyPresence finds an archived-only family without finding unrelated children",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:children-presence");
+      const instanceId = ProviderInstanceId.make("codex-children-presence");
+      const rootId = ThreadId.make("thread:presence-root");
+      const archivedChildId = ThreadId.make("thread:presence-archived");
+      yield* seedOmittableShellThread({ id: rootId, projectId, instanceId });
+      yield* seedOmittableShellThread({
+        id: archivedChildId,
+        projectId,
+        instanceId,
+        parentThreadId: rootId,
+        rootThreadId: rootId,
+        archived: true,
+      });
+      const call = yield* makeOmittableShellWireCaller();
+      assert.deepEqual(
+        yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamilyPresence, { threadId: rootId }),
+        { hasChildren: true },
+      );
+      assert.deepEqual(
+        yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamilyPresence, {
+          threadId: archivedChildId,
+        }),
+        { hasChildren: false },
       );
     }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
 );

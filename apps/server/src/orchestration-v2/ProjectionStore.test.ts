@@ -2660,6 +2660,9 @@ it.effect("reads a thread's family of every kind, nested and archived on request
     yield* create(id("session"), { tags: [`parent:${parentId}`] });
     yield* create(id("grandchild"), { tags: [`parent:${id("session")}`] });
     yield* create(id("archived"), { tags: [`parent:${parentId}`], archivedAt: recordsAt(1) });
+    yield* create(id("archived-grandchild"), { tags: [`parent:${id("archived")}`] });
+    yield* create(id("unrelated"));
+    yield* create(id("unrelated-child"), { tags: [`parent:${id("unrelated")}`] });
     yield* create(id("fork"), lineage("fork"));
     yield* create(id("delegated"), { ...lineage("subagent"), creationSource: "mcp" });
     yield* create(id("native"), { ...lineage("subagent"), creationSource: "provider" });
@@ -2702,6 +2705,11 @@ it.effect("reads a thread's family of every kind, nested and archived on request
       ["provider_subagent", id("native"), 1, "completed", 0],
       ["linked_task", ThreadId.make("thread:family-remote"), 1, "running", null],
     ];
+    const archiveSessions = yield* store.listChildSessionIds(parentId);
+    assert.sameMembers([...archiveSessions.keys()], [parentId, id("archived"), id("session")]);
+    assert.sameMembers([...(archiveSessions.get(parentId) ?? [])], [id("session"), id("archived")]);
+    assert.deepEqual(archiveSessions.get(id("session")), [id("grandchild")]);
+    assert.deepEqual(archiveSessions.get(id("archived")), [id("archived-grandchild")]);
     assert.sameDeepMembers(yield* family(1), direct);
     const nested = yield* family(2);
     assert.sameDeepMembers(nested, [...direct, ["child_session", id("grandchild"), 2, "idle", 0]]);
@@ -2709,7 +2717,7 @@ it.effect("reads a thread's family of every kind, nested and archived on request
     assert.deepEqual(nested[sessionAt + 1]?.[1], id("grandchild"));
     assert.sameDeepMembers(yield* family(1, true), [
       ...direct,
-      ["child_session", id("archived"), 1, "idle", 0],
+      ["child_session", id("archived"), 1, "idle", 1],
     ]);
     const linked = (yield* store.getThreadChildren({
       threadId: parentId,
@@ -2867,11 +2875,15 @@ it.effect("a family entry with a task reads its thread's own work and unseen res
     const native = yield* child("native", "provider", {});
     yield* visit("native", native, 3);
 
-    const family = yield* store.getThreadChildren({
-      threadId: parentId,
-      depth: 1,
-      includeArchived: false,
-    });
+    const grandchild = recordsThreadCreated(id("grandchild")) as {
+      readonly payload: Record<string, unknown>;
+    };
+    yield* store.apply({
+      ...grandchild,
+      payload: { ...grandchild.payload, tags: [`parent:${id("cancelled")}`] },
+    } as never);
+    const input = { threadId: parentId, depth: 2, includeArchived: false };
+    const family = yield* store.getThreadChildren(input);
     assert.sameDeepMembers(
       family.map((entry) => [entry.threadId, entry.state, entry.finished, entry.unreadResult]),
       [
@@ -2879,8 +2891,29 @@ it.effect("a family entry with a task reads its thread's own work and unseen res
         [id("old"), "completed", true, true],
         [id("failed"), "failed", true, true],
         [id("cancelled"), "cancelled", true, false],
+        [id("grandchild"), "idle", false, false],
         [id("native"), "completed", true, true],
       ],
+    );
+    const trace = traceSqlStatements();
+    const eligible = family.filter((entry) => !entry.finished || entry.unreadResult);
+    for (const [cursor, expected] of eligible.entries()) {
+      const page = yield* store
+        .getThreadChildrenPage({ ...input, cursor, limit: 1, includeFinished: false })
+        .pipe(Effect.withTracer(trace.tracer));
+      assert.deepEqual(page, { entries: [expected], total: eligible.length });
+    }
+    const last = yield* store.getThreadChildrenPage({
+      ...input,
+      cursor: family.length - 1,
+      limit: 1,
+      includeFinished: true,
+    });
+    assert.deepEqual(last, { entries: family.slice(-1), total: family.length });
+    assert.isFalse(
+      trace.statements.some((statement) =>
+        /projection_thread_item_counts|AS snapshot_sequence|GROUP BY/i.test(statement),
+      ),
     );
   }).pipe(Effect.provide(layerTest)),
 );

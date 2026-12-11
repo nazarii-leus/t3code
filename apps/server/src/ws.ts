@@ -2908,6 +2908,17 @@ export const layerWsRpc = (
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             })),
           ),
+        [ORCHESTRATION_V2_WS_METHODS.getThreadFamilyPresence]: ({ threadId }) =>
+          threadManagement.hasThreadFamilyChildren(threadId).pipe(
+            Effect.map((hasChildren) => ({ hasChildren })),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetShellSnapshotError({
+                  message: "Failed to check whether the thread has children",
+                  cause,
+                }),
+            ),
+          ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadChildren]: (input) =>
           threadManagement.getThreadChildren(input).pipe(
             Effect.mapError(

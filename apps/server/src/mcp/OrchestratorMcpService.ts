@@ -4059,22 +4059,21 @@ const make = Effect.gen(function* () {
           `Thread ${threadId} is no longer available.`,
         );
       }
-      const family = yield* threadManagement
-        .getThreadChildren({
+      const cursor = input.cursor ?? 0;
+      const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
+      const { entries, total } = yield* threadManagement
+        .getThreadChildrenPage({
           threadId,
           depth: input.depth ?? 1,
           includeArchived: input.include?.archived === true,
+          includeFinished: input.include?.finished !== false,
+          cursor,
+          limit,
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      const entries =
-        input.include?.finished === false
-          ? family.filter((member) => !member.finished || member.unreadResult)
-          : family;
-      const cursor = input.cursor ?? 0;
-      const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       return {
         threadId,
-        entries: entries.slice(cursor, cursor + limit).map((member) => {
+        entries: entries.map((member) => {
           const environmentId = member.environmentId ?? scope.environmentId;
           return {
             ...member,
@@ -4090,8 +4089,8 @@ const make = Effect.gen(function* () {
                 }),
           };
         }),
-        nextCursor: cursor + limit < entries.length ? cursor + limit : null,
-        total: entries.length,
+        nextCursor: cursor + limit < total ? cursor + limit : null,
+        total,
       } satisfies OrchestratorMcpThreadFamilyResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {

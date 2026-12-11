@@ -2495,6 +2495,15 @@ const WsOrchestrationV2GetThreadFamilyRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2GetThreadFamilyPresenceRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getThreadFamilyPresence,
+  {
+    payload: OrchestrationV2RpcSchemas.getThreadFamilyPresence.input,
+    success: OrchestrationV2RpcSchemas.getThreadFamilyPresence.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetThreadChildrenRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getThreadChildren,
   {
@@ -3123,6 +3132,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SearchThreadStreamRpc,
   WsOrchestrationV2GetArchivedShellSnapshotRpc,
   WsOrchestrationV2GetThreadFamilyRpc,
+  WsOrchestrationV2GetThreadFamilyPresenceRpc,
   WsOrchestrationV2GetThreadChildrenRpc,
   WsOrchestrationV2GetThreadTitlesRpc,
   WsOrchestrationV2GetThreadLinkMetadataRpc,

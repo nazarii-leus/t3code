@@ -221,6 +221,8 @@ const makeTestRelay = Effect.fnUntraced(function* (
     countThreads: unused,
     listActiveShellIndex: () => Effect.succeed([]),
     getThreadChildren: () => Effect.succeed([]),
+    getThreadChildrenPage: () => Effect.succeed({ entries: [], total: 0 }),
+    hasThreadFamilyChildren: () => Effect.succeed(false),
     listOlderSettledThreads: unused,
     readShellSnapshot: unused,
     getThreadTitles: unused,
