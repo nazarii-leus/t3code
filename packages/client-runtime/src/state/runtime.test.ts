@@ -3,6 +3,11 @@ import { vi } from "vite-plus/test";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
+  threadParentTag,
+  type OrchestrationV2ThreadFamilyEntry,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
@@ -38,6 +43,10 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { createOrchestrationEnvironmentAtoms } from "./orchestration.ts";
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { threadChildrenReadTarget } from "./threadSubagents.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
@@ -2207,6 +2216,108 @@ describe("environment query lifecycle", () => {
 
       expect(yield* read).toBe(3);
     }),
+  );
+
+  it.effect(
+    "refreshes children when another client restores a child or its nested task changes",
+    () =>
+      Effect.gen(function* () {
+        const parent = v2ThreadShell;
+        const child = {
+          ...v2ThreadShell,
+          id: ThreadId.make("child"),
+          tags: [threadParentTag(parent.id)],
+        };
+        const entry: OrchestrationV2ThreadFamilyEntry = {
+          kind: "child_session",
+          threadId: child.id,
+          taskId: null,
+          parentThreadId: parent.id,
+          depth: 1,
+          title: child.title,
+          state: "idle",
+          finished: false,
+          unreadResult: false,
+          settled: false,
+          archived: true,
+          children: 0,
+        };
+        let executions = 0;
+        let entries = [entry];
+        const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, {
+          rpcSession: {
+            client: {
+              [ORCHESTRATION_V2_WS_METHODS.getThreadChildren]: () =>
+                Effect.sync(() => {
+                  executions += 1;
+                  return entries;
+                }),
+            },
+          } as unknown as RpcSession.RpcSession,
+        });
+        const snapshot = {
+          schemaVersion: 1,
+          snapshotSequence: 4,
+          projects: [],
+          threads: [parent],
+          archivedThreads: [],
+        };
+        const shellState = Atom.make<EnvironmentShellState>({
+          ...EMPTY_SHELL_STATE,
+          status: "live",
+          generation: 1,
+          snapshot: Option.some(snapshot),
+        });
+        const query = createOrchestrationEnvironmentAtoms(runtime, {
+          shellState: () => shellState,
+        }).threadChildren(
+          threadChildrenReadTarget({
+            environmentId: QUERY_ENVIRONMENT.environmentId,
+            threadId: parent.id,
+          }),
+        );
+        const registry = yield* mountEnvironmentQuery(query);
+        const read = readEnvironmentQuery(registry, query);
+        expect(yield* read).toEqual([entry]);
+
+        // An unarchive adds an active shell. There is no thread removal.
+        entries = [{ ...entry, archived: false }];
+        registry.set(shellState, {
+          ...registry.get(shellState),
+          snapshot: Option.some({ ...snapshot, threads: [parent, child] }),
+        });
+        expect(yield* read).toEqual(entries);
+
+        // A nested task-only row changes underneath the child.
+        entries = [
+          ...entries,
+          {
+            ...entry,
+            kind: "provider_subagent",
+            taskId: NodeId.make("task-only"),
+            threadId: null,
+            parentThreadId: child.id,
+            archived: false,
+            state: "running",
+            depth: 2,
+          },
+        ];
+        registry.set(shellState, {
+          ...registry.get(shellState),
+          snapshot: Option.some({
+            ...snapshot,
+            threads: [parent, { ...child, runningSubagentCount: 1 }],
+          }),
+        });
+        expect(yield* read).toEqual(entries);
+
+        registry.set(shellState, {
+          ...registry.get(shellState),
+          removedAt: new Map([[ThreadId.make("unrelated"), 5]]),
+        });
+        expect(yield* read).toEqual(entries);
+        expect(executions).toBe(3);
+      }),
   );
 
   it.effect("stops interval polling and reconnect refetches while unmounted", () =>

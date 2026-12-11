@@ -453,6 +453,17 @@ describe("deriveThreadSubagentsOverview", () => {
     ]);
   });
 
+  it("shows a restored child as soon as its live shell arrives", () => {
+    const overview = deriveThreadSubagentsOverview({
+      currentThreadId: parentId,
+      projection: null,
+      shells: [shell("restored", { tags: [threadParentTag(parentId)] })],
+      children: [entry("restored", { archived: true })],
+      includeArchived: false,
+    });
+    expect(overview.rows.map((row) => row.childThreadId)).toEqual(["restored"]);
+  });
+
   it("fills in family-only root tasks and reconciles rows with the projection when it arrives", () => {
     const remoteEnvironment = EnvironmentId.make("remote");
     const children = [

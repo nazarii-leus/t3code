@@ -2,6 +2,8 @@ import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  threadDrawnParentOf,
+  type OrchestrationV2ThreadShell,
   type EnvironmentId,
   type ThreadId,
   type OrchestrationV2ThreadLinkMetadata,
@@ -13,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import {
   applyCommandOutputFrame,
@@ -41,9 +43,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
   options: {
     /** Re-checks `threadTitles` when one of their threads leaves the shell, and the archive on any removal. */
-    readonly shellState?: (
-      environmentId: EnvironmentId,
-    ) => Atom.Atom<Pick<EnvironmentShellState, "removedAt">>;
+    readonly shellState?: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
     /** Runs on each turn-range and full-thread diff the server answers. */
     readonly onCheckpointDiffAnswer?: QueryAnswerHandler<
       { readonly ignoreWhitespace?: boolean },
@@ -56,6 +56,30 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       ? {}
       : { onAnswer: options.onCheckpointDiffAnswer };
   const shellState = options.shellState;
+  const shellFamilyIndex = Atom.family((environmentId: EnvironmentId) => {
+    const threads = Atom.make((get) =>
+      shellState === undefined
+        ? undefined
+        : Option.getOrUndefined(
+            Option.map(get(shellState(environmentId)).snapshot, (snapshot) => snapshot.threads),
+          ),
+    );
+    return Atom.make((get) => {
+      const byId = new Map<ThreadId, OrchestrationV2ThreadShell>();
+      const byParent = new Map<ThreadId, ThreadId[]>();
+      for (const shell of get(threads) ?? []) {
+        byId.set(shell.id, shell);
+        if (shell.lineage.sideChat === true) continue;
+        const parentId = threadDrawnParentOf(shell) as ThreadId | null;
+        if (parentId === null || parentId === shell.id) continue;
+        const ids = byParent.get(parentId) ?? [];
+        ids.push(shell.id);
+        byParent.set(parentId, ids);
+      }
+      return { byId, byParent };
+    });
+  });
+
   const liveTurnItem = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:turn-item",
     tag: ORCHESTRATION_V2_WS_METHODS.getTurnItem,
@@ -272,11 +296,48 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadChildren,
       staleTimeMs: 0,
       idleTtlMs: 0,
-      // Archiving or deleting a child removes it from the shell, so a removal prompts a re-read.
-      refreshTrigger: ({ environmentId }) => {
+      refreshTrigger: ({ environmentId, input }, query) => {
         if (shellState === undefined) return undefined;
         const state = shellState(environmentId);
-        return Atom.make((get) => get(state).removedAt);
+        return Atom.make((get) => {
+          const { generation, removedAt } = get(state);
+          const { byId, byParent } = get(shellFamilyIndex(environmentId));
+          const family = new Set([input.threadId]);
+          let level = [input.threadId];
+          for (let depth = 0; depth < input.depth && level.length > 0; depth += 1) {
+            const next: ThreadId[] = [];
+            for (const parentId of level) {
+              for (const id of byParent.get(parentId) ?? []) {
+                if (family.has(id)) continue;
+                family.add(id);
+                next.push(id);
+              }
+            }
+            level = next;
+          }
+          // The last read also knows omitted shells and children behind archived ancestors.
+          // Read it without subscribing: an RPC answer must not trigger another RPC.
+          for (const entry of AsyncResult.getOrElse(get.once(query), () => [])) {
+            if (entry.environmentId === undefined && entry.threadId !== null) {
+              family.add(entry.threadId);
+            }
+          }
+          const changes = [];
+          for (const id of [...family].sort()) {
+            const shell = byId.get(id);
+            const removal = removedAt.get(id);
+            if (shell === undefined && removal === undefined) continue;
+            changes.push([
+              id,
+              removal,
+              shell === undefined ? null : threadDrawnParentOf(shell),
+              shell?.archivedAt,
+              shell?.runningSubagentCount,
+              shell?.pendingBackgroundTasks?.filter((task) => task.kind === "subagent"),
+            ]);
+          }
+          return JSON.stringify([generation, changes]);
+        });
       },
     }),
     // Read right before deleting a worktree, so never served from cache.

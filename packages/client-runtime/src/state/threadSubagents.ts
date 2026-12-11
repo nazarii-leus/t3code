@@ -591,12 +591,21 @@ export function deriveThreadSubagentsOverview(input: {
       rootEntriesByTaskId.set(entry.taskId, entry);
     }
   }
+  const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  for (const shell of input.shells) {
+    if (!shellsById.has(shell.id)) shellsById.set(shell.id, shell);
+  }
+  const isArchived = (threadId: ThreadId) => {
+    const shell = shellsById.get(threadId);
+    return shell === undefined
+      ? entriesByThreadId.get(threadId)?.archived === true
+      : shell.archivedAt !== null;
+  };
   const isHidden = (threadId: ThreadId) =>
     input.isThreadHidden?.(threadId) === true ||
-    (input.includeArchived === false && entriesByThreadId.get(threadId)?.archived === true);
+    (input.includeArchived === false && isArchived(threadId));
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
 
-  const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const childSubagentsByParentId = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
   const familyChildren = new Map<string, FamilyChild>();
   const familyChildrenByParentId = new Map<ThreadId, FamilyChild[]>();
@@ -611,9 +620,7 @@ export function deriveThreadSubagentsOverview(input: {
     if (list) list.push(child);
     else familyChildrenByParentId.set(parentId, [child]);
   };
-  for (const shell of input.shells) {
-    if (shellsById.has(shell.id)) continue;
-    shellsById.set(shell.id, shell);
+  for (const shell of shellsById.values()) {
     if (isHidden(shell.id) || shell.lineage.sideChat === true) continue;
     if (shell.lineage.relationshipToParent !== "subagent") {
       const parentId = threadDrawnParentOf(shell) as ThreadId | null;
