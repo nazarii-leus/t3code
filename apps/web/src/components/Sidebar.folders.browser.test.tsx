@@ -2070,6 +2070,213 @@ describe("sidebar folders", () => {
       await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
     }
   });
+  it("draws each state's mark in every place a session row can be, and counts what it draws", async () => {
+    const runtime = (
+      status: "idle" | "running" | "failed",
+      lastErrorClass: string | null = null,
+    ) => ({
+      status,
+      activeRunId: status === "running" ? RunId.make("run-live") : null,
+      providerInstanceId: "claudeAgent",
+      providerName: null,
+      lastError: status === "failed" ? "boom" : null,
+      lastErrorClass,
+      updatedAt: "2026-11-20T10:00:00.000Z",
+    });
+    const completed = {
+      runId: RunId.make("run-done"),
+      status: "completed",
+      requestedAt: "2026-11-20T09:30:00.000Z",
+      startedAt: "2026-11-20T09:30:00.000Z",
+      completedAt: "2026-11-20T10:00:00.000Z",
+      assistantMessageId: null,
+    };
+    const seen = "2026-11-20T11:00:00.000Z";
+    const unseen = "2026-11-20T09:00:00.000Z";
+    // Each state: how a thread gets it, and the mark its folder row draws (null: none).
+    const states = [
+      ["approval", { hasPendingApprovals: true }, "diamond"],
+      ["question", { hasPendingUserInput: true }, "diamond"],
+      ["guest request", { pendingGuestMessageCount: 1 }, "diamond"],
+      [
+        "plan",
+        {
+          interactionMode: "plan",
+          hasActionableProposedPlan: true,
+          latestRun: completed,
+          lastVisitedAt: seen,
+        },
+        "diamond",
+      ],
+      ["usage limit", { runtime: runtime("failed", "usage_limit") }, "diamond"],
+      ["failed", { runtime: runtime("failed") }, "triangle"],
+      ["unread", { latestRun: completed, lastVisitedAt: unseen }, "circle"],
+      [
+        "woke",
+        { snoozedUntil: "2026-11-20T08:00:00.000Z", lastVisitedAt: "2026-11-19T00:00:00.000Z" },
+        "circle",
+      ],
+      ["running", { runtime: runtime("running") }, "circle-dashed"],
+      ["waiting", { runtime: runtime("idle") }, "circle-dot-dashed"],
+      ["idle", { latestRun: completed, lastVisitedAt: seen }, null],
+    ] as const;
+    const places = [
+      ["folder", { tags: ["in:Matrix"] }],
+      ["subfolder", { tags: ["in:Matrix/Sub"] }],
+      ["child", { tags: ["in:Matrix", "parent:thread-1"] }],
+      ["grandchild", { tags: ["in:Matrix", "parent:thread-2"] }],
+      ["fork", { tags: ["in:Matrix"], forkOf: 1 }],
+      ["unfiled", {}],
+    ] as const;
+    const expected = new Map<string, string | null>();
+    const threads: EnvironmentThreadShell[] = [
+      thread(1, "Lead", { tags: ["in:Matrix"] }),
+      thread(2, "Child lead", { tags: ["in:Matrix", "parent:thread-1"] }),
+    ];
+    let index = 10;
+    const add = (title: string, shell: EnvironmentThreadShell, mark: string | null) => {
+      threads.push(shell);
+      expected.set(`local:${shell.id}`, mark);
+      return title;
+    };
+    for (const [place, options] of places) {
+      for (const [state, seed, mark] of states) {
+        const title = `${state} · ${place}`;
+        add(title, { ...thread(index++, title, options), ...seed } as never, mark);
+      }
+    }
+    // Delegated tasks are drawn while they run, and once finished until read.
+    const task = { tags: ["in:Matrix"], childOf: { parent: 1, by: "mcp" } } as const;
+    add(
+      "task running",
+      {
+        ...thread(index++, "task running", { ...task, live: true }),
+        runtime: runtime("running"),
+      } as never,
+      "circle-dashed",
+    );
+    add(
+      "task approval",
+      thread(index++, "task approval", { ...task, live: true, hasPendingApprovals: true }),
+      "diamond",
+    );
+    add(
+      "task unread",
+      {
+        ...thread(index++, "task unread", task),
+        latestRun: completed,
+        lastVisitedAt: unseen,
+      } as never,
+      "circle",
+    );
+    // Folded folders: one mark for what needs you, else for a failure, else none.
+    threads.push(
+      thread(90, "asks inside", { tags: ["in:Asking"], hasPendingApprovals: true }),
+      {
+        ...thread(91, "fails inside", { tags: ["in:Broken"] }),
+        runtime: runtime("failed"),
+      } as never,
+      {
+        ...thread(92, "unread inside", { tags: ["in:Quiet"] }),
+        latestRun: completed,
+        lastVisitedAt: unseen,
+      } as never,
+      thread(93, "Nest lead", { tags: ["in:Nest"] }),
+      thread(94, "asks deeper", { tags: ["in:Nest/Deep"], hasPendingApprovals: true }),
+      // The sections: settled and snoozed threads leave the tree; a pinned one says its state.
+      thread(3, "settled filed", { tags: ["in:Matrix"], settled: true }),
+      thread(4, "settled unfiled", { settled: true }),
+      {
+        ...thread(5, "snoozed filed", { tags: ["in:Matrix"] }),
+        snoozedUntil: "2099-01-01T08:00:00.000Z",
+        snoozedAt: "2026-11-20T08:00:00.000Z",
+      } as never,
+      thread(6, "pinned asks", { tags: ["in:Matrix"], pinned: true, hasPendingApprovals: true }),
+    );
+    const { stack } = setup({ threads, layout: [], routeThread: 1 });
+    using _stack = stack;
+    // Settling and snoozing apply on a machine whose server the app knows.
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    useUiStateStore.setState({
+      projectExpandedById: {
+        "ufolder:Asking": false,
+        "ufolder:Broken": false,
+        "ufolder:Quiet": false,
+        "ufolder:Nest/Deep": false,
+      },
+    });
+    await using screen = await renderSidebar();
+    const markOf = (key: string) => {
+      const row = screen.container.querySelector(`[data-sidebar-row="${key}"]`);
+      if (row === null) return "not drawn";
+      const svg = row.querySelector("[data-testid=sidebar-row-state] svg");
+      return svg
+        ? ([...svg.classList].find((name) => name.startsWith("lucide-"))?.slice(7) ?? "?")
+        : null;
+    };
+    await vi.waitFor(() => expect(markOf(`local:thread-${index - 1}`)).toBe("circle"));
+    const titleOf = new Map<string, string>(
+      threads.map((shell) => [`local:${shell.id}`, shell.title] as const),
+    );
+    expect([...expected].map(([key]) => `${titleOf.get(key)}: ${markOf(key)}`)).toEqual(
+      [...expected].map(([key, mark]) => `${titleOf.get(key)}: ${mark}`),
+    );
+
+    // The counters count the marks drawn, the rows folded folders hide (asks inside, asks deeper,
+    // fails inside, unread inside), and the pinned row, which says its state in words.
+    const counted = (shape: string) => {
+      const buttons = screen.container.querySelectorAll(
+        "[data-testid=sidebar-attention-strip] button",
+      );
+      const button = [...buttons].find((entry) => entry.querySelector(`svg.lucide-${shape}`));
+      return button ? Number(/\d+/.exec(button.textContent ?? "")?.[0] ?? 0) : 0;
+    };
+    const drawn = (shape: string) =>
+      screen.container.querySelectorAll(`[data-testid=sidebar-row-state] svg.lucide-${shape}`)
+        .length;
+    const hidden: Record<string, number> = { diamond: 3, triangle: 1, circle: 1 };
+    // Waiting asks nothing of the user and runs no turn: it has a mark but no counter.
+    expect(drawn("circle-dot-dashed")).toBe(6);
+    expect(counted("circle-dot-dashed")).toBe(0);
+    for (const shape of ["diamond", "triangle", "circle", "circle-dashed"]) {
+      expect(`${shape}: ${counted(shape)}`).toBe(
+        `${shape}: ${drawn(shape) + (hidden[shape] ?? 0)}`,
+      );
+    }
+    const pinned = screen.getByRole("button", { name: /^pinned asks, Waits for your approval/ });
+    await expect.element(pinned).toBeInTheDocument();
+    expect(pinned.element().textContent).toContain("Approval");
+
+    // Folded headings.
+    const headingMark = (name: RegExp) =>
+      page
+        .getByRole("button", { name })
+        .element()
+        .querySelector("[data-testid=sidebar-folder-mark] svg")
+        ?.getAttribute("class")
+        ?.match(/lucide-([a-z-]+)/)?.[1] ?? null;
+    expect(headingMark(/^Asking/)).toBe("diamond");
+    expect(headingMark(/^Broken/)).toBe("triangle");
+    expect(headingMark(/^Quiet/)).toBeNull();
+    expect(headingMark(/^Deep/)).toBe("diamond");
+    const unfiled = page.getByRole("button", { name: /^Unfiled/ });
+    await userEvent.click(unfiled);
+    await expect.element(unfiled).toHaveAttribute("aria-expanded", "false");
+    expect(headingMark(/^Unfiled/)).toBe("diamond");
+
+    // Settled and snoozed threads are drawn in their sections only, as rows without a mark.
+    for (const key of ["local:thread-3", "local:thread-4", "local:thread-5"]) {
+      const rows = screen.container.querySelectorAll(`[data-sidebar-row="${key}"]`);
+      for (const row of rows) {
+        expect(`${key} ${row.getAttribute("data-sidebar-parent")}`).toMatch(/ shelf:/);
+        expect(row.querySelector("[data-testid=sidebar-row-state]")).toBeNull();
+      }
+    }
+  });
+
   it("lists a folder's settled threads only in the bottom Settled section", async () => {
     const { stack } = setup({
       threads: [
