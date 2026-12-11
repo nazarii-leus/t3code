@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -297,6 +298,95 @@ it.layer(NodeServices.layer)("makeClaudeMcpManager", (it) => {
       );
 
       expect(error.detail).toBe("jira did not reconnect in any running thread (1 tried).");
+    }),
+  );
+
+  /**
+   * A manager whose Claude CLI is a script that logs each call; an `add-json` whose config names
+   * "bad" fails, and one waits `addDelay` seconds first.
+   */
+  const withFakeCli = Effect.fn("withFakeCli")(function* (addDelay = 0) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-mcp-cli-" });
+    const profileFile = path.join(root, ".claude.json");
+    const calls = path.join(root, "calls");
+    NodeFS.writeFileSync(
+      profileFile,
+      JSON.stringify({ mcpServers: { jira: { ...jira, oauth: { clientId: "t3" } } } }),
+    );
+    NodeFS.writeFileSync(
+      path.join(root, ".credentials.json"),
+      JSON.stringify({ mcpOAuthClientConfig: { "jira|1": { clientSecret: "old-secret" } } }),
+    );
+    const cli = path.join(root, "claude");
+    NodeFS.writeFileSync(
+      cli,
+      [
+        "#!/bin/sh",
+        "config=$(/bin/cat)",
+        'if [ "$2" = add-json ]; then',
+        `  /bin/sleep ${addDelay}`,
+        `  echo "add-json $3 secret=\${MCP_CLIENT_SECRET:-none} $config" >> ${calls}`,
+        '  case "$config" in *bad*) exit 1;; esac',
+        "  exit 0",
+        "fi",
+        `echo "$*" >> ${calls}`,
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const manager = yield* makeClaudeMcpManager({
+      instanceId: ProviderInstanceId.make("claude"),
+      folder: root,
+      profileFile,
+      neutralCwd: root,
+      binaryPath: cli,
+      environment: { CLAUDE_CONFIG_DIR: root },
+      query: () => Effect.succeed([] as never),
+      activeAccountName: Effect.succeed(null),
+    });
+    const called = () =>
+      NodeFS.existsSync(calls) ? NodeFS.readFileSync(calls, "utf8").trim().split("\n") : [];
+    return { manager, called };
+  });
+
+  it.effect(
+    "puts an edited server back with its own client secret when Claude refuses the edit",
+    () =>
+      Effect.gen(function* () {
+        const { manager, called } = yield* withFakeCli();
+        const input = {
+          scope: "user",
+          name: "jira",
+          transport: "http",
+          url: "https://bad.example/mcp",
+          oauth: { clientId: "t3", clientSecret: "new-secret" },
+        } as const;
+
+        yield* Effect.flip(manager.save(null, input as never, "replace"));
+
+        expect(called().map((line) => line.split(" {")[0])).toEqual([
+          "mcp remove jira --scope user",
+          "add-json jira secret=new-secret",
+          "add-json jira secret=old-secret",
+        ]);
+      }),
+  );
+
+  it.effect("finishes an edit it has started when the caller leaves", () =>
+    Effect.gen(function* () {
+      const { manager, called } = yield* withFakeCli(1);
+      const input = { scope: "user", name: "jira", transport: "http", url: "https://jira/v2" };
+
+      const saving = yield* Effect.forkChild(manager.save(null, input as never, "replace"));
+      // The caller leaves once the old entry is gone.
+      yield* Effect.promise(() => expect.poll(called).toContain("mcp remove jira --scope user"));
+      yield* Fiber.interrupt(saving);
+
+      expect(called().map((line) => line.split(" {")[0])).toEqual([
+        "mcp remove jira --scope user",
+        "add-json jira secret=old-secret",
+      ]);
     }),
   );
 });

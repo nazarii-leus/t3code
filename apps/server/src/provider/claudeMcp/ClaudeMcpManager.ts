@@ -686,52 +686,56 @@ export const makeClaudeMcpManager = Effect.fn("ClaudeMcpManager.make")(function*
               "A hidden value changed place. Enter it again to save the server.",
             );
           }
-          // `claude mcp remove` deletes the stored client secret, so an edit passes it back.
+          // `claude mcp remove` deletes the stored client secret: an edit passes it back, and so
+          // does putting the old settings back.
           const keptSecret =
-            mode === "replace" && previous && !input.oauth?.clientSecret
-              ? yield* storedClientSecret(input.name)
-              : undefined;
-          if (mode === "replace" && previous) {
-            const removed = yield* runCli(
-              ["mcp", "remove", input.name, "--scope", input.scope],
-              cwd,
-            );
-            if (removed.code !== 0) {
-              return yield* failure(
-                "save",
-                `Claude couldn't save the server: ${lastLine(removed.output)}`,
-              );
-            }
-          }
-          const added = yield* addJson(
-            input.name,
-            input.scope,
-            cwd,
-            config,
-            input.oauth?.clientSecret || keptSecret,
-          );
-          if (added.code !== 0) {
-            if (mode === "replace" && previous) {
-              const restored = yield* addJson(
+            mode === "replace" && previous ? yield* storedClientSecret(input.name) : undefined;
+          // Once the old entry is removed, the new or the old one is added even if the caller leaves.
+          return yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (mode === "replace" && previous) {
+                const removed = yield* runCli(
+                  ["mcp", "remove", input.name, "--scope", input.scope],
+                  cwd,
+                );
+                if (removed.code !== 0) {
+                  return yield* failure(
+                    "save",
+                    `Claude couldn't save the server: ${lastLine(removed.output)}`,
+                  );
+                }
+              }
+              const added = yield* addJson(
                 input.name,
                 input.scope,
                 cwd,
-                previous.config,
-                keptSecret,
+                config,
+                input.oauth?.clientSecret || keptSecret,
               );
-              return yield* failure(
-                "save",
-                restored.code === 0
-                  ? `Claude couldn't save the server: ${lastLine(added.output)}. The old settings were kept.`
-                  : `Claude couldn't save the server: ${lastLine(added.output)}. Restoring the old settings failed too (${lastLine(restored.output)}); add the server again.`,
-              );
-            }
-            return yield* failure(
-              "save",
-              `Claude couldn't save the server: ${lastLine(added.output)}`,
-            );
-          }
-          return key;
+              if (added.code !== 0) {
+                if (mode === "replace" && previous) {
+                  const restored = yield* addJson(
+                    input.name,
+                    input.scope,
+                    cwd,
+                    previous.config,
+                    keptSecret,
+                  );
+                  return yield* failure(
+                    "save",
+                    restored.code === 0
+                      ? `Claude couldn't save the server: ${lastLine(added.output)}. The old settings were kept.`
+                      : `Claude couldn't save the server: ${lastLine(added.output)}. Restoring the old settings failed too (${lastLine(restored.output)}); add the server again.`,
+                  );
+                }
+                return yield* failure(
+                  "save",
+                  `Claude couldn't save the server: ${lastLine(added.output)}`,
+                );
+              }
+              return key;
+            }),
+          );
         }),
       )
       .pipe(
