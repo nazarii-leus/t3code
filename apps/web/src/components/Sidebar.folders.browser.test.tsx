@@ -2291,12 +2291,105 @@ describe("sidebar folders", () => {
     expect(headingMark(/^Unfiled/)).toBe("diamond");
 
     // Settled and snoozed threads are drawn in their sections only, as rows without a mark.
-    for (const key of ["local:thread-3", "local:thread-4", "local:thread-5"]) {
-      const rows = screen.container.querySelectorAll(`[data-sidebar-row="${key}"]`);
-      for (const row of rows) {
-        expect(`${key} ${row.getAttribute("data-sidebar-parent")}`).toMatch(/ shelf:/);
-        expect(row.querySelector("[data-testid=sidebar-row-state]")).toBeNull();
-      }
+    for (const section of ["settled", "snoozed"]) {
+      const shelf = screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="shelf:${section}"]`,
+      )!;
+      if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    }
+    for (const [key, section] of [
+      ["local:thread-3", "shelf:settled"],
+      ["local:thread-4", "shelf:settled"],
+      ["local:thread-5", "shelf:snoozed"],
+    ] as const) {
+      const rows = await vi.waitFor(() => {
+        const found = screen.container.querySelectorAll(`[data-sidebar-row="${key}"]`);
+        expect(found).toHaveLength(1);
+        return found;
+      });
+      expect(`${key} ${rows[0]!.getAttribute("data-sidebar-parent")}`).toBe(`${key} ${section}`);
+      expect(rows[0]!.querySelector("[data-testid=sidebar-row-state]")).toBeNull();
+    }
+  });
+
+  it("opens a pinned, a settled and a snoozed row's own menu from its ⋯", async () => {
+    const { stack, show } = setup({
+      threads: [
+        thread(1, "Pinned", { tags: ["in:Team"], pinned: true }),
+        thread(2, "Settled", { tags: ["in:Team"], settled: true }),
+        {
+          ...thread(3, "Snoozed", { tags: ["in:Team"] }),
+          snoozedUntil: "2099-01-01T08:00:00.000Z",
+          snoozedAt: "2026-11-20T08:00:00.000Z",
+        } as never,
+        thread(4, "Live", { tags: ["in:Team"] }),
+        // Settled together in a group, drawn as outline rows.
+        ...[5, 6].map(
+          (index) =>
+            ({
+              ...thread(index, `Grouped settled ${index}`, { tags: ["in:Team"], settled: true }),
+              group: { id: "g2", name: "Batch" },
+            }) as never,
+        ),
+      ],
+      layout: [],
+      routeThread: 4,
+    });
+    using _stack = stack;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          ENV,
+          {
+            scratchWorkspaceRoot: null,
+            environment: { capabilities: {} },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await using screen = await renderSidebar();
+    for (const section of ["settled", "snoozed"]) {
+      const shelf = await vi.waitFor(() => {
+        const found = screen.container.querySelector<HTMLElement>(
+          `[data-sidebar-row="shelf:${section}"]`,
+        );
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    }
+    for (const [index, own] of [
+      [1, "unpin"],
+      [2, "unsettle"],
+      [3, "unsnooze"],
+      [5, "unsettle"],
+    ] as const) {
+      const row = await vi.waitFor(() => {
+        const element = screen.container.querySelector<HTMLElement>(
+          `[data-sidebar-row="${ENV}:thread-${index}"]`,
+        );
+        expect(element).not.toBeNull();
+        return element!;
+      });
+      await userEvent.hover(row);
+      const menu = row.closest("li")!.querySelector<HTMLElement>('[aria-label="Thread actions"]');
+      expect(menu, `thread ${index} has ⋯`).not.toBeNull();
+      // On top under the pointer; the bottom sections lie below the test frame's clickable area.
+      const bounds = menu!.getBoundingClientRect();
+      expect(
+        document
+          .elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+          ?.closest("button"),
+      ).toBe(menu);
+      show.mockClear();
+      await act(() => menu!.click());
+      await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(show.mock.lastCall?.[0])).toContain(`"id":"${own}"`);
     }
   });
 

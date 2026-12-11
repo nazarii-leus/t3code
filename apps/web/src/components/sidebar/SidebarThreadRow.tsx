@@ -1616,9 +1616,28 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     </ThreadLinkBadge>
   ) : null;
-  // Beside Settle under the pointer, so a row's menu never needs a right-click.
+  // The row's menu under the pointer, so it never needs a right-click.
+  const rowMenuButton = (
+    <button
+      type="button"
+      data-row-menu
+      aria-label={gt`Thread actions`}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        const bounds = event.currentTarget.getBoundingClientRect();
+        onContextMenu(threadRef, { x: bounds.left, y: bounds.bottom }, contextMenuSourceOf(event));
+      }}
+      className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground"
+    >
+      <EllipsisIcon aria-hidden className="size-3.5" />
+    </button>
+  );
+  // Beside Settle, or beside Un-settle and Wake once folders keep Settle in the menu.
   const rowHoverActions =
-    variant !== "card" && variant !== "slim" && variantAction === "settle" ? (
+    variant !== "card" &&
+    (variantAction === "settle" ||
+      ((variant === "slim" || variant === "outline") && props.settleInMenu === true)) ? (
       <span
         className={cn(
           "pointer-events-none absolute inset-y-0 flex items-center opacity-0 transition-opacity group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
@@ -1628,24 +1647,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           wokeLabel && "group-any-hover/sidebar-row:static",
         )}
       >
-        <button
-          type="button"
-          data-row-menu
-          aria-label={gt`Thread actions`}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            const bounds = event.currentTarget.getBoundingClientRect();
-            onContextMenu(
-              threadRef,
-              { x: bounds.left, y: bounds.bottom },
-              contextMenuSourceOf(event),
-            );
-          }}
-          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground"
-        >
-          <EllipsisIcon aria-hidden className="size-3.5" />
-        </button>
+        {rowMenuButton}
       </span>
     ) : null;
   const terminalStatusIcon = (
@@ -2497,7 +2499,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                   ) : null}
                 </span>
-                {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
+                {props.settlementSupported ||
+                showSnoozeButton ||
+                hasUnsentDraft ||
+                props.settleInMenu ? (
                   <span
                     className={cn(
                       // Mouse clicks leave Settle focused; focus-within would pin controls over
@@ -2555,6 +2560,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         <CheckIcon className="size-3.5" />
                         <T>Settle</T>
                       </SharedTooltipTrigger>
+                    ) : null}
+                    {props.settleInMenu ? (
+                      <span className="flex items-center px-0.5">{rowMenuButton}</span>
                     ) : null}
                   </span>
                 ) : null}
