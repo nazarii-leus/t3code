@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
   resolveProjectProviderInstanceEnabled,
+  resolveProviderInstanceAlias,
   resolveThreadPlacement,
   sidebarFolderProject,
   threadFolderOf,
@@ -422,16 +423,17 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             }
           : (input.workspaceStrategy ?? parentCheckout);
-      const projectSettings =
-        replaying || project === undefined
+      const settings = replaying
+        ? undefined
+        : yield* ServerSettings.ServerSettingsService.pipe(
+            Effect.flatMap((service) => service.getSettings),
+            Effect.mapError(unavailable),
+          );
+      const resolvedProject =
+        settings === undefined || project === undefined
           ? undefined
-          : yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((settings) => settings.getSettings),
-              Effect.mapError(unavailable),
-              Effect.map(
-                (settings) => resolveProjectSettings(settings, projectId, project).settings,
-              ),
-            );
+          : resolveProjectSettings(settings, projectId, project);
+      const projectSettings = resolvedProject?.settings;
       // A caller outside a thread has nothing to inherit, so it starts with the
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
@@ -454,24 +456,27 @@ const launchesThread = McpToolAccess.startsThreads(
         );
       });
       let validatedModelSelection: ModelSelection | undefined;
-      if (!replaying && input.modelSelection !== undefined) {
+      if (settings !== undefined && input.modelSelection !== undefined) {
         const named = input.modelSelection;
         const { model } = named;
+        const namedInstanceId = named.instanceId ?? named.provider;
+        const storedCallerInstanceId = caller?.modelSelection.instanceId;
+        const callerInstanceId =
+          namedInstanceId === undefined && storedCallerInstanceId !== undefined
+            ? resolveProviderInstanceAlias(settings, storedCallerInstanceId)
+            : storedCallerInstanceId;
         const registry = yield* ProviderRegistry.ProviderRegistry;
+        const providers = yield* registry.getProviders;
         // The thread runs in this folder, whose own provider config can add models.
         const cwd =
           workspaceStrategy?.type === "existing_worktree"
             ? workspaceStrategy.worktreePath
             : project?.workspaceRoot;
-        // Only instances a launch in this project may use: the launch refuses the others.
-        const advertisedBy = Effect.fn("mcp.launchModelChoices")(function* (
-          providers: ReadonlyArray<ServerProvider>,
-        ) {
-          const settings = yield* ServerSettings.ServerSettingsService.pipe(
-            Effect.flatMap((service) => service.getSettings),
-            Effect.mapError(unavailable),
-          );
-          return OrchestrationMcp.withWorkspaceModels(providers, cwd)
+        // A model named alone runs on an instance known to offer it: the caller's, else the only
+        // one, else the project default model's. With none known, it is tried on the caller's or
+        // the project default model's, whose catalog validation then refreshes.
+        const instanceOfModel = Effect.gen(function* () {
+          const candidates = OrchestrationMcp.withWorkspaceModels(providers, cwd)
             .filter(
               (provider) =>
                 provider.enabled &&
@@ -479,14 +484,32 @@ const launchesThread = McpToolAccess.startsThreads(
                 OrchestrationMcp.advertisedModel(provider, model) !== undefined,
             )
             .map((provider) => provider.instanceId);
-        });
-        // A model named alone runs on an instance known to offer it: the caller's, else the only
-        // one, else the project default model's. With none known, it is tried on the caller's or
-        // the project default model's, whose catalog validation then refreshes.
-        const instanceOfModel = Effect.gen(function* () {
-          const candidates = yield* advertisedBy(yield* registry.getProviders);
-          const callerInstanceId = caller?.modelSelection.instanceId;
-          const projectInstanceId = projectSettings?.defaultModelSelection?.instanceId;
+          let projectModel = projectSettings?.defaultModelSelection;
+          const override = resolvedProject?.overrides.defaultModelSelection;
+          if (override != null) {
+            const instanceId = resolveProviderInstanceAlias(settings, override.instanceId);
+            if (instanceId !== override.instanceId) {
+              // Check the retired default against the current instance's project settings.
+              projectModel = resolveProjectSettings(
+                {
+                  ...settings,
+                  projectSettingsOverrides: {
+                    ...settings.projectSettingsOverrides,
+                    [projectId]: {
+                      ...settings.projectSettingsOverrides[projectId],
+                      defaultModelSelection: { ...override, instanceId },
+                    },
+                  },
+                },
+                projectId,
+                project,
+              ).settings.defaultModelSelection;
+            }
+          }
+          const projectInstanceId =
+            projectModel == null
+              ? undefined
+              : resolveProviderInstanceAlias(settings, projectModel.instanceId);
           const preferred = [
             callerInstanceId,
             candidates.length === 1 ? candidates[0] : undefined,
@@ -507,7 +530,7 @@ const launchesThread = McpToolAccess.startsThreads(
           }
           return instanceId;
         });
-        const instanceId = named.instanceId ?? named.provider ?? (yield* instanceOfModel);
+        const instanceId = namedInstanceId ?? (yield* instanceOfModel);
         const requestedSelection: ModelSelection = {
           instanceId,
           model,
@@ -524,10 +547,7 @@ const launchesThread = McpToolAccess.startsThreads(
             callerRuntimeMode: context.limits.runtimeMode,
             picked: requestedSelection.options,
             descriptors: providerOptionDescriptors(provider),
-            held:
-              caller?.modelSelection.instanceId === instanceId
-                ? caller.modelSelection.options
-                : undefined,
+            held: callerInstanceId === instanceId ? caller?.modelSelection.options : undefined,
           });
           if (provider === undefined) return requestedSelection;
           const optionCatalogModel = OrchestrationMcp.modelCatalogSwitchedByOptions(
@@ -548,7 +568,7 @@ const launchesThread = McpToolAccess.startsThreads(
             ? requestedSelection
             : { ...requestedSelection, options };
         });
-        const checked = validateSelection(yield* registry.getProviders);
+        const checked = validateSelection(providers);
         validatedModelSelection = yield* cwd === undefined
           ? checked
           : checked.pipe(

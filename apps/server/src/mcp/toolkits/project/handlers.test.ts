@@ -55,6 +55,7 @@ const clientLaunchHarness = (input: {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
+  readonly providerInstanceAliases?: Record<ProviderInstanceId, ProviderInstanceId>;
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly overrideScripts?: readonly ProjectScript[];
@@ -91,6 +92,9 @@ const clientLaunchHarness = (input: {
     }),
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.providerInstanceAliases === undefined
+        ? {}
+        : { providerInstanceAliases: input.providerInstanceAliases }),
       // Each instance the registry reports is one Settings configures.
       ...(input.providers === undefined
         ? {}
@@ -146,7 +150,7 @@ const clientLaunchHarness = (input: {
           : {
               threadId: input.callerThread.id,
               providerSessionId: "provider-session-caller",
-              providerInstanceId: input.callerThread.modelSelection.instanceId,
+              providerInstanceId: input.callerThread.providerInstanceId,
             },
       client:
         input.callerThread === undefined
@@ -906,6 +910,7 @@ const codexCaller = {
 const modelOnlyLauncher = (options: {
   readonly callerThread?: OrchestrationV2ThreadShell;
   readonly disabledInProject?: ReadonlyArray<ProviderInstanceId>;
+  readonly providerInstanceAliases?: Record<ProviderInstanceId, ProviderInstanceId>;
 }) =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
@@ -973,6 +978,47 @@ it.effect(
         "claudeAgent",
       ]);
     }),
+);
+
+it.effect(
+  "a model-only launch prefers the caller's effective instance over the project default",
+  () =>
+    Effect.gen(function* () {
+      const previousInstance = ProviderInstanceId.make("codex-old");
+      const fromThread = yield* modelOnlyLauncher({
+        callerThread: {
+          ...codexCaller,
+          modelSelection: { ...codexCaller.modelSelection, instanceId: previousInstance },
+        },
+        providerInstanceAliases: { [previousInstance]: ProviderInstanceId.make("codex") },
+      });
+      fromThread.projectDefaults.model = {
+        instanceId: ProviderInstanceId.make("codexWork"),
+        model: "gpt-5.5",
+      };
+
+      expect(yield* fromThread.launch("gpt-5.5")).toMatchObject({
+        modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+      });
+      expect(yield* fromThread.launch("gpt-9")).toMatchObject({
+        code: "model_unavailable",
+        message: expect.stringContaining("provider codex."),
+      });
+    }),
+);
+
+it.effect("a model-only launch can use the project default's effective instance", () =>
+  Effect.gen(function* () {
+    const previousInstance = ProviderInstanceId.make("codex-old");
+    const client = yield* modelOnlyLauncher({
+      providerInstanceAliases: { [previousInstance]: ProviderInstanceId.make("codexWork") },
+    });
+    client.projectDefaults.model = { instanceId: previousInstance, model: "gpt-5.5" };
+
+    expect(yield* client.launch("gpt-5.5")).toMatchObject({
+      modelSelection: { instanceId: "codexWork", model: "gpt-5.5" },
+    });
+  }),
 );
 
 it.effect("a launch that names only another provider's model runs on the one that offers it", () =>
