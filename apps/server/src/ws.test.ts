@@ -522,95 +522,126 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect("shell resume re-sends a subagent's row that shares the cursor's sequence", () =>
-  Effect.gen(function* () {
-    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const now = DateTime.makeUnsafe("2026-10-27T00:00:00.000Z");
-    const parentId = ThreadId.make("thread:resume-parent");
-    const childId = ThreadId.make("thread:resume-child");
-    const driver = ProviderDriverKind.make("claudeAgent");
-    const providerInstanceId = ProviderInstanceId.make("claudeAgent");
-    const [taskUpdate] = yield* store.appendAgentEvents({
-      events: [
-        {
-          id: EventId.make("event:resume-parent:task"),
-          type: "subagent.updated",
-          threadId: parentId,
-          occurredAt: now,
-          payload: {
-            id: NodeId.make("node:resume-parent:task"),
+it.effect.each([
+  { name: "legacy replay", afterTask: false, acceptShellDeltas: false },
+  { name: "cold resume", afterTask: true, acceptShellDeltas: true },
+])(
+  "shell refreshes both rows after a native task update on $name",
+  ({ afterTask, acceptShellDeltas }) =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const now = DateTime.makeUnsafe("2026-10-27T00:00:00.000Z");
+      const parentId = ThreadId.make("thread:resume-parent");
+      const childId = ThreadId.make("thread:resume-child");
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+      const [taskUpdate] = yield* store.appendAgentEvents({
+        events: [
+          {
+            id: EventId.make("event:resume-parent:task"),
+            type: "subagent.updated",
             threadId: parentId,
-            runId: null,
-            parentNodeId: NodeId.make("node:resume-parent:root"),
-            origin: "provider_native",
-            createdBy: "agent",
-            driver,
-            providerInstanceId,
-            providerThreadId: null,
-            childThreadId: childId,
-            nativeTaskRef: { driver, nativeId: "resume-child", strength: "strong" },
-            prompt: "Do the work",
-            title: "Work",
-            model: null,
-            status: "completed",
-            result: "done",
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
+            occurredAt: now,
+            payload: {
+              id: NodeId.make("node:resume-parent:task"),
+              threadId: parentId,
+              runId: null,
+              parentNodeId: NodeId.make("node:resume-parent:root"),
+              origin: "provider_native",
+              createdBy: "agent",
+              driver,
+              providerInstanceId,
+              providerThreadId: null,
+              childThreadId: childId,
+              nativeTaskRef: { driver, nativeId: "resume-child", strength: "strong" },
+              prompt: "Do the work",
+              title: "Work",
+              model: null,
+              status: "completed",
+              result: "done",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
           },
-        },
-      ],
-    });
-    const shell = (id: string) =>
-      ({ id: ThreadId.make(id), archivedAt: null }) as unknown as OrchestrationV2ThreadShell;
-    // A client that applied the parent's row at this sequence, and lost the connection before
-    // the child's, resumes from it.
-    const items = yield* subscribeOrchestrationV2Shell({
-      afterSequence: taskUpdate!.sequence,
-      requestCompletionMarker: true,
-    }).pipe(
-      Effect.flatMap((stream) =>
-        stream.pipe(
-          Stream.takeUntil((item) => item.kind === "synchronized"),
-          Stream.runCollect,
-        ),
-      ),
-      Effect.provideService(ThreadManagement.ThreadManagementService, {
-        listActiveSubagentThreadIds: () => Effect.succeed([]),
-        getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
-          Effect.succeed({
-            schemaVersion: 1,
-            snapshotSequence: taskUpdate!.sequence,
-            threads: (options?.threadIds ?? []).map(shell),
-            archivedThreads: [],
-          }),
-        getThreadShell: (threadId: string) => Effect.succeed(shell(threadId)),
-      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
-      Effect.provideService(ProjectStore.ProjectStoreV2, {
-        listShells: () => Effect.succeed([]),
-      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
-      Effect.provideService(ProjectService.ProjectService, {
-        getShell: () => Effect.succeedNone,
-      } as unknown as ProjectService.ProjectService["Service"]),
-      Effect.provideServiceEffect(
-        ProjectEnrichment.ProjectEnrichmentService,
-        PubSub.unbounded().pipe(
-          Effect.map(
-            (changes) =>
-              ({
-                subscribeChanges: PubSub.subscribe(changes),
-              }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+        ],
+      });
+      const shell = (id: string) =>
+        ({
+          id: ThreadId.make(id),
+          archivedAt: null,
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: id === childId ? parentId : null,
+            relationshipToParent: id === childId ? "subagent" : null,
+          },
+        }) as unknown as OrchestrationV2ThreadShell;
+      // A client that applied the parent's row at this sequence, and lost the connection before
+      // the child's, resumes from it.
+      const items = yield* subscribeOrchestrationV2Shell({
+        afterSequence: taskUpdate!.sequence - (afterTask ? 0 : 1),
+        acceptShellDeltas,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap((stream) =>
+          stream.pipe(
+            Stream.takeUntil((item) => item.kind === "synchronized"),
+            Stream.runCollect,
           ),
         ),
-      ),
-    );
-    assert.deepEqual(
-      Array.from(items).flatMap((item) =>
-        item.kind === "thread.updated" ? [[item.sequence, item.thread.id]] : [],
-      ),
-      [[taskUpdate!.sequence, childId]],
-    );
-  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          listActiveShellIndex: () => Effect.succeed([]),
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
+          readShellSnapshot: () =>
+            Effect.succeed(
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: taskUpdate!.sequence,
+                threads: [shell(parentId), shell(childId)],
+                archivedThreads: [],
+              }),
+            ),
+          getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: taskUpdate!.sequence,
+              threads: (options?.threadIds ?? []).map(shell),
+              archivedThreads: [],
+            }),
+          getThreadShell: (threadId: string) => Effect.succeed(shell(threadId)),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(ProjectStore.ProjectStoreV2, {
+          listShells: () => Effect.succeed([]),
+        } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+        Effect.provideService(ProjectService.ProjectService, {
+          getShell: () => Effect.succeedNone,
+        } as unknown as ProjectService.ProjectService["Service"]),
+        Effect.provideServiceEffect(
+          ProjectEnrichment.ProjectEnrichmentService,
+          PubSub.unbounded().pipe(
+            Effect.map(
+              (changes) =>
+                ({
+                  subscribeChanges: PubSub.subscribe(changes),
+                }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+            ),
+          ),
+        ),
+      );
+      assert.deepEqual(
+        Array.from(items).flatMap((item) =>
+          item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined
+            ? [
+                [
+                  item.snapshot.snapshotSequence,
+                  ...item.snapshot.threads.map((thread) => thread.id),
+                ],
+              ]
+            : [],
+        ),
+        [[taskUpdate!.sequence, parentId, childId]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 it.effect("shell groups read distinct threads once and keep each event's own sequence", () =>

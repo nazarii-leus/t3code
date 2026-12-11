@@ -1756,6 +1756,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       events: ReadonlyArray<ShellApplicationEvent>,
     ) {
       const coalesced = coalesceShellApplicationEvents(events);
+      if (coalesced.some((event, index) => event.sequence === coalesced[index - 1]?.sequence)) {
+        return [
+          {
+            kind: "cursor" as const,
+            sequence: coalesced.at(-1)!.sequence,
+            refreshShell: true as const,
+          },
+        ];
+      }
       const threadIds = coalesced.flatMap((stored) =>
         "aggregateKind" in stored ? [] : [stored.event.threadId],
       );
@@ -1792,10 +1801,12 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       );
     });
 
-    const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>
+    const toShellStream = <E, R>(
+      stream: Stream.Stream<ReadonlyArray<ShellApplicationEvent>, E, R>,
+    ) =>
       stream.pipe(
         Stream.groupedWithin(SHELL_EVENT_BATCH_SIZE, Duration.millis(50)),
-        Stream.mapEffect((events) => projectShellItems(Array.from(events))),
+        Stream.mapEffect((events) => projectShellItems(events.flat())),
         Stream.flatMap(Stream.fromIterable),
       );
 
@@ -1811,10 +1822,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               }),
               filter: filterSubagentTranscript,
             })
-            .pipe(
-              Stream.map(({ events }) => events),
-              Stream.flattenIterable,
-            ),
+            .pipe(Stream.map(({ events }) => events)),
         ),
       );
 
@@ -1882,18 +1890,22 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const completionThenLive = (
       afterSequence: number,
       replayed?: ReadonlyArray<ShellApplicationEvent>,
-      resent: ReadonlyArray<ShellApplicationEvent> = [],
     ) => {
       // A verified replay advances the cursor even when every event was filtered out.
       const marker = completionMarker(replayed === undefined ? undefined : afterSequence);
       const live = liveFrom(afterSequence);
-      const items = [...resent, ...(replayed ?? [])];
-      if (items.length === 0) return Stream.concat(marker, live);
+      if (replayed === undefined || replayed.length === 0) return Stream.concat(marker, live);
 
+      const groups: Array<Array<ShellApplicationEvent>> = [];
+      for (const event of replayed) {
+        const previous = groups.at(-1);
+        if (previous?.[0]?.sequence === event.sequence) previous.push(event);
+        else groups.push([event]);
+      }
       // Batch only the finite replay and its marker. Waiting for a live event would stall sync.
-      const initial = Stream.concat(toShellStream(Stream.fromIterable(items)), marker);
+      const initial = Stream.concat(toShellStream(Stream.fromIterable(groups)), marker);
       return Stream.concat(
-        input.requestCompletionMarker === true && items.length <= SHELL_EVENT_BATCH_SIZE
+        input.requestCompletionMarker === true && replayed.length <= SHELL_EVENT_BATCH_SIZE
           ? Stream.rechunk(initial, SHELL_EVENT_BATCH_SIZE + 1)
           : initial,
         live,
@@ -1939,6 +1951,26 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         return yield* fromSnapshot;
       }
 
+      // Older streams could send two rows at one cursor. A client resuming from that cursor may
+      // have cached only the first row; an authoritative snapshot repairs both together.
+      if (
+        input.afterSequence > (yield* applicationEvents.prunedThroughSequence) &&
+        (yield* applicationEvents
+          .readApplicationEvents({
+            afterSequence: input.afterSequence - 1,
+            throughSequence: input.afterSequence,
+            skipUnknownEventTypes: true,
+          })
+          .pipe(Stream.runCollect)).some((stored) => toShellApplicationEvents(stored).length > 1)
+      ) {
+        const loaded = yield* loadSnapshot();
+        return composeShellStreamWithEnrichment({
+          initial: initialSnapshotItems(loaded),
+          tail: completionThenLive(loaded.snapshot.snapshotSequence),
+          enrichment: enrichmentRefreshes,
+        });
+      }
+
       const highWater = resume.throughSequence;
       const projectMetadata = yield* Effect.forkChild(loadProjectMetadataSnapshot(highWater), {
         startImmediately: true,
@@ -1967,20 +1999,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           replayed = events.flatMap(toShellApplicationEvents);
         }
       }
-      // One event can change two threads' rows at one sequence, a subagent's task record and its
-      // thread; a client cut off between the two resumes at that sequence, so the second is re-sent.
-      const resent =
-        input.afterSequence > (yield* applicationEvents.prunedThroughSequence)
-          ? (yield* applicationEvents
-              .readApplicationEvents({
-                afterSequence: input.afterSequence - 1,
-                throughSequence: input.afterSequence,
-                skipUnknownEventTypes: true,
-              })
-              .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect)).flatMap((stored) =>
-              toShellApplicationEvents(stored).slice(1),
-            )
-          : [];
       const loaded = yield* Fiber.join(projectMetadata);
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems({
@@ -1991,7 +2009,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             knownProjectIdentities: input.knownProjectIdentities,
           }),
         }),
-        tail: completionThenLive(highWater, replayed, resent),
+        tail: completionThenLive(highWater, replayed),
         enrichment: enrichmentRefreshes,
       });
     }).pipe(
@@ -2004,21 +2022,18 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       ),
     );
 
-    // Trimmed snapshots leave out chains that a child waking later needs again.
-    const guarded =
-      input.omitIdleSubagents === true || input.omitOlderSettled === true
-        ? stream.pipe(
-            guardShellChains(
-              loadSnapshot().pipe(
-                Effect.map((loaded) => loaded.snapshot),
-                Effect.provideService(
-                  ProjectEnrichmentService.ProjectEnrichmentService,
-                  projectEnrichment,
-                ),
-              ),
-            ),
-          )
-        : stream;
+    const guarded = stream.pipe(
+      guardShellChains(
+        loadSnapshot().pipe(
+          Effect.map((loaded) => loaded.snapshot),
+          Effect.provideService(
+            ProjectEnrichmentService.ProjectEnrichmentService,
+            projectEnrichment,
+          ),
+        ),
+        input.omitIdleSubagents === true || input.omitOlderSettled === true,
+      ),
+    );
     const deduped = (
       input.acceptShellDeltas === true ? guarded : skipUnchangedThreadShells(guarded)
     ).pipe(dedupeShellEnrichment);

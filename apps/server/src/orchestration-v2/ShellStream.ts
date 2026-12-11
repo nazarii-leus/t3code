@@ -162,8 +162,8 @@ export function resumeIdentityRoots(input: {
 }
 
 /** Snapshots, synchronization, and enrichment markers must bypass full-state coalescing. */
-export const bufferShellLiveStream = <E, R>(
-  source: Stream.Stream<ShellDelta, E, R>,
+export const bufferShellLiveStream = <A extends ShellDelta, E, R>(
+  source: Stream.Stream<A, E, R>,
   limits?: { readonly maxItems?: number; readonly maxSerializedBytes?: number },
 ) =>
   bufferLatestLiveStream(
@@ -1304,7 +1304,7 @@ function holdSnapshot(state: ShellChainState, snapshot: OrchestrationV2ShellSnap
  * parent after its child. A resumed stream knows only rows it sent, and trusts the root.
  */
 export const guardShellChains =
-  <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>) =>
+  <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>, checkChains = true) =>
   <E, R>(stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>) =>
     stream.pipe(
       Stream.mapAccumArrayEffect(
@@ -1326,6 +1326,18 @@ export const guardShellChains =
                 continue;
               }
               if ("sequence" in item && item.sequence <= state.coveredThrough) continue;
+              // A single event changed multiple rows. A snapshot commits them at one cursor,
+              // including on clients that apply and persist each frame independently.
+              if (item.kind === "cursor" && "refreshShell" in item) {
+                const snapshot = yield* loadSnapshot;
+                holdSnapshot(state, snapshot);
+                sent.push({ kind: "snapshot", snapshot });
+                continue;
+              }
+              if (!checkChains) {
+                sent.push(item);
+                continue;
+              }
               if (item.kind === "thread.removed") state.held.delete(item.threadId);
               if (item.kind === "thread.updated") {
                 const thread = item.thread;
