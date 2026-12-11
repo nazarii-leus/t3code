@@ -1,5 +1,3 @@
-import * as NodeCrypto from "node:crypto";
-
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
@@ -10,6 +8,7 @@ import {
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
@@ -10648,16 +10647,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const familyTaskState = sql`NULLIF((
       SELECT json_group_array(json_array(
-        task.subagent_id, task.origin, task.child_thread_id, task.status,
-        task.completion_delivery_state, task.started_at, task.completed_at, task.updated_at,
-        CASE WHEN task.child_thread_id IS NULL AND json_valid(task.payload_json)
-          THEN json_extract(task.payload_json, '$.title') END,
-        CASE WHEN task.child_thread_id IS NULL AND json_valid(task.payload_json)
-          THEN json_extract(task.payload_json, '$.remoteChild') END
-      ) ORDER BY task.subagent_id)
-      FROM orchestration_v2_projection_subagents task
-      LEFT JOIN orchestration_v2_projection_runs owner ON owner.run_id = task.run_id
-      WHERE task.thread_id = t.thread_id AND owner.status IS NOT 'rolled_back'
+        family_task.subagent_id, family_task.origin, family_task.child_thread_id, family_task.status,
+        family_task.completion_delivery_state, family_task.started_at, family_task.completed_at, family_task.updated_at,
+        CASE WHEN family_task.child_thread_id IS NULL AND json_valid(family_task.payload_json)
+          THEN json_extract(family_task.payload_json, '$.title') END,
+        CASE WHEN family_task.child_thread_id IS NULL AND json_valid(family_task.payload_json)
+          THEN json_extract(family_task.payload_json, '$.remoteChild') END
+      ) ORDER BY family_task.subagent_id)
+      FROM orchestration_v2_projection_subagents family_task
+      LEFT JOIN orchestration_v2_projection_runs owner ON owner.run_id = family_task.run_id
+      WHERE family_task.thread_id = t.thread_id AND owner.status IS NOT 'rolled_back'
     ), '[]')`;
 
     const selectShellThreadRows = (
@@ -11666,7 +11665,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           familyTaskRevision:
             row.family_task_state === null
               ? null
-              : NodeCrypto.createHash("sha256").update(row.family_task_state).digest("base64url"),
+              : Base64Url.encode(
+                  yield* digests.digest(Digest.sha256, textEncoder.encode(row.family_task_state)),
+                ),
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],

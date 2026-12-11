@@ -2700,14 +2700,15 @@ it.effect("reads a thread's family of every kind, nested and archived on request
       Stream.runCollect,
     );
     assert.lengthOf(wire, 2, "a task-only family change must reach the owner's shell subscriber");
-    assert.isString(afterLinked.familyTaskRevision);
-    assert.notEqual(afterLinked.familyTaskRevision, beforeLinked.familyTaskRevision);
+    const familyTaskRevision = afterLinked.familyTaskRevision;
+    if (familyTaskRevision === undefined) throw new Error("Missing family task revision");
+    assert.notEqual(familyTaskRevision, beforeLinked.familyTaskRevision);
     assert.deepEqual(wire[1], {
       kind: "thread.patched",
       sequence: 2,
       location: "active",
       threadId: parentId,
-      patch: { familyTaskRevision: afterLinked.familyTaskRevision },
+      patch: { familyTaskRevision },
     });
     const wireCodec = Schema.toCodecJson(OrchestrationV2ShellStreamItem);
     const encodedPatch = yield* Schema.encodeEffect(wireCodec)(wire[1]!);
