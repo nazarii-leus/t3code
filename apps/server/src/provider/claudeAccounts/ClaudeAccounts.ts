@@ -686,7 +686,6 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
   const nameOf = (current: StoreIndex, id: string | undefined) =>
     current.accounts.find((entry) => entry.id === id)?.name ?? null;
 
-  /** Runs the switch; the caller holds `switchLock`. A caller that leaves early clears the flags. */
   const storedProfile = (id: string) => path.join(store.accountDir(id), ".claude.json");
   const profileAccountId = (profile: Record<string, unknown>) => {
     const account = asRecord(profile.oauthAccount);
@@ -704,7 +703,9 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     toId: string,
   ) {
     const incoming = yield* readJsonFile(storedProfile(toId));
-    if (profileAccountId(incoming) !== toId) return;
+    if (profileAccountId(incoming) !== toId) {
+      return yield* failure("switch", "No saved profile names this account.");
+    }
     const folderProfile = yield* readJsonFile(options.profileFile);
     if (fromId && profileAccountId(folderProfile) === fromId) {
       const kept = yield* readJsonFile(storedProfile(fromId));
@@ -713,23 +714,28 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
         oauthAccount: folderProfile.oauthAccount,
       });
     }
+    const pending = `${options.profileFile}.t3-${process.pid}`;
     for (let attempt = 0; attempt < 3; attempt++) {
       const original = yield* fileSystem.readFileString(options.profileFile);
-      const profile = asRecord(yield* decodeJson(original));
-      const pending = `${options.profileFile}.t3-${process.pid}`;
-      yield* fileSystem.writeFileString(
-        pending,
-        yield* encodeProfile({ ...profile, oauthAccount: incoming.oauthAccount }),
-        { mode: 0o600 },
-      );
-      if ((yield* fileSystem.readFileString(options.profileFile)) === original) {
-        return yield* fileSystem.rename(pending, options.profileFile);
-      }
-      yield* fileSystem.remove(pending, { force: true });
+      // A profile Claude is half way through writing is read again.
+      const decoded = yield* decodeJson(original).pipe(Effect.option);
+      if (decoded._tag === "None") continue;
+      const replaced = yield* Effect.gen(function* () {
+        yield* fileSystem.writeFileString(
+          pending,
+          yield* encodeProfile({ ...asRecord(decoded.value), oauthAccount: incoming.oauthAccount }),
+          { mode: 0o600 },
+        );
+        if ((yield* fileSystem.readFileString(options.profileFile)) !== original) return false;
+        yield* fileSystem.rename(pending, options.profileFile);
+        return true;
+      }).pipe(Effect.ensuring(fileSystem.remove(pending, { force: true }).pipe(Effect.ignore)));
+      if (replaced) return;
     }
     return yield* failure("switch", "Claude kept writing its profile.");
   });
 
+  /** Runs the switch; the caller holds `switchLock`. A caller that leaves early clears the flags. */
   const switchNow = (
     targetId: string,
     reason: ProviderAccountSwitchEntry["reason"],
@@ -783,7 +789,10 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
         yield* moveProfile(fromLogin?.accountId ?? null, targetId).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Claude's profile still describes the previous account.", {
+              instanceId: options.instanceId,
+              fromId: fromLogin?.accountId ?? null,
               targetId,
+              file: options.profileFile,
               cause,
             }),
           ),
@@ -838,7 +847,13 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     if (account.active) return snapshot;
     if (account.state === "signed-out")
       return yield* failure("use", "Sign in to this account first.");
-    yield* switchLock.withPermits(1)(switchNow(accountId, "manual", null, initiator));
+    yield* switchLock.withPermits(1)(
+      Effect.gen(function* () {
+        // Another request may have switched to it while this one waited.
+        if ((yield* activeLogin)?.accountId === accountId) return;
+        yield* switchNow(accountId, "manual", null, initiator);
+      }),
+    );
     return yield* render();
   });
 
@@ -1077,8 +1092,9 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     yield* store
       .storeLogin(credentials)
       .pipe(Effect.mapError((error) => failure("signIn", error.detail)));
-    if (wasActive !== undefined && wasActive !== login.accountId) {
-      // A stored login keeps its profile beside it, so its row has an email and organization.
+    // A login keeps its profile beside it, so its row has an email and organization, and a switch to
+    // it can point Claude's profile at it.
+    {
       const profileFile = path.join(scratchDir, ".claude.json");
       const profile = yield* readJsonFile(profileFile).pipe(
         Effect.tapError((cause) =>
@@ -1108,6 +1124,17 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     if (wasActive === undefined) {
       // The folder was empty, so this sign-in is now the active account.
       yield* Ref.set(lastActive, login.accountId);
+    }
+    if (wasActive === undefined || wasActive === login.accountId) {
+      yield* moveProfile(null, login.accountId).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Claude's profile still describes another account.", {
+            accountId: login.accountId,
+            file: options.profileFile,
+            cause,
+          }),
+        ),
+      );
     }
     const pending = expectedId?.startsWith("pending:")
       ? before.accounts.find((entry) => entry.id === expectedId)
@@ -1190,14 +1217,33 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
   yield* Ref.set(lastActive, startLogin?.accountId ?? null);
   // A switch by an older version left Claude's profile describing the account that left.
   const startProfile = yield* readJsonFile(options.profileFile).pipe(
+    Effect.tapError((cause) =>
+      Effect.logWarning("Could not read Claude's profile at start.", {
+        file: options.profileFile,
+        cause,
+      }),
+    ),
     Effect.orElseSucceed(() => ({})),
   );
   if (startLogin && profileAccountId(startProfile) !== startLogin.accountId) {
     yield* moveProfile(null, startLogin.accountId).pipe(
       // What Claude reported for the active account came from the other account's profile.
-      Effect.andThen(Effect.forkScoped(options.refreshActive.pipe(Effect.ignore))),
+      Effect.andThen(
+        Effect.forkScoped(
+          options.refreshActive.pipe(
+            Effect.tapCause((cause) =>
+              Effect.logWarning("Could not read the active Claude account again.", { cause }),
+            ),
+            Effect.ignore,
+          ),
+        ),
+      ),
       Effect.catch((cause) =>
-        Effect.logWarning("Claude's profile still describes another account.", { cause }),
+        Effect.logWarning("Claude's profile still describes another account.", {
+          accountId: startLogin.accountId,
+          file: options.profileFile,
+          cause,
+        }),
       ),
     );
   }

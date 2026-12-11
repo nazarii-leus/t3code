@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId, type ProviderAccount, type ServerProvider } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -213,6 +214,7 @@ const service = Effect.fn("service")(function* (
     accounts,
     probed,
     folderToken,
+    root,
     writeFile: (file: string, value: unknown) => write(path.join(root, file), value),
     readProfile: fileSystem
       .readFileString(path.join(root, ".claude.json"))
@@ -696,10 +698,41 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
       }),
     );
 
+    it.effect("two requests to use the same account both finish, with one switch", () =>
+      Effect.gen(function* () {
+        const t = yield* service();
+        const user = { clientId: null, kind: "web" as const };
+        yield* Effect.all(
+          [t.accounts.use("acct-b.org", user), t.accounts.use("acct-b.org", user)],
+          {
+            concurrency: "unbounded",
+          },
+        );
+        const snapshot = yield* t.accounts.snapshot;
+        expect(snapshot.accounts.find((account) => account.active)?.id).toBe("acct-b.org");
+        expect(snapshot.history.filter((entry) => entry.toId === "acct-b.org")).toHaveLength(1);
+      }),
+    );
+
+    it.effect("a sign-in of the active account points Claude's profile at it", () =>
+      Effect.gen(function* () {
+        const oauthAccount = (accountUuid: string) => ({
+          accountUuid,
+          organizationUuid: "org",
+          emailAddress: `${accountUuid}@example.com`,
+        });
+        const t = yield* service({ ".claude.json": { oauthAccount: oauthAccount("acct-b") } });
+        yield* t.writeFile("scratch/.credentials.json", login("acct-a", "org", "rt-a2"));
+        yield* t.writeFile("scratch/.claude.json", { oauthAccount: oauthAccount("acct-a") });
+        yield* t.accounts.adoptSignIn(`${t.root}/scratch`, "acct-a.org");
+        expect((yield* t.readProfile).oauthAccount).toEqual(oauthAccount("acct-a"));
+      }),
+    );
+
     it.effect("at start, points a profile left on another account at the signed-in one", () =>
       Effect.gen(function* () {
         const oauthAccount = (accountUuid: string) => ({ accountUuid, organizationUuid: "org" });
-        let rereads = 0;
+        const reread = yield* Deferred.make<void>();
         const t = yield* service(
           {
             // An earlier version switched to A and left the profile on B.
@@ -708,15 +741,14 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           },
           undefined,
           undefined,
-          Effect.sync(() => void rereads++),
+          Deferred.succeed(reread, undefined).pipe(Effect.asVoid),
         );
         expect(yield* t.readProfile).toEqual({
           oauthAccount: oauthAccount("acct-a"),
           numStartups: 7,
         });
         // Claude's reading of the active account came from B's profile: it is taken again.
-        yield* Effect.yieldNow;
-        expect(rereads).toBe(1);
+        yield* Deferred.await(reread);
       }),
     );
 
