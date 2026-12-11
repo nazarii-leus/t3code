@@ -6,6 +6,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -76,6 +77,25 @@ describe("V2 client presentation", () => {
     expect(shell.latestRun?.status).toBe("completed");
     expect(shell.runtime).toMatchObject({ status: expected, activeRunId: null });
     expect(shell.pendingBackgroundTasks).toEqual(pendingBackgroundTasks);
+  });
+
+  it("presents a run-less provider subagent's task state without a run of its own", () => {
+    const shell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      creationSource: "provider",
+      lineage: {
+        ...v2ThreadShell.lineage,
+        parentThreadId: ThreadId.make("thread-parent"),
+        relationshipToParent: "subagent",
+      },
+      latestRunId: null,
+      activeRunId: null,
+      status: "running",
+      pendingBackgroundTasks: [],
+    });
+
+    expect(shell.latestRun).toBeNull();
+    expect(shell.runtime).toMatchObject({ status: "running", activeRunId: null });
   });
 
   it("keeps a failed latest run failed while background tasks are still pending", () => {

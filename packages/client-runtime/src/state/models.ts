@@ -20,6 +20,7 @@ import type {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -299,7 +300,9 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     thread.status !== "failed";
-  if (thread.latestRunId === null && !parkAtIdle) {
+  // A provider subagent has no run of its own; its task record gives its status.
+  const runlessTask = isProviderNativeSubagentThread(thread) && thread.status !== "idle";
+  if (thread.latestRunId === null && !parkAtIdle && !runlessTask) {
     return null;
   }
   const status = parkAtIdle ? "idle" : (thread.activityRunStatus ?? thread.status);
