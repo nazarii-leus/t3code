@@ -12600,13 +12600,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 String(left.entry.threadId ?? left.entry.taskId),
               ),
           );
-          membersOf.set(parentId, members);
-          for (const member of members) {
-            const id = member.entry.threadId;
-            if (member.entry.kind === "linked_task" || id === null || seen.has(id)) continue;
-            seen.add(id);
-            next.push(id);
-          }
+          // A thread already placed, by a cycle of parent tags or a second edge, is listed once.
+          membersOf.set(
+            parentId,
+            members.filter((member) => {
+              const id = member.entry.threadId;
+              if (member.entry.kind === "linked_task" || id === null) return true;
+              if (seen.has(id)) return false;
+              seen.add(id);
+              next.push(id);
+              return true;
+            }),
+          );
         }
         level = next;
       }

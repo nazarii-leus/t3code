@@ -2727,6 +2727,35 @@ it.effect("reads a thread's family of every kind, nested and archived on request
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("reads a cyclic tag family once", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const first = ThreadId.make("thread:family-cycle:first");
+    const second = ThreadId.make("thread:family-cycle:second");
+    for (const [threadId, parent] of [
+      [first, second],
+      [second, first],
+    ] as const) {
+      const created = recordsThreadCreated(threadId) as {
+        readonly payload: Record<string, unknown>;
+      };
+      yield* store.apply({
+        ...created,
+        payload: { ...created.payload, tags: [`parent:${parent}`] },
+      } as never);
+    }
+    const family = yield* store.getThreadChildren({
+      threadId: first,
+      depth: 3,
+      includeArchived: false,
+    });
+    assert.deepEqual(
+      family.map((entry) => [entry.threadId, entry.depth, entry.children]),
+      [[second, 1, 0]],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a run-less provider subagent's shell takes its state from its owning task", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
