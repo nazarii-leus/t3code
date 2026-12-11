@@ -17,6 +17,7 @@ import {
   isLiveSubagentShell,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
+  threadDrawnParentOf,
   OrchestrationV2ThreadShell as ThreadShellSchema,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
@@ -322,6 +323,25 @@ function subagentChainIds<Row extends Pick<OrchestrationV2ThreadShell, "id" | "l
   return kept;
 }
 
+/** Every thread above these rows that clients draw them under: a fork's or a child session's. */
+function drawnParentIds<
+  Row extends Pick<OrchestrationV2ThreadShell, "id" | "lineage"> & {
+    readonly tags?: ReadonlyArray<string> | undefined;
+  },
+>(rows: Iterable<Row>, byId: ReadonlyMap<string, Row>): Set<string> {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    let parentId = threadDrawnParentOf(row);
+    for (let hop = 0; parentId !== null && hop < 16 && !ids.has(parentId); hop += 1) {
+      const parent = byId.get(parentId);
+      if (parent === undefined) break;
+      ids.add(parentId);
+      parentId = threadDrawnParentOf(parent);
+    }
+  }
+  return ids;
+}
+
 function hiddenChildAncestorIds(
   threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "lineage">>,
 ) {
@@ -400,16 +420,20 @@ function omitOlderSettledShellsWith(
   const ancestorIds = hiddenChildAncestorIds(
     input.threads.filter((thread) => !followsParent(thread)),
   );
-  const listed = input.threads.filter(
-    (thread) =>
-      !isOlderSettledThreadShell(thread, beforeMs) ||
-      thread.pinnedAt != null ||
-      (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
-      isLiveSubagentShell(thread) ||
-      ancestorIds.has(thread.id) ||
-      facts.nestedSubagentAncestorIds.has(thread.id) ||
-      facts.remoteTaskParentIds.has(thread.id),
+  const kept = (thread: OrchestrationV2ThreadShell) =>
+    !isOlderSettledThreadShell(thread, beforeMs) ||
+    thread.pinnedAt != null ||
+    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
+    isLiveSubagentShell(thread) ||
+    ancestorIds.has(thread.id) ||
+    facts.nestedSubagentAncestorIds.has(thread.id) ||
+    facts.remoteTaskParentIds.has(thread.id);
+  // A kept fork or child session keeps the threads it is drawn under, so it stays in their folder.
+  const parentIds = drawnParentIds(
+    input.threads.filter((thread) => kept(thread) && !followsParent(thread)),
+    byId,
   );
+  const listed = input.threads.filter((thread) => kept(thread) || parentIds.has(thread.id));
   const listedIds = new Set<string>(listed.map((thread) => thread.id));
   const threads = listed.filter((thread) => {
     if (!followsParent(thread)) return true;
@@ -441,8 +465,8 @@ export function omitIdleSubagentShells(
 /**
  * Opted-in snapshots keep the 25 newest settled top-level threads (and ties) and count the rest per
  * project in `olderSettled`; clients page them with `getOlderSettledThreads`. Older rows stay while
- * pinned, snoozed, live, above a kept subagent, side chat or subagent parent, or the parent of a
- * task in a linked environment, so walks over shell rows and other environments' tasks find them.
+ * pinned, snoozed, live, above a kept subagent, side chat, subagent parent, fork or child session,
+ * or the parent of a linked environment's task, so walks over shell rows and clients find them.
  */
 export function omitOlderSettledShells(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -497,7 +521,7 @@ function shellSubscriberThreadIds(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
-  return index.flatMap((entry) =>
+  const ids = index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
@@ -514,6 +538,18 @@ function shellSubscriberThreadIds(
         ? [entry.id]
         : [],
   );
+  const byId = new Map(index.map((entry) => [entry.id as string, entry] as const));
+  const listedIds = new Set<string>(ids);
+  const parentIds = drawnParentIds(
+    ids.flatMap((id) => byId.get(id) ?? []),
+    byId,
+  );
+  return [
+    ...ids,
+    ...index.flatMap((entry) =>
+      parentIds.has(entry.id) && !listedIds.has(entry.id) ? [entry.id] : [],
+    ),
+  ];
 }
 
 /**

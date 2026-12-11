@@ -2583,7 +2583,7 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
     },
   });
   const pinned = yield* readActivity;
-  // Snapshots keep a sidebar folder's newest settled threads by the tags in the index.
+  // Snapshots keep the threads a child session is drawn under by the tags in the index.
   yield* store.apply({
     id: EventId.make("event:background-updates:filed"),
     type: "thread.tags-updated",

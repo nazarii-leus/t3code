@@ -447,6 +447,41 @@ describe("omitOlderSettledShells", () => {
     expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 29 }]);
   });
 
+  it("keeps the older settled threads a kept child session or fork is drawn under", () => {
+    const result = omit([
+      ...newest,
+      row("old-lead", 30, { tags: ["in:Tasks"] }),
+      row("old-middle", 30, { tags: ["parent:old-lead"] }),
+      row("session", null, { tags: ["parent:old-middle"] }),
+      row("old-fork-parent", 30),
+      row("fork", null, {
+        lineage: {
+          parentThreadId: ThreadId.make("old-fork-parent"),
+          relationshipToParent: "fork",
+          rootThreadId: ThreadId.make("old-fork-parent"),
+        },
+      }),
+      row("old-other", 30),
+      // A fork made independent is drawn on its own.
+      row("detached", null, {
+        tags: ["parent:none"],
+        lineage: {
+          parentThreadId: ThreadId.make("old-other"),
+          relationshipToParent: "fork",
+          rootThreadId: ThreadId.make("old-other"),
+        },
+      }),
+    ]);
+    expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
+      "old-lead",
+      "old-middle",
+      "session",
+      "old-fork-parent",
+      "fork",
+      "detached",
+    ]);
+  });
+
   it("keeps older rows that are snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
     const threads = [
       ...newest,
@@ -570,10 +605,13 @@ describe("omitOlderSettledShells with delegated children", () => {
       snapshotSequence: 7,
       now,
     });
-    // A filed one is dropped like any other: folders list no settled threads.
+    // A filed one is dropped like any other: folders list no settled threads. The open fork keeps
+    // the thread it is drawn under, and so that thread's finished task.
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
+      "old",
       "old-fork",
       "old-pinned",
+      "of-old",
       "of-fork",
       "of-pinned",
     ]);

@@ -1531,6 +1531,9 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         ...shell("deep-worker", "deep-helper", null, null, "old-deep-lead"),
         creationSource: "mcp",
       },
+      // A child session keeps the older settled thread it is drawn under, in that thread's folder.
+      { ...shell("old-session-parent", null, null, 110), tags: ["in:Tasks"] },
+      { ...shell("session-child", null, null), tags: ["parent:old-session-parent"] },
     ];
     const firstSnapshot = (input: {
       readonly omitIdleSubagents?: boolean;
@@ -1615,6 +1618,8 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         "deep-agent",
         "deep-helper",
         "deep-worker",
+        "old-session-parent",
+        "session-child",
       ],
     );
     // A linked environment's clients nest its task under its parent, so that parent stays: an
@@ -1632,10 +1637,12 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         "chain-leaf",
         "nested-root",
         "delegated",
+        "old-session-parent",
+        "session-child",
       ],
     );
     assert.deepEqual(withoutOld?.olderSettled?.counts, [
-      { projectId: ProjectId.make("project"), count: 8 },
+      { projectId: ProjectId.make("project"), count: 9 },
     ]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
