@@ -4151,6 +4151,55 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("a deletion preview counts a background command the delete stops", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("delete-preview-command");
+      const threadId = fixture.id("thread");
+      yield* fixture.create(threadId);
+      yield* fixture.send(threadId, "first");
+      const projection = yield* fixture.projection(threadId);
+      const run = projection.runs[0]!;
+      const now = yield* DateTime.now;
+      // The turn ended and left a dev server running; archive allows that, delete stops it.
+      yield* fixture.write([
+        {
+          id: EventId.make(`${threadId}:dev-server`),
+          type: "turn-item.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`${threadId}:dev-server`),
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: projection.providerThreads[0]!.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "running",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "command_execution",
+            input: "vp run dev",
+          },
+        },
+      ]);
+      yield* fixture.completeRun(threadId);
+
+      assert.deepEqual(yield* fixture.orchestrator.previewThreadDeletion([threadId]), {
+        subagents: 0,
+        sideChats: 0,
+        working: 1,
+        childSessions: 0,
+        forks: 0,
+      });
+    }),
+  );
+
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

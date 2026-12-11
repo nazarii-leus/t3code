@@ -1923,19 +1923,20 @@ const hasActiveNativeTask = (records: Pick<ThreadWorkRecords, "runs" | "subagent
 };
 
 /** Agents and commands a finished turn left running in the provider session. */
+const pendingBackgroundWork = (records: ThreadWorkRecords) =>
+  derivePendingBackgroundWork({
+    latestRun: records.runs.findLast((run) => run.status !== "queued"),
+    providerThreads: records.providerThreads,
+    turnItems: records.turnItems.filter(
+      (item) => item.type !== "subagent" || item.origin !== "app_owned",
+    ),
+    activeProviderThreadId: records.thread.activeProviderThreadId,
+    runs: records.runs,
+  });
+
+/** Background work the thread waits on; a dev server or watcher the agent left running does not count. */
 const hasBackgroundWork = (records: ThreadWorkRecords) =>
-  hasActiveNativeTask(records) ||
-  backgroundWorkHoldsCompletion(
-    derivePendingBackgroundWork({
-      latestRun: records.runs.findLast((run) => run.status !== "queued"),
-      providerThreads: records.providerThreads,
-      turnItems: records.turnItems.filter(
-        (item) => item.type !== "subagent" || item.origin !== "app_owned",
-      ),
-      activeProviderThreadId: records.thread.activeProviderThreadId,
-      runs: records.runs,
-    }),
-  );
+  hasActiveNativeTask(records) || backgroundWorkHoldsCompletion(pendingBackgroundWork(records));
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
@@ -2469,7 +2470,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let working = 0;
     for (const threadId of deleted) {
       const records = yield* readWorkRecords(threadId);
-      if (turnWorkBlocker(records) !== null || hasBackgroundWork(records)) working += 1;
+      // Delete detaches the provider session, which also stops commands nothing waits on.
+      if (
+        turnWorkBlocker(records) !== null ||
+        hasActiveNativeTask(records) ||
+        pendingBackgroundWork(records).length > 0
+      ) {
+        working += 1;
+      }
     }
     let childSessions = 0;
     let forks = 0;
