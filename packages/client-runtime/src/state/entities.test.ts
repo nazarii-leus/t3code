@@ -22,6 +22,7 @@ import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
+import { hasUnseenCompletion } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 
@@ -96,6 +97,34 @@ describe("V2 client presentation", () => {
 
     expect(shell.latestRun).toBeNull();
     expect(shell.runtime).toMatchObject({ status: "running", activeRunId: null });
+  });
+
+  it.each([
+    ["completed", true],
+    ["failed", true],
+    ["interrupted", false],
+    ["cancelled", false],
+  ] as const)("reads a run-less subagent's %s completion", (status, unread) => {
+    const shell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      creationSource: "provider",
+      lineage: {
+        ...v2ThreadShell.lineage,
+        parentThreadId: ThreadId.make("thread-parent"),
+        relationshipToParent: "subagent",
+      },
+      latestRunId: null,
+      activeRunId: null,
+      status,
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-06-20T01:05:00.000Z"),
+      lastVisitedAt: DateTime.makeUnsafe("2026-06-20T01:00:00.000Z"),
+    });
+
+    expect(shell.latestRun).toBeNull();
+    expect(hasUnseenCompletion(shell)).toBe(unread);
+    expect(hasUnseenCompletion({ ...shell, lastVisitedAt: "2026-06-20T02:00:00.000Z" })).toBe(
+      false,
+    );
   });
 
   it("keeps a failed latest run failed while background tasks are still pending", () => {

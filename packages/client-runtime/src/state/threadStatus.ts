@@ -29,16 +29,22 @@ export type ThreadListStatusInput = Pick<
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
 };
 
-export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
+export type ThreadUnseenCompletionInput = Pick<
+  EnvironmentThreadShell,
+  "latestRun" | "nativeSubagentCompletedAt"
+> & {
+  readonly runtime?: EnvironmentThreadShell["runtime"] | undefined;
   readonly lastVisitedAt?: string | null | undefined;
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
-  const completedAt = thread.latestRun?.completedAt;
+  const completedAt =
+    thread.latestRun === null ? thread.nativeSubagentCompletedAt : thread.latestRun.completedAt;
+  const status = thread.latestRun?.status ?? thread.runtime?.status;
   if (!completedAt) return false;
-  if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
+  if (status === "interrupted" || status === "cancelled") {
     return false;
   }
   const completedAtMs = Date.parse(completedAt);
