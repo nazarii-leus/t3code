@@ -48,6 +48,7 @@ export function SidebarChildDraftRow(props: {
       <div
         role="button"
         tabIndex={0}
+        data-sidebar-row={`draft:${props.draftId}`}
         data-sidebar-parent={props.parentRowId}
         aria-current={props.active ? "page" : undefined}
         onClick={() => props.onNavigate(props.draftId)}

@@ -1683,6 +1683,14 @@ describe("sidebar folders", () => {
     expect(inset(draftRow.element().querySelector("[role=button]")!) - inset(parentRow)).toBe(
       0.75 * fontSize,
     );
+    // → and ← move between the parent and its draft, as with any first child.
+    parentRow.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(draftRow.element().querySelector("[role=button]")),
+    );
+    await userEvent.keyboard("{ArrowLeft}");
+    await vi.waitFor(() => expect(document.activeElement).toBe(parentRow));
   });
 
   it("ends a folder row with its state, no time or ask word, and puts ⋯ on it on hover", async () => {
