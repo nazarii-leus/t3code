@@ -2361,10 +2361,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setRenamingTitle(title);
     renamingOriginalTitleRef.current = title;
   });
-  const startSubSessionFor = useStableCallback((threadKey: string) => {
-    const thread = threadByKey.get(threadKey);
-    if (thread) startSubSessionUnder(thread);
-  });
+  const startSubSessionFor = useStableCallback((thread: EnvironmentThreadShell) =>
+    startSubSessionUnder(thread),
+  );
   const cancelThreadRename = () => setRenamingThreadRef(null);
   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
@@ -3956,7 +3955,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const thread =
           listedThreadByKeyRef.current.get(threadKey) ??
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          anyThreadByKey.get(threadKey);
         if (!thread) return;
         const threadWorkspacePath =
           thread.worktreePath ??
@@ -4398,9 +4397,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? document.activeElement.closest<HTMLElement>("[data-sidebar-row]")
             : null;
         const focusedKey = focusedRow?.dataset.sidebarRow;
-        // A counter's filter draws rows of folded folders too.
+        // A counter's filter draws rows of folded folders too, and the parents of what it lists.
         const rowThread = (key: string) =>
-          listedThreadByKeyRef.current.get(key) ?? threadByKey.get(key);
+          listedThreadByKeyRef.current.get(key) ?? threadByKey.get(key) ?? anyThreadByKey.get(key);
         const targetKey =
           focusedKey !== undefined && rowThread(focusedKey) ? focusedKey : routeRowThreadKey;
         const target = targetKey === null ? undefined : rowThread(targetKey);
@@ -4412,7 +4411,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ?.getBoundingClientRect();
         const position = rect ? { x: rect.left + 24, y: rect.bottom } : { x: 24, y: 24 };
         if (command === "thread.newSubSession") {
-          startSubSessionFor(targetKey);
+          startSubSessionFor(target);
           return;
         }
         // As the row menu: a delegated task goes where the thread it works for goes.
@@ -4424,16 +4423,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           });
           return;
         }
+        // As the selection's menu: the selected rows drawn now.
         const selected = useThreadSelectionStore.getState().selectedThreadKeys;
-        const refs = (selected.has(targetKey) ? [...selected] : [targetKey]).flatMap((key) => {
+        const targets = (
+          selected.has(targetKey)
+            ? [...selected].filter(
+                (key) => key === targetKey || listedThreadByKeyRef.current.has(key),
+              )
+            : [targetKey]
+        ).flatMap((key) => {
           const ref = parseScopedThreadKey(key);
-          return ref ? [ref] : [];
+          const thread = rowThread(key);
+          return ref && thread ? [{ ref, thread }] : [];
         });
-        const folders = refs.map((ref) => {
-          const thread = rowThread(scopedThreadKey(ref));
-          return thread ? listedThreadFolder(thread) : null;
-        });
-        void folderActions.showMoveMenu(refs, folders, position, "keyboard");
+        void folderActions.showMoveMenu(
+          targets.map((entry) => entry.ref),
+          targets.map((entry) => listedThreadFolder(entry.thread)),
+          position,
+          "keyboard",
+        );
         return;
       }
       const navigateToRowKey = (targetRowKey: string | null) => {
@@ -4478,6 +4486,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }, [
     attentionFilter,
     attentionOrderedKeys,
+    anyThreadByKey,
     classByKey,
     gt,
     folderActions,

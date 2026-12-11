@@ -629,6 +629,96 @@ describe("sidebar folders", () => {
     expect(JSON.stringify(show.mock.calls.at(-1)?.[0])).toContain("Delete (1)");
   });
 
+  it("moves only the selected rows still drawn with Alt+M", async () => {
+    const { stack, show, moveThreadToFolder } = setup({
+      threads: THREADS,
+      layout: [],
+      routeThread: 6,
+    });
+    using _stack = stack;
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    await using screen = await renderSidebar();
+    await userEvent.click(screen.getByText("Daily plan"), { modifiers: ["Control"] });
+    await userEvent.click(screen.getByText("Brummer update"), { modifiers: ["Control"] });
+    await vi.waitFor(() =>
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toContain("local:thread-4"),
+    );
+    expect(useThreadSelectionStore.getState().selectedThreadKeys).toContain("local:thread-1");
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:Team": false } });
+    await vi.waitFor(() => expect(screen.getByText("Daily plan").query()).toBeNull());
+    screen
+      .getByText("Brummer update")
+      .element()
+      .closest<HTMLElement>("[data-sidebar-row]")!
+      .focus();
+    show.mockResolvedValueOnce("move-to-folder:none");
+    await userEvent.keyboard("{Alt>}m{/Alt}");
+    await vi.waitFor(() => expect(moveThreadToFolder).toHaveBeenCalled());
+    // The folded folder hides Daily plan: only what is drawn moves (the open thread joined the
+    // selection with the first Ctrl-click).
+    const moved = moveThreadToFolder.mock.calls.map(
+      ([ref]) => (ref as { threadId: string }).threadId,
+    );
+    expect(moved).toContain("thread-4");
+    expect(moved).not.toContain("thread-1");
+  });
+
+  it("acts on the parents a counter's filter draws above an asking task in folded Unfiled", async () => {
+    const { stack, show, handleNewThread } = setup({
+      threads: [
+        ...THREADS,
+        thread(7, "Lead"),
+        thread(8, "Middle", { childOf: { parent: 7, by: "mcp" }, live: true }),
+        thread(9, "Inner", {
+          childOf: { parent: 8, by: "mcp" },
+          live: true,
+          hasPendingApprovals: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 6,
+    });
+    using _stack = stack;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          ENV,
+          {
+            scratchWorkspaceRoot: null,
+            environment: { capabilities: {} },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    useUiStateStore.setState({ projectExpandedById: { "ufolder:/unfiled": false } });
+    await using screen = await renderSidebar();
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Inner")).toBeInTheDocument();
+    // Each opens its own menu: the lead's offers Snooze, the delegated middle's does not.
+    for (const [title, snooze] of [
+      ["Lead", true],
+      ["Middle", false],
+    ] as const) {
+      await expect.element(screen.getByText(title, { exact: true })).toBeInTheDocument();
+      show.mockClear();
+      await userEvent.click(screen.getByText(title, { exact: true }), { button: "right" });
+      await vi.waitFor(() => expect(show, `${title} opens its menu`).toHaveBeenCalledOnce());
+      expect(JSON.stringify(show.mock.lastCall![0]).includes('"id":"snooze"'), title).toBe(snooze);
+    }
+    // Ctrl+Alt+C on the drawn lead starts a child session under it.
+    screen
+      .getByText("Lead", { exact: true })
+      .element()
+      .closest<HTMLElement>("[data-sidebar-row]")!
+      .focus();
+    await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
+    await vi.waitFor(() => expect(handleNewThread).toHaveBeenCalledOnce());
+    expect(handleNewThread.mock.lastCall![1]).toMatchObject({ tags: ["parent:thread-7"] });
+  });
+
   it("counts a delegated child under a pinned parent through its parent", async () => {
     const { stack } = setup({
       threads: [
