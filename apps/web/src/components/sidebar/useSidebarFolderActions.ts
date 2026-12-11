@@ -70,8 +70,7 @@ type FolderMenuId =
   | `project:${string}`
   | `move-into:${string}`
   | "context"
-  | "agent-context-off"
-  | "show-settled";
+  | "agent-context-off";
 
 /** What the primary did: the layout it saved, the settings it dropped, the threads it moved. */
 export interface SidebarFolderEdited {
@@ -87,15 +86,13 @@ export type SidebarFolderEdit =
 /** Folds follow a folder to its new name; a removed folder's are forgotten. */
 const moveFolderFolds = (map: (path: string) => string | null | undefined) => {
   const { projectExpandedById, setProjectExpanded } = useUiStateStore.getState();
-  for (const keyOf of [sidebarUserFolderExpansionKey]) {
-    const prefix = keyOf("");
-    for (const [key, expanded] of Object.entries(projectExpandedById)) {
-      const next = key.startsWith(prefix) ? map(key.slice(prefix.length)) : undefined;
-      if (next === undefined) continue;
-      // What a folder is without a fold: open, with its settled list shut.
-      setProjectExpanded([key], keyOf === sidebarUserFolderExpansionKey);
-      if (next !== null) setProjectExpanded([keyOf(next)], expanded);
-    }
+  const prefix = sidebarUserFolderExpansionKey("");
+  for (const [key, expanded] of Object.entries(projectExpandedById)) {
+    const next = key.startsWith(prefix) ? map(key.slice(prefix.length)) : undefined;
+    if (next === undefined) continue;
+    // A folder without a fold is open.
+    setProjectExpanded([key], true);
+    if (next !== null) setProjectExpanded([sidebarUserFolderExpansionKey(next)], expanded);
   }
 };
 
