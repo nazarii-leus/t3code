@@ -877,6 +877,16 @@ describe("sidebar folders", () => {
     await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
     await vi.waitFor(() => expect(handleNewThread).toHaveBeenCalledOnce());
     expect(handleNewThread.mock.lastCall![1]).toMatchObject({ tags: ["parent:thread-7"] });
+    // Selected, the lead still opens its own menu: the selection's menu lists only matches.
+    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+    await userEvent.click(screen.getByText("Lead", { exact: true }), { modifiers: ["Control"] });
+    await vi.waitFor(() =>
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toContain("local:thread-7"),
+    );
+    show.mockClear();
+    await userEvent.click(screen.getByText("Lead", { exact: true }), { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    expect(JSON.stringify(show.mock.lastCall![0])).toContain('"id":"snooze"');
   });
 
   it("counts a delegated child under a pinned parent through its parent", async () => {

@@ -3976,11 +3976,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (!api) return;
         const threadKey = scopedThreadKey(threadRef);
         const selectionState = useThreadSelectionStore.getState();
-        // Search results are not selectable rows, so they always act on their own thread.
+        // Search results are not selectable rows, so they always act on their own thread; so does a
+        // parent a counter's filter draws only above a match, as the selection's menu lists matches.
         if (
           !fromSearch &&
           selectionState.hasSelection() &&
-          selectionState.selectedThreadKeys.has(threadKey)
+          selectionState.selectedThreadKeys.has(threadKey) &&
+          listedThreadByKeyRef.current.has(threadKey)
         ) {
           await handleMultiSelectContextMenu(position, source);
           return;
