@@ -438,5 +438,9 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       );
     });
   });
-  return { ...atoms, threadFamilyLauncher: (ref: ScopedThreadRef) => launcher(threadKey(ref)) };
+  return {
+    ...atoms,
+    threadFamilyLauncher: (ref: ScopedThreadRef) => launcher(threadKey(ref)),
+    threadFamilyPresenceSupportedAtom: supportsPresence,
+  };
 }

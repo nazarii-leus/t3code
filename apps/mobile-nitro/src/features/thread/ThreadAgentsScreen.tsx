@@ -95,7 +95,12 @@ function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" 
 }
 
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
-  useMountThreadFamily(threadRef, "badge");
+  const supportsPresence = useAtomValue(
+    threadRef === null
+      ? NO_FAMILY_MOUNT_ATOM
+      : orchestrationEnvironment.threadFamilyPresenceSupportedAtom(threadRef.environmentId),
+  );
+  useMountThreadFamily(supportsPresence === false ? threadRef : null, "badge");
   const subagentsSource = useAtomValue(
     threadRef === null
       ? EMPTY_SUBAGENTS_SOURCE_ATOM

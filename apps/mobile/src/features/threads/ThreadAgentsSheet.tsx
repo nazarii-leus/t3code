@@ -92,7 +92,12 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
 }
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
-  useMountThreadFamily(target, "badge");
+  const supportsPresence = useAtomValue(
+    target === null
+      ? NO_FAMILY_MOUNT_ATOM
+      : orchestrationEnvironment.threadFamilyPresenceSupportedAtom(target.environmentId),
+  );
+  useMountThreadFamily(supportsPresence === false ? target : null, "badge");
   const subagentsSource = useAtomValue(
     target === null
       ? EMPTY_SUBAGENTS_SOURCE_ATOM
