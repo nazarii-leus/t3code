@@ -22,7 +22,7 @@ import { usePrimarySettings } from "./useSettings";
 /**
  * Starts a child session under a thread, from the sidebar, the chat header or the palette: in the
  * parent's folder and that folder's project, else the parent's, on the parent's branch and
- * checkout where the project is the same. Refused for a delegated task and past the depth setting.
+ * checkout where the project is the same. Refused for delegated tasks and subagents, and past the depth setting.
  */
 export function useStartChildSession(
   handleNewThread: NewThreadHandler,
@@ -40,8 +40,8 @@ export function useStartChildSession(
     ) {
       toastManager.add({
         type: "warning",
-        title: gt`A delegated task cannot have child sessions`,
-        description: gt`Start one from the thread it works for.`,
+        title: gt`A delegated task or a subagent cannot have child sessions`,
+        description: gt`Start an ordinary thread instead, without a parent.`,
       });
       return;
     }

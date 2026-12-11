@@ -8360,11 +8360,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     },
     {
       work: "queued",
-      reason: "has a queued message. Send it or remove it from the queue before archiving.",
+      reason:
+        "has a queued or held message. Let it run or remove it from the queue before archiving.",
     },
     {
       work: "question",
-      reason: "is waiting on an approval or question. Answer it before archiving.",
+      reason:
+        "is waiting on an approval or question. Resolve the request or stop the thread before archiving.",
     },
     {
       work: "provider-subagent",
@@ -8378,7 +8380,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     {
       work: "child-session",
       reason:
-        "has child sessions with unfinished work, whose answers would not reach it once archived. Let them finish or stop them before archiving.",
+        "has unfinished work in a descendant. Thread archive-guard-child-session:child is still running. Wait for it to finish or stop it, then archive.",
     },
   ] as const)("refuses to archive a thread with $work work", ({ work, reason }) =>
     Effect.gen(function* () {
@@ -8628,15 +8630,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { work: "held-child", reason: "sessions" },
-    { work: "grandchild", reason: "sessions" },
-    { work: "child-question", reason: "sessions" },
-    { work: "subagent-question", reason: "subagents" },
+    {
+      work: "held-child",
+      reason:
+        "has a queued or held message. Let it run or remove it from the queue before archiving.",
+    },
+    {
+      work: "grandchild",
+      reason: "is still running. Wait for it to finish or stop it, then archive.",
+    },
+    {
+      work: "child-question",
+      reason:
+        "is waiting on an approval or question. Resolve the request or stop the thread before archiving.",
+    },
+    {
+      work: "subagent-question",
+      reason:
+        "is waiting on an approval or question. Resolve the request or stop the thread before archiving.",
+    },
   ] as const)("refuses to archive a parent whose $work would lose its answer", ({ work, reason }) =>
     Effect.gen(function* () {
       const fixture = yield* archiveFixture(`archive-under-${work}`);
       const parentId = fixture.id("parent");
       const childId = fixture.id("child");
+      let blockerId = childId;
       yield* fixture.create(parentId);
       if (work === "held-child") {
         yield* fixture.create(childId, [threadParentTag(parentId)]);
@@ -8663,6 +8681,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* fixture.create(childId, [threadParentTag(parentId)]);
         yield* fixture.create(grandchildId, [threadParentTag(childId)]);
         yield* fixture.send(grandchildId, "first");
+        blockerId = grandchildId;
       }
       if (work === "child-question") {
         yield* fixture.create(childId, [threadParentTag(parentId)]);
@@ -8678,13 +8697,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         yield* fixture.completeRun(parentId);
         yield* fixture.askQuestion(taskThreadId);
+        blockerId = taskThreadId;
       }
 
       assert.equal(
         yield* fixture.refusal(parentId),
-        reason === "sessions"
-          ? "has child sessions with unfinished work, whose answers would not reach it once archived. Let them finish or stop them before archiving."
-          : "has subagents with unfinished work, whose results would not reach it once archived. Let them finish or stop them before archiving.",
+        `has unfinished work in a descendant. Thread ${blockerId} ${reason}`,
       );
       assert.isNull(yield* fixture.archivedAt(parentId));
     }),

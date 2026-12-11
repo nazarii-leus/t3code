@@ -1893,13 +1893,13 @@ type ThreadWorkRecords = Pick<
 /** Why the thread's open question, turn or queue stops an archive, or null. */
 const turnWorkBlocker = (records: ThreadWorkRecords) => {
   if (records.runtimeRequests.some((request) => request.status === "pending")) {
-    return "is waiting on an approval or question. Answer it before archiving.";
+    return "is waiting on an approval or question. Resolve the request or stop the thread before archiving.";
   }
   if (records.runs.some(isActiveRun)) {
     return "is still running. Wait for it to finish or stop it, then archive.";
   }
   if (records.runs.some((run) => run.status === "queued")) {
-    return "has a queued message. Send it or remove it from the queue before archiving.";
+    return "has a queued or held message. Let it run or remove it from the queue before archiving.";
   }
   return null;
 };
@@ -2312,13 +2312,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return sessions;
   });
 
+  interface ArchiveBlocker {
+    readonly threadId: ThreadId;
+    readonly reason: string;
+  }
+
   /** What one archive command has read: the child sessions, and each thread's blocker once found. */
   interface ArchiveCheck {
     readonly childSessions: Effect.Effect<
       ReadonlyMap<string, ReadonlyArray<ThreadId>>,
       OrchestratorProjectionError
     >;
-    readonly blockers: Map<ThreadId, string | null>;
+    readonly blockers: Map<ThreadId, ArchiveBlocker | null>;
     /** `liveNestedChildren` by root thread, read once for each family. */
     readonly families: Map<ThreadId, ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>>>;
   }
@@ -2355,7 +2360,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const archiveBlocker = (
     threadId: ThreadId,
     check: ArchiveCheck,
-  ): Effect.Effect<string | null, OrchestratorProjectionError> =>
+  ): Effect.Effect<ArchiveBlocker | null, OrchestratorProjectionError> =>
     Effect.suspend(() => {
       const known = check.blockers.get(threadId);
       if (known !== undefined) return Effect.succeed(known);
@@ -2370,9 +2375,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     check: ArchiveCheck,
   ) {
+    const blocked = (reason: string): ArchiveBlocker => ({ threadId, reason });
     const records = yield* readWorkRecords(threadId);
     const turnBlocker = turnWorkBlocker(records);
-    if (turnBlocker !== null) return turnBlocker;
+    if (turnBlocker !== null) return blocked(turnBlocker);
     const { lineage } = records.thread;
     if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
       // A provider's own subagent works in its parent's session; its task there says whether it does.
@@ -2386,11 +2392,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
         );
       if (owner !== null && hasActiveNativeTask(owner)) {
-        return "is a subagent still working for its parent thread. Wait for it to finish, or stop the parent thread, then archive.";
+        return blocked(
+          "is a subagent still working for its parent thread. Wait for it to finish, or stop the parent thread, then archive.",
+        );
       }
     }
     if (hasRunningDelegatedTasks(records.subagents)) {
-      return "has running delegated tasks. Wait for them or cancel them before archiving.";
+      return blocked("has running delegated tasks. Wait for them or cancel them before archiving.");
     }
     if (
       records.subagents.some(
@@ -2400,10 +2408,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             task.completionDelivery?.state === "claimed"),
       )
     ) {
-      return "has delegated task results it has not received yet. Wait for them to arrive, or stop the thread, then archive.";
+      return blocked(
+        "has delegated task results it has not received yet. Wait for them to arrive, or stop the thread, then archive.",
+      );
     }
     if (hasBackgroundWork(records)) {
-      return "is still running background agents or commands, and archiving would end them. Wait for them to finish, or stop the thread, then archive.";
+      return blocked(
+        "is still running background agents or commands, and archiving would end them. Wait for them to finish, or stop the thread, then archive.",
+      );
     }
     const rootId = lineage.rootThreadId;
     const family = check.families.get(rootId) ?? (yield* liveNestedChildren(threadId));
@@ -2414,14 +2426,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread === null || thread.lineage.sideChat === true) {
         continue;
       }
-      if ((yield* archiveBlocker(childId, check)) !== null) {
-        return "has subagents with unfinished work, whose results would not reach it once archived. Let them finish or stop them before archiving.";
-      }
+      const blocker = yield* archiveBlocker(childId, check);
+      if (blocker !== null) return blocker;
     }
     for (const sessionId of (yield* check.childSessions).get(threadId) ?? []) {
-      if ((yield* archiveBlocker(sessionId, check)) !== null) {
-        return "has child sessions with unfinished work, whose answers would not reach it once archived. Let them finish or stop them before archiving.";
-      }
+      const blocker = yield* archiveBlocker(sessionId, check);
+      if (blocker !== null) return blocker;
     }
     return null;
   });
@@ -17841,7 +17851,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
-              cause: `Thread ${command.threadId} ${blocker}`,
+              cause:
+                blocker.threadId === command.threadId
+                  ? `Thread ${command.threadId} ${blocker.reason}`
+                  : `Thread ${command.threadId} has unfinished work in a descendant. Thread ${blocker.threadId} ${blocker.reason}`,
             });
           }
         }

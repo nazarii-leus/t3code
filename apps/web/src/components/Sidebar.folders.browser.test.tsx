@@ -448,7 +448,10 @@ describe("sidebar folders", () => {
     await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
     await vi.waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "A delegated task cannot have child sessions" }),
+        expect.objectContaining({
+          title: "A delegated task or a subagent cannot have child sessions",
+          description: "Start an ordinary thread instead, without a parent.",
+        }),
       ),
     );
     await userEvent.keyboard("{Alt>}m{/Alt}");
@@ -481,7 +484,10 @@ describe("sidebar folders", () => {
     await userEvent.keyboard("{Control>}{Alt>}c{/Alt}{/Control}");
     await vi.waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "A delegated task cannot have child sessions" }),
+        expect.objectContaining({
+          title: "A delegated task or a subagent cannot have child sessions",
+          description: "Start an ordinary thread instead, without a parent.",
+        }),
       ),
     );
     expect(handleNewThread).not.toHaveBeenCalled();
