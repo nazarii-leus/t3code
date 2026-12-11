@@ -663,6 +663,37 @@ describe("sidebar folders", () => {
     expect(moved).not.toContain("thread-1");
   });
 
+  it("draws an asking task and its whole chain from a folded project folder, before any folder of yours", async () => {
+    const { stack } = setup({
+      threads: [
+        ...Array.from({ length: 12 }, (_, index) => thread(index + 1, `Plain ${index + 1}`)),
+        thread(13, "Lead"),
+        thread(14, "Middle", { childOf: { parent: 13, by: "mcp" }, live: true }),
+        thread(15, "Inner", {
+          childOf: { parent: 14, by: "mcp" },
+          live: true,
+          hasPendingApprovals: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const folder = document.querySelector<HTMLElement>('[data-sidebar-row^="folder:"]')!;
+    await act(() => folder.click());
+    await expect.element(screen.getByText("Inner")).not.toBeInTheDocument();
+
+    const counter = screen.getByRole("button", { name: /^Needs you/ });
+    counter.element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(screen.getByText("Inner")).toBeInTheDocument();
+    for (const title of ["Lead", "Middle"])
+      await expect.element(screen.getByText(title, { exact: true })).toBeInTheDocument();
+    expect(folder.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("acts on the parents a counter's filter draws above an asking task in folded Unfiled", async () => {
     const { stack, show, handleNewThread } = setup({
       threads: [

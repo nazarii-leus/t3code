@@ -378,7 +378,7 @@ import {
   keepRouteRow,
   sidebarSessionRows,
   sidebarSubSessionRequests,
-  withoutTreeLines,
+  filterFolderRows,
   sidebarUserFolderExpansionKey,
   resolveAdjacentAttentionKey,
   type SidebarAttentionClass,
@@ -5561,33 +5561,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           items.push(...childDraftRows(row));
                         }
                         items.push(newFolderHeading(null));
+                        const filteredFolderRows = <
+                          R extends Parameters<typeof filterFolderRows>[0][number],
+                        >(folder: {
+                          readonly rows: ReadonlyArray<R>;
+                          readonly allRows: ReadonlyArray<R>;
+                        }) =>
+                          attentionFilterKeys === null
+                            ? folder.rows
+                            : filterFolderRows(folder.allRows, attentionFilterKeys);
                         if (unfiled !== null) {
-                          // As in the other folders, a parent stays for its matching child.
-                          const unfiledRows = (() => {
-                            if (attentionFilterKeys === null) return unfiled.rows;
-                            const matches = unfiled.allRows.filter((row) =>
-                              attentionFilterKeys.has(threadShellKey(row.thread)),
-                            );
-                            const above = new Set<string>();
-                            const byKey = new Map(
-                              unfiled.allRows.map((row) => [threadShellKey(row.thread), row]),
-                            );
-                            for (const match of matches) {
-                              for (
-                                let parent = byKey.get(match.parentRowId);
-                                parent !== undefined && !above.has(threadShellKey(parent.thread));
-                                parent = byKey.get(parent.parentRowId)
-                              ) {
-                                above.add(threadShellKey(parent.thread));
-                              }
-                            }
-                            return unfiled.allRows
-                              .filter(
-                                (row) =>
-                                  matches.includes(row) || above.has(threadShellKey(row.thread)),
-                              )
-                              .map(withoutTreeLines);
-                          })();
+                          const unfiledRows = filteredFolderRows(unfiled);
                           // Always there as the way out of a folder; a filter shows it only with a match.
                           if (unfiledRows.length > 0 || attentionFilterKeys === null) {
                             items.push(
@@ -5630,26 +5614,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                         }
                         for (const folder of projectFolders) {
-                          // As in the user's folders, a parent stays for its matching child.
-                          const rows = (() => {
-                            if (attentionFilterKeys === null) return folder.rows;
-                            const matches = folder.rows.filter((row) =>
-                              attentionFilterKeys.has(threadShellKey(row.thread)),
-                            );
-                            const parents = new Set(matches.map((row) => row.parentRowId));
-                            return folder.rows
-                              .filter(
-                                (row) =>
-                                  matches.includes(row) || parents.has(threadShellKey(row.thread)),
-                              )
-                              .map(withoutTreeLines);
-                          })();
+                          const rows = filteredFolderRows(folder);
                           if (attentionFilterKeys !== null && rows.length === 0) continue;
                           items.push(
                             <SidebarProjectFolderHeader
                               key={`project-folder:${folder.group.projectKey}`}
                               group={folder.group}
-                              collapsed={folder.collapsed}
+                              collapsed={folder.collapsed && attentionFilterKeys === null}
                               hiddenCounts={folder.hiddenCounts}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}

@@ -884,11 +884,30 @@ export function sidebarUserFolderSessionKeys(
 }
 
 /** A row drawn apart from its tree, so without the lines that would join what is not drawn. */
-export const withoutTreeLines = <R extends object>(row: R): R => ({
+const withoutTreeLines = <R extends object>(row: R): R => ({
   ...row,
   branch: null,
   childrenBelow: false,
 });
+
+/** What a counter's filter draws of a folder, folded or not: its matches and every row above one. */
+export function filterFolderRows<
+  R extends { readonly thread: SidebarFolderThread; readonly parentRowId: string },
+>(rows: ReadonlyArray<R>, keys: ReadonlySet<string>): R[] {
+  const byKey = new Map(rows.map((row) => [threadKeyOf(row.thread), row]));
+  const matches = rows.filter((row) => keys.has(threadKeyOf(row.thread)));
+  const drawn = new Set(matches.map((row) => threadKeyOf(row.thread)));
+  for (const match of matches) {
+    for (
+      let parent = byKey.get(match.parentRowId);
+      parent !== undefined && !drawn.has(threadKeyOf(parent.thread));
+      parent = byKey.get(parent.parentRowId)
+    ) {
+      drawn.add(threadKeyOf(parent.thread));
+    }
+  }
+  return rows.filter((row) => drawn.has(threadKeyOf(row.thread))).map(withoutTreeLines);
+}
 
 /** The open thread's row alone, as a folded list keeps it. */
 export function keepRouteRow<R extends { readonly thread: SidebarFolderThread }>(
