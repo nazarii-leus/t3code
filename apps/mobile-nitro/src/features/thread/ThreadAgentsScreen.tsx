@@ -99,7 +99,7 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
   const descendantShells = useAtomValue(
     threadRef === null
       ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
-      : environmentThreadShells.descendantSubagentsAtom(threadRef),
+      : environmentThreadShells.familyDescendantsAtom(threadRef),
   );
   const hasRunningSubagent = useAtomValue(
     threadRef === null
@@ -401,7 +401,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   useMountThreadFamily(threadRef, "sheet");
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
-  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  const descendantShells = useAtomValue(environmentThreadShells.familyDescendantsAtom(threadRef));
   const overview = useMemo(
     () =>
       deriveThreadSubagentsOverview({

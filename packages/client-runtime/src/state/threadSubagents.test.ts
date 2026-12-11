@@ -5,12 +5,18 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  threadParentTag,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadFamilyEntry,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
+  deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
+  hasAnyThreadSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
 } from "./threadSubagents.ts";
@@ -300,5 +306,142 @@ describe("resolveSubagentStopTarget", () => {
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: "" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("deriveThreadSubagentsOverview", () => {
+  const parentId = ThreadId.make("thread-1");
+  const shell = (
+    id: string,
+    overrides: Partial<OrchestrationV2ThreadShell> = {},
+  ): OrchestrationV2ThreadShell => ({
+    ...v2ThreadShell,
+    id: ThreadId.make(id),
+    title: id,
+    lineage: { rootThreadId: ThreadId.make(id), parentThreadId: null, relationshipToParent: null },
+    ...overrides,
+  });
+  const entry = (
+    id: string,
+    overrides: Partial<OrchestrationV2ThreadFamilyEntry> = {},
+  ): OrchestrationV2ThreadFamilyEntry => ({
+    kind: "child_session",
+    threadId: ThreadId.make(id),
+    taskId: null,
+    parentThreadId: parentId,
+    depth: 1,
+    title: `Entry ${id}`,
+    state: "completed",
+    finished: true,
+    unreadResult: false,
+    settled: false,
+    archived: false,
+    children: 0,
+    ...overrides,
+  });
+
+  it("lists child sessions and forks next to tasks, live from loaded shells and from the family read", () => {
+    const overview = deriveThreadSubagentsOverview({
+      currentThreadId: parentId,
+      projection: { runs: [activeRun], subagents: [subagent({ id: "task" })] },
+      shells: [
+        shell("thread-child", {
+          status: "running",
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "subagent",
+          },
+        }),
+        shell("session", { status: "running", tags: [threadParentTag(parentId)] }),
+        shell("new-session", { tags: [threadParentTag(parentId)] }),
+        shell("fork", {
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+          },
+        }),
+        shell("side-chat", {
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        }),
+      ],
+      children: [
+        entry("thread-child", { kind: "delegated_task", taskId: NodeId.make("task") }),
+        entry("session", { children: 1 }),
+        entry("grandchild", {
+          parentThreadId: ThreadId.make("session"),
+          depth: 2,
+          state: "failed",
+        }),
+        entry("fork", { kind: "fork" }),
+        entry("archived-session", { archived: true }),
+      ],
+    });
+
+    const row = (id: string) => overview.rows.find((each) => each.childThreadId === id);
+    expect(overview.rows.map((each) => each.childThreadId).toSorted()).toEqual([
+      "archived-session",
+      "fork",
+      "grandchild",
+      "new-session",
+      "session",
+      "thread-child",
+    ]);
+    // A loaded shell's live state wins over the read's copy.
+    expect(row("session")).toMatchObject({ depth: 0, status: "running", childCount: 1 });
+    expect(overview.rows.indexOf(row("grandchild")!)).toBe(
+      overview.rows.indexOf(row("session")!) + 1,
+    );
+    expect(row("grandchild")).toMatchObject({
+      depth: 1,
+      parentThreadId: "session",
+      status: "failed",
+      childShell: null,
+      entry: { title: "Entry grandchild" },
+    });
+    expect(row("archived-session")).toMatchObject({
+      depth: 0,
+      status: "completed",
+      entry: { archived: true },
+    });
+    expect(row("fork")).toMatchObject({ depth: 0, status: "idle" });
+    expect(row("new-session")).toMatchObject({ depth: 0, entry: null });
+    expect(row("thread-child")?.subagent?.id).toBe("task");
+    expect(overview.totalCount).toBe(6);
+  });
+
+  it("offers the overview for a thread whose only child is a child session or a fork", () => {
+    const offered = (child: OrchestrationV2ThreadShell) =>
+      hasAnyThreadSubagents({ currentThreadId: parentId, projection: null, shells: [child] });
+    expect(offered(shell("session", { tags: [threadParentTag(parentId)] }))).toBe(true);
+    expect(
+      offered(
+        shell("fork", {
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      offered(
+        shell("side-chat", {
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        }),
+      ),
+    ).toBe(false);
   });
 });

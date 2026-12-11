@@ -343,6 +343,7 @@ import {
   useThreadStatus,
   useThreadHistory,
   useDescendantSubagentShells,
+  useFamilyDescendantShells,
   useQuietThreadShell,
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
@@ -2358,6 +2359,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
   const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
+  const familyChildShells = useFamilyDescendantShells(subagentsOwnerRef);
   const childSubagentShells = filterNonRolledBackSubagentShells(
     rawChildSubagentShells,
     rolledBackOnlyChildThreadIds,
@@ -2378,7 +2380,7 @@ export default function ChatView(props: ChatViewProps) {
       hasAnyThreadSubagents({
         currentThreadId: activeThreadId,
         projection: serverProjection,
-        shells: childSubagentShells,
+        shells: familyChildShells,
       }));
   const childSubagentPendingRequest = childSubagentShells.reduce<"approval" | "user_input" | null>(
     (acc, shell) => {

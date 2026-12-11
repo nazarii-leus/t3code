@@ -165,7 +165,7 @@ import {
 } from "../state/environments";
 import {
   useAnyEnvironmentHiding,
-  useDescendantSubagentShells,
+  useFamilyDescendantShells,
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
   useProjects,
@@ -636,7 +636,7 @@ function OpenCommandPaletteDialog(props: {
     : null;
   const activeThreadProjection =
     useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
-  const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
+  const activeFamilyShells = useFamilyDescendantShells(activeThreadRefForSubagents);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -1824,7 +1824,7 @@ function OpenCommandPaletteDialog(props: {
       hasAnyThreadSubagents({
         currentThreadId: activeThread.id,
         projection: activeThreadProjection,
-        shells: activeDescendantSubagentShells,
+        shells: activeFamilyShells,
       });
     actionItems.push({
       kind: "action",

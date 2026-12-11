@@ -518,6 +518,15 @@ export function useDescendantSubagentShells(
   );
 }
 
+/** Loaded shells drawn below a thread at any depth: subagents, child sessions and forks. */
+export function useFamilyDescendantShells(
+  ref: ScopedThreadRef | null,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(
+    ref === null ? EMPTY_SUBAGENT_SHELLS_ATOM : environmentThreadShells.familyDescendantsAtom(ref),
+  );
+}
+
 const EMPTY_NODE_ID_SET: ReadonlySet<NodeId> = new Set();
 const EMPTY_NODE_ID_SET_ATOM = Atom.make(EMPTY_NODE_ID_SET);
 

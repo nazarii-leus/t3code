@@ -11,6 +11,7 @@ import type {
 import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
+  threadDrawnParentOf,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -1073,6 +1074,43 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-descendant-subagents:${key}`));
   });
 
+  // Quiet shells drawn below a thread at any depth: subagents, child sessions and forks.
+  const familyDescendantsAtomFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    let previous = EMPTY_THREADS;
+    return Atom.make((get) => {
+      const childrenByParent = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
+      for (const thread of get(environmentThreadsAtom(ref.environmentId))) {
+        if (thread.lineage.sideChat === true) continue;
+        const parentId = threadDrawnParentOf(thread) as ThreadId | null;
+        if (parentId === null || parentId === thread.id) continue;
+        const existing = childrenByParent.get(parentId);
+        if (existing) existing.push(thread);
+        else childrenByParent.set(parentId, [thread]);
+      }
+      const seen = new Set<ThreadId>([ref.threadId]);
+      const queue: ThreadId[] = [ref.threadId];
+      const next: OrchestrationV2ThreadShell[] = [];
+      for (const parentId of queue) {
+        for (const child of childrenByParent.get(parentId) ?? []) {
+          if (seen.has(child.id)) continue;
+          seen.add(child.id);
+          next.push(
+            get(
+              quietThreadShellAtomFamily(
+                threadKey({ environmentId: ref.environmentId, threadId: child.id }),
+              ),
+            )?.source ?? child,
+          );
+          queue.push(child.id);
+        }
+      }
+      if (arrayElementsEqual(previous, next)) return previous;
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`environment-family-descendants:${key}`));
+  });
+
   return {
     environmentThreadsAtom,
     environmentThreadIndexAtom,
@@ -1095,6 +1133,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
+    familyDescendantsAtom: (ref: ScopedThreadRef) => familyDescendantsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
   };
 }

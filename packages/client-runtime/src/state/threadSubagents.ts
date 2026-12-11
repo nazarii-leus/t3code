@@ -1,9 +1,11 @@
 import * as DateTime from "effect/DateTime";
 import {
   isOrchestrationV2WorkActive,
+  threadDrawnParentOf,
   type EnvironmentId,
   type NodeId,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadFamilyEntry,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
@@ -405,6 +407,8 @@ export interface ThreadSubagentOverviewRow {
   readonly subagent: Subagent | null;
   readonly rawSubagent: Subagent | null;
   readonly childShell: OrchestrationV2ThreadShell | null;
+  /** The family read's entry for a child session, a fork, or a child below one. */
+  readonly entry: OrchestrationV2ThreadFamilyEntry | null;
   readonly workflowGroup: SubagentWorkflowGroup | null;
   readonly stopTarget: OverviewSubagentStopTarget | null;
   readonly status: OrchestrationV2TurnItemStatus;
@@ -427,6 +431,12 @@ export interface ThreadSubagentsOverview {
   readonly totalCount: number;
   readonly liveCount: number;
   readonly settledCount: number;
+}
+
+interface FamilyChild {
+  readonly key: string;
+  readonly threadId: ThreadId | null;
+  entry: OrchestrationV2ThreadFamilyEntry | null;
 }
 
 interface OverviewTreeNode {
@@ -510,7 +520,10 @@ export function filterNonRolledBackSubagentShells(
   });
 }
 
-/** Lightweight check for whether a thread has any non-rolled-back subagents across all turns. */
+/**
+ * Lightweight check for whether a thread has any non-rolled-back subagents across all turns, or a
+ * loaded child session or fork.
+ */
 export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
@@ -522,21 +535,21 @@ export function hasAnyThreadSubagents(input: {
     (shell) =>
       shell.id !== input.currentThreadId &&
       !rolledBackOnlyChildThreadIds.has(shell.id) &&
-      shell.lineage.parentThreadId === input.currentThreadId &&
-      shell.lineage.relationshipToParent === "subagent" &&
+      threadDrawnParentOf(shell) === input.currentThreadId &&
       shell.lineage.sideChat !== true,
   );
 }
 
 /**
- * Builds the all-turn subagent overview for a thread (active first, then previous turns),
- * deduplicating follow-ups, reconciling settled subagents with live child shells,
- * and nesting sub-subagents (including workflow member descendants) from loaded family shells.
+ * Builds the all-turn overview of a thread's subagents, child sessions and forks, active first:
+ * follow-ups deduplicated, settled subagents reconciled with live child shells, and children
+ * (workflow members' too) nested from the family read and loaded shells, whose state wins.
  */
 export function deriveThreadSubagentsOverview(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+  readonly children?: ReadonlyArray<OrchestrationV2ThreadFamilyEntry> | undefined;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
   readonly resolve?: M;
@@ -547,14 +560,28 @@ export function deriveThreadSubagentsOverview(input: {
 
   const shellsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const childSubagentsByParentId = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
+  const familyChildren = new Map<string, FamilyChild>();
+  const familyChildrenByParentId = new Map<ThreadId, FamilyChild[]>();
+  const addFamilyChild = (parentId: ThreadId, child: FamilyChild) => {
+    const existing = familyChildren.get(child.key);
+    if (existing !== undefined) {
+      existing.entry ??= child.entry;
+      return;
+    }
+    familyChildren.set(child.key, child);
+    const list = familyChildrenByParentId.get(parentId);
+    if (list) list.push(child);
+    else familyChildrenByParentId.set(parentId, [child]);
+  };
   for (const shell of input.shells) {
     if (shellsById.has(shell.id)) continue;
     shellsById.set(shell.id, shell);
-    if (
-      isHidden(shell.id) ||
-      shell.lineage.relationshipToParent !== "subagent" ||
-      shell.lineage.sideChat === true
-    ) {
+    if (isHidden(shell.id) || shell.lineage.sideChat === true) continue;
+    if (shell.lineage.relationshipToParent !== "subagent") {
+      const parentId = threadDrawnParentOf(shell) as ThreadId | null;
+      if (parentId !== null && parentId !== shell.id) {
+        addFamilyChild(parentId, { key: `thread:${shell.id}`, threadId: shell.id, entry: null });
+      }
       continue;
     }
     const parentId = shell.lineage.parentThreadId;
@@ -562,6 +589,22 @@ export function deriveThreadSubagentsOverview(input: {
     const list = childSubagentsByParentId.get(parentId);
     if (list) list.push(shell);
     else childSubagentsByParentId.set(parentId, [shell]);
+  }
+  for (const entry of input.children ?? []) {
+    // The thread's own tasks and subagents come from its projection.
+    if (
+      entry.parentThreadId === input.currentThreadId &&
+      entry.kind !== "child_session" &&
+      entry.kind !== "fork"
+    ) {
+      continue;
+    }
+    if (entry.threadId !== null && isHidden(entry.threadId)) continue;
+    addFamilyChild(entry.parentThreadId, {
+      key: entry.threadId === null ? `task:${entry.taskId}` : `thread:${entry.threadId}`,
+      threadId: entry.threadId,
+      entry,
+    });
   }
 
   const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
@@ -622,6 +665,7 @@ export function deriveThreadSubagentsOverview(input: {
     readonly childThreadId: ThreadId | null;
     readonly projected: Subagent | null;
     readonly workflowGroup?: SubagentWorkflowGroup | null;
+    readonly entry?: OrchestrationV2ThreadFamilyEntry | null;
   }): OverviewTreeNode => {
     const { childThreadId, projected } = params;
     if (childThreadId !== null) visited.add(childThreadId);
@@ -640,7 +684,9 @@ export function deriveThreadSubagentsOverview(input: {
         ? normalizeSubagentStatus(reconciled.status)
         : childShell !== null
           ? shellSubagentStatus(childShell)
-          : "idle";
+          : params.entry != null
+            ? normalizeSubagentStatus(params.entry.state)
+            : "idle";
     const active = isOrchestrationV2WorkActive(status);
     const startedAt =
       reconciled !== null
@@ -675,6 +721,20 @@ export function deriveThreadSubagentsOverview(input: {
           );
         }
       }
+      for (const child of familyChildrenByParentId.get(childThreadId) ?? []) {
+        if (child.threadId === null || !visited.has(child.threadId)) {
+          childNodes.push(
+            buildNode({
+              key: child.key,
+              depth: params.depth + 1,
+              parentThreadId: childThreadId,
+              childThreadId: child.threadId,
+              projected: null,
+              entry: child.entry,
+            }),
+          );
+        }
+      }
       childNodes.sort(compareOverviewNodes);
     }
 
@@ -687,6 +747,7 @@ export function deriveThreadSubagentsOverview(input: {
         subagent: reconciled,
         rawSubagent: projected,
         childShell,
+        entry: params.entry ?? null,
         workflowGroup,
         stopTarget: resolveOverviewSubagentStopTarget({
           subagent: projected,
@@ -736,6 +797,20 @@ export function deriveThreadSubagentsOverview(input: {
           parentThreadId: input.currentThreadId,
           childThreadId: directShell.id,
           projected: null,
+        }),
+      );
+    }
+  }
+  for (const child of familyChildrenByParentId.get(input.currentThreadId) ?? []) {
+    if (child.threadId !== null && !visited.has(child.threadId)) {
+      rootNodes.push(
+        buildNode({
+          key: child.key,
+          depth: 0,
+          parentThreadId: input.currentThreadId,
+          childThreadId: child.threadId,
+          projected: null,
+          entry: child.entry,
         }),
       );
     }

@@ -95,7 +95,7 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   const descendantShells = useAtomValue(
     target === null
       ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
-      : environmentThreadShells.descendantSubagentsAtom(target),
+      : environmentThreadShells.familyDescendantsAtom(target),
   );
   const hasRunningSubagent = useAtomValue(
     target === null
@@ -126,7 +126,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   useMountThreadFamily(target, "sheet");
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
-  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
+  const descendantShells = useAtomValue(environmentThreadShells.familyDescendantsAtom(target));
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,

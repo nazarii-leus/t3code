@@ -22,6 +22,7 @@ import {
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
+  ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -50,7 +51,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import {
   readThreadShell,
-  useDescendantSubagentShells,
+  useFamilyDescendantShells,
   useHiddenThreadKeys,
   useProjects,
   useQuietThreadProjection,
@@ -75,6 +76,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
@@ -460,6 +462,7 @@ function SubagentRowItem(props: {
   const title = formatSubagentDisplayTitle(
     nonEmptyTitle(workflowGroup?.workflow.workflowName) ??
       nonEmptyTitle(childShell?.title) ??
+      nonEmptyTitle(row.entry?.title) ??
       nonEmptyTitle(subagent?.title) ??
       (subagent && subagent.prompt.trim().length > 0 ? promptTitle(subagent.prompt) : null) ??
       gt`Subagent`,
@@ -644,6 +647,9 @@ function SubagentRowItem(props: {
         titleBadge={
           <>
             {openDot(childThreadId)}
+            {childShell === null && row.entry?.archived === true ? (
+              <span className="shrink-0 text-2xs text-muted-foreground">{gt`Archived`}</span>
+            ) : null}
             {row.childCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground">
                 <GitForkIcon aria-hidden className="size-3" />
@@ -836,7 +842,18 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const currentShell = useQuietThreadShell(threadRef);
-  const descendantShells = useDescendantSubagentShells(threadRef);
+  const familyShells = useFamilyDescendantShells(threadRef);
+  const [showArchived, setShowArchived] = useState(false);
+  const children = useEnvironmentQuery(
+    orchestrationEnvironment.threadChildren({
+      environmentId,
+      input: {
+        threadId,
+        depth: ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
+        includeArchived: showArchived,
+      },
+    }),
+  );
   const providersByEnvironment = useEnvironmentProviders();
   const hiddenKeys = useHiddenThreadKeys();
   const allProjects = useProjects();
@@ -856,7 +873,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
-    shells: descendantShells,
+    shells: familyShells,
+    children: children.data ?? undefined,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
     resolve: m,
@@ -886,6 +904,17 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
       });
     }
   };
+
+  const archivedToggle = (
+    <Toggle
+      size="segmented"
+      variant="pill"
+      pressed={showArchived}
+      onPressedChange={setShowArchived}
+    >
+      {gt`Archived`}
+    </Toggle>
+  );
 
   if (overview.rows.length === 0) {
     const loadingEmpty =
@@ -921,7 +950,9 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
               >
                 <T>Retry</T>
               </Button>
-            ) : null}
+            ) : (
+              archivedToggle
+            )}
           </>
         )}
       </div>
@@ -988,6 +1019,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 },
               )}`}
             </span>
+            {archivedToggle}
           </footer>
         </div>
       </PanelCtx>

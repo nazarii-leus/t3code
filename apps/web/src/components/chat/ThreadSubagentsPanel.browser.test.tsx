@@ -1,0 +1,134 @@
+import "~/index.css";
+import {
+  EnvironmentId,
+  ThreadId,
+  threadParentTag,
+  type OrchestrationV2ThreadFamilyEntry,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+
+const state = vi.hoisted(() => ({
+  shells: [] as unknown[],
+  children: (_includeArchived: boolean): unknown[] => [],
+}));
+
+vi.mock(import("../../state/entities"), () => ({
+  readThreadShell: (() => null) as never,
+  useDescendantSubagentShells: (() => state.shells) as never,
+  useFamilyDescendantShells: (() => state.shells) as never,
+  useHiddenThreadKeys: (() => new Set()) as never,
+  useProjects: (() => []) as never,
+  useQuietThreadProjection: (() => null) as never,
+  useQuietThreadShell: (() => null) as never,
+  useReopenedRemoteTasks: () => new Set(),
+  useServerConfigs: (() => new Map([["environment", {}]])) as never,
+}));
+vi.mock(import("../../state/environments"), () => ({
+  useEnvironments: (() => []) as never,
+  usePrimaryEnvironment: (() => null) as never,
+  useEnvironment: (() => null) as never,
+  useEnvironmentProviders: (() => new Map()) as never,
+}));
+vi.mock(import("../../state/orchestration"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    orchestrationEnvironment: {
+      ...actual.orchestrationEnvironment,
+      threadChildren: ((target: { input: { includeArchived: boolean } }) => ({
+        children: target.input,
+      })) as never,
+    },
+  };
+});
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: ((atom: { children?: { includeArchived: boolean } } | null) => ({
+    data: atom?.children === undefined ? null : state.children(atom.children.includeArchived),
+    isSuccess: atom?.children !== undefined,
+    isPending: false,
+  })) as never,
+}));
+vi.mock(import("@effect/atom-react"), async (original) => ({
+  ...(await original()),
+  useAtomValue: (() => false) as never,
+}));
+vi.mock(import("../ThreadRouteView"), () => ({ useOpenThreadFamily: (() => {}) as never }));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: (() => false) as never,
+}));
+vi.mock(import("../../state/use-atom-command"), () => ({
+  useAtomCommand: (() => async () => undefined) as never,
+}));
+
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+
+import { render } from "../../../test/render";
+import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
+
+const environmentId = EnvironmentId.make("environment");
+const parentId = ThreadId.make("parent");
+
+const shell = (
+  id: string,
+  overrides: Partial<OrchestrationV2ThreadShell>,
+): OrchestrationV2ThreadShell =>
+  ({
+    ...makeThreadProjectionFixture().thread,
+    id: ThreadId.make(id),
+    lineage: { rootThreadId: ThreadId.make(id), parentThreadId: null, relationshipToParent: null },
+    ...overrides,
+  }) as OrchestrationV2ThreadShell;
+
+const entry = (
+  id: string,
+  overrides: Partial<OrchestrationV2ThreadFamilyEntry>,
+): OrchestrationV2ThreadFamilyEntry => ({
+  kind: "child_session",
+  threadId: ThreadId.make(id),
+  taskId: null,
+  parentThreadId: parentId,
+  depth: 1,
+  title: id,
+  state: "completed",
+  finished: true,
+  unreadResult: false,
+  settled: false,
+  archived: false,
+  children: 0,
+  ...overrides,
+});
+
+it("lists child sessions and forks, and archived ones on request", async () => {
+  state.shells = [
+    shell("session", { title: "Review the parser", tags: [threadParentTag(parentId)] }),
+    shell("fork", {
+      title: "Try the other approach",
+      lineage: { rootThreadId: parentId, parentThreadId: parentId, relationshipToParent: "fork" },
+    }),
+  ];
+  const read = [
+    entry("session", { children: 1 }),
+    entry("grandchild", { parentThreadId: ThreadId.make("session"), depth: 2, title: "Fix it" }),
+    entry("fork", { kind: "fork" }),
+  ];
+  state.children = (includeArchived) =>
+    includeArchived ? [...read, entry("old", { title: "Old attempt", archived: true })] : read;
+
+  await using screen = await render(
+    <ThreadSubagentsPanel threadRef={scopeThreadRef(environmentId, parentId)} />,
+  );
+
+  const list = screen.getByRole("list", { name: "Subagents" });
+  await expect.element(list.getByText("Review the parser")).toBeVisible();
+  await expect.element(list.getByText("Try the other approach")).toBeVisible();
+  await expect.element(list.getByText("Fix it")).toBeVisible();
+  await expect.element(list.getByText("Old attempt")).not.toBeInTheDocument();
+
+  await screen.getByRole("button", { name: "Archived" }).click();
+  await expect.element(list.getByText("Old attempt")).toBeVisible();
+  await expect.element(list.getByText("Archived", { exact: true })).toBeVisible();
+});
