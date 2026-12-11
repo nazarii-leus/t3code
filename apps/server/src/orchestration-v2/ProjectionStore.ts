@@ -12481,6 +12481,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             readonly remote_environment_id: string | null;
             readonly remote_thread_id: string | null;
             readonly remote_title: string | null;
+            readonly remote_label: string | null;
             readonly rolled_back: number;
           }>`
             SELECT
@@ -12506,6 +12507,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   json_extract(task.payload_json, '$.remoteChild.title'),
                   json_extract(task.payload_json, '$.remoteChild.label')
                 ) END AS remote_title,
+              CASE WHEN task.child_thread_id IS NULL
+                THEN json_extract(task.payload_json, '$.remoteChild.label') END AS remote_label,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs run
                 WHERE run.run_id = task.run_id AND run.status = 'rolled_back'
@@ -12597,7 +12600,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         : null,
                   taskId: NodeId.make(task.subagent_id),
                   ...(linked
-                    ? { environmentId: EnvironmentId.make(task.remote_environment_id!) }
+                    ? {
+                        environmentId: EnvironmentId.make(task.remote_environment_id!),
+                        environmentLabel: task.remote_label ?? "",
+                      }
                     : {}),
                   parentThreadId: parentId,
                   depth: current,

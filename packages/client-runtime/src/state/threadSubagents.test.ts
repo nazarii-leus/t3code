@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -414,6 +415,48 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(row("new-session")).toMatchObject({ depth: 0, entry: null });
     expect(row("thread-child")?.subagent?.id).toBe("task");
     expect(overview.totalCount).toBe(6);
+  });
+
+  it("keeps a nested linked task apart from a local thread with the same id", () => {
+    const remoteEnvironmentId = EnvironmentId.make("environment-linked");
+    const overview = deriveThreadSubagentsOverview({
+      currentThreadId: parentId,
+      projection: null,
+      shells: [
+        shell("session", { tags: [threadParentTag(parentId)] }),
+        shell("shared", { tags: [threadParentTag(parentId)] }),
+      ],
+      children: [
+        entry("session", { children: 1 }),
+        entry("shared"),
+        entry("shared", {
+          kind: "linked_task",
+          taskId: NodeId.make("linked-task"),
+          environmentId: remoteEnvironmentId,
+          parentThreadId: ThreadId.make("session"),
+          depth: 2,
+          state: "running",
+          finished: false,
+          settled: null,
+          archived: null,
+          children: null,
+        }),
+      ],
+    });
+
+    const linked = overview.rows.find((row) => row.entry?.kind === "linked_task");
+    expect(linked).toMatchObject({
+      key: `remote:${remoteEnvironmentId}:shared`,
+      depth: 1,
+      parentThreadId: "session",
+      childThreadId: null,
+      childShell: null,
+      status: "running",
+      entry: { environmentId: remoteEnvironmentId },
+    });
+    expect(overview.rows.find((row) => row.childThreadId === "shared")?.entry?.kind).toBe(
+      "child_session",
+    );
   });
 
   it("offers the overview for a thread whose only child is a child session or a fork", () => {

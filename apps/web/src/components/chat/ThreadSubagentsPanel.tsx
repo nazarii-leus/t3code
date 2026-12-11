@@ -23,6 +23,7 @@ import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state
 import {
   AuthOrchestrationOperateScope,
   ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
+  type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -333,15 +334,13 @@ function SubagentRowLayout(props: {
 
 function RemoteSubagentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
-  readonly subagent: OrchestrationV2Subagent & {
-    readonly remoteChild: NonNullable<OrchestrationV2Subagent["remoteChild"]>;
-  };
+  readonly remoteChild: OrchestrationV2RemoteTaskChild;
+  readonly subagent: OrchestrationV2Subagent | null;
 }) {
   const ctx = use(PanelCtx)!;
   const gt = useGT();
   const trigger = useSideThreadTrigger();
-  const { row, subagent } = props;
-  const { remoteChild } = subagent;
+  const { row, remoteChild, subagent } = props;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childShell = useQuietThreadShell(childRef);
   const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
@@ -356,14 +355,15 @@ function RemoteSubagentRow(props: {
   const title = formatSubagentDisplayTitle(
     nonEmptyTitle(childShell?.title) ??
       nonEmptyTitle(titles.data?.[childRef.threadId]) ??
-      nonEmptyTitle(subagent.title) ??
+      nonEmptyTitle(subagent?.title) ??
+      nonEmptyTitle(row.entry?.title) ??
       gt`Subagent`,
   );
   const opener = useLinkedThreadOpener(ctx.threadRef, remoteChild, title);
   const provider = ctx.providersByEnvironment
     .get(remoteChild.environmentId)
-    ?.find((entry) => entry.instanceId === subagent.providerInstanceId);
-  const preview = formatCompactPreview(subagentDetailPreview(subagent));
+    ?.find((entry) => entry.instanceId === subagent?.providerInstanceId);
+  const preview = formatCompactPreview(subagent ? subagentDetailPreview(subagent) : null);
 
   return (
     <li className="list-none">
@@ -371,13 +371,19 @@ function RemoteSubagentRow(props: {
         rowId={row.key}
         depth={row.depth}
         avatar={
-          <EnvironmentSubagentAvatar
-            environmentId={ctx.threadRef.environmentId}
-            providerInstanceId={subagent.providerInstanceId}
-            driver={provider?.driver}
-            remote={remoteChild}
-            status={row.status}
-          />
+          subagent ? (
+            <EnvironmentSubagentAvatar
+              environmentId={ctx.threadRef.environmentId}
+              providerInstanceId={subagent.providerInstanceId}
+              driver={provider?.driver}
+              remote={remoteChild}
+              status={row.status}
+            />
+          ) : (
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted">
+              <ThreadRelationshipIcon fallbackIcon={BotIcon} status={row.status} />
+            </span>
+          )
         }
         title={title}
         titleBadge={
@@ -453,10 +459,17 @@ function SubagentRowItem(props: {
   );
   const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
 
-  if (subagent?.remoteChild !== undefined) {
-    return (
-      <RemoteSubagentRow row={row} subagent={{ ...subagent, remoteChild: subagent.remoteChild }} />
-    );
+  const remoteChild =
+    subagent?.remoteChild ??
+    (row.entry?.environmentId !== undefined && row.entry.threadId !== null
+      ? {
+          environmentId: row.entry.environmentId,
+          threadId: row.entry.threadId,
+          label: row.entry.environmentLabel ?? "",
+        }
+      : undefined);
+  if (remoteChild !== undefined) {
+    return <RemoteSubagentRow row={row} remoteChild={remoteChild} subagent={subagent} />;
   }
 
   const title = formatSubagentDisplayTitle(

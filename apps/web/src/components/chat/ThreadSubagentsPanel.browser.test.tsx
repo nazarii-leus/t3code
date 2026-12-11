@@ -1,6 +1,7 @@
 import "~/index.css";
 import {
   EnvironmentId,
+  NodeId,
   ThreadId,
   threadParentTag,
   type OrchestrationV2ThreadFamilyEntry,
@@ -28,6 +29,7 @@ vi.mock(import("../../state/environments"), () => ({
   useEnvironments: (() => []) as never,
   usePrimaryEnvironment: (() => null) as never,
   useEnvironment: (() => null) as never,
+  useEnvironmentIdentities: (() => []) as never,
   useEnvironmentProviders: (() => new Map()) as never,
 }));
 vi.mock(import("../../state/orchestration"), async (original) => {
@@ -131,4 +133,37 @@ it("lists child sessions and forks, and archived ones on request", async () => {
   await screen.getByRole("button", { name: "Archived" }).click();
   await expect.element(list.getByText("Old attempt")).toBeVisible();
   await expect.element(list.getByText("Archived", { exact: true })).toBeVisible();
+});
+
+it("shows a linked task under a child session as on its own environment", async () => {
+  state.shells = [
+    shell("session", { title: "Review the parser", tags: [threadParentTag(parentId)] }),
+  ];
+  const read = [
+    entry("session", { children: 1 }),
+    entry("session", {
+      kind: "linked_task",
+      taskId: NodeId.make("linked-task"),
+      environmentId: EnvironmentId.make("environment-linked"),
+      environmentLabel: "Build box",
+      parentThreadId: ThreadId.make("session"),
+      depth: 2,
+      title: "Run the build",
+      state: "running",
+      finished: false,
+      settled: null,
+      archived: null,
+      children: null,
+    }),
+  ];
+  state.children = () => read;
+
+  await using screen = await render(
+    <ThreadSubagentsPanel threadRef={scopeThreadRef(environmentId, parentId)} />,
+  );
+
+  const list = screen.getByRole("list", { name: "Subagents" });
+  await expect.element(list.getByText("Review the parser")).toBeVisible();
+  await expect.element(list.getByText("Run the build")).toBeVisible();
+  await expect.element(list.getByText("on Build box")).toBeVisible();
 });

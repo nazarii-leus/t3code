@@ -2717,9 +2717,17 @@ it.effect("reads a thread's family of every kind, nested and archived on request
       includeArchived: false,
     })).find((entry) => entry.kind === "linked_task");
     assert.deepEqual(
-      [linked?.environmentId, linked?.title, linked?.taskId, linked?.settled, linked?.archived],
+      [
+        linked?.environmentId,
+        linked?.environmentLabel,
+        linked?.title,
+        linked?.taskId,
+        linked?.settled,
+        linked?.archived,
+      ],
       [
         EnvironmentId.make("environment:family-linked"),
+        "Other machine",
         "Remote work",
         NodeId.make("node:family:linked"),
         null,

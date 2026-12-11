@@ -599,6 +599,15 @@ export function deriveThreadSubagentsOverview(input: {
     ) {
       continue;
     }
+    // A linked task's thread is in its own environment, never one of the threads here.
+    if (entry.environmentId !== undefined) {
+      addFamilyChild(entry.parentThreadId, {
+        key: `remote:${entry.environmentId}:${entry.threadId ?? entry.taskId}`,
+        threadId: null,
+        entry,
+      });
+      continue;
+    }
     if (entry.threadId !== null && isHidden(entry.threadId)) continue;
     addFamilyChild(entry.parentThreadId, {
       key: entry.threadId === null ? `task:${entry.taskId}` : `thread:${entry.threadId}`,

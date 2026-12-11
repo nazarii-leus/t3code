@@ -2840,6 +2840,8 @@ export const OrchestrationV2ThreadFamilyEntry = Schema.Struct({
   taskId: Schema.NullOr(NodeId),
   /** The linked environment a linked task runs in; absent for the rest, which are here. */
   environmentId: Schema.optional(EnvironmentId),
+  /** The name its task record gives that environment; present exactly when `environmentId` is. */
+  environmentLabel: Schema.optional(Schema.String),
   parentThreadId: ThreadId,
   /** Its place in this family: 1 under the thread read, 2 under one of its children, and so on. */
   depth: PositiveInt,
