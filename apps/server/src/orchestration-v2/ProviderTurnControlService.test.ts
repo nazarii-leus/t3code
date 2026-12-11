@@ -180,6 +180,7 @@ function layerProjectionStore(
       listAppOwnedChildThreadIds: () => Effect.die("unused listAppOwnedChildThreadIds"),
       findAppOwnedTaskThreadId: () => Effect.die("unused findAppOwnedTaskThreadId"),
       listLiveNestedThreads: () => Effect.die("unused listLiveNestedThreads"),
+      listChildSessionEdges: () => Effect.die("unused listChildSessionEdges"),
       listThreadsNamingParents: () => Effect.die("unused listThreadsNamingParents"),
       getNextTurnItemOrdinal: () => Effect.die("unused ordinal read"),
       getTurnItem: () => Effect.die("unused turn item read"),

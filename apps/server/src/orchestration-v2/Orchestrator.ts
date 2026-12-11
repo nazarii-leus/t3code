@@ -90,7 +90,6 @@ import {
   RunId,
   RUN_STOPPED_BY_USER_REASON,
   RuntimeMode,
-  subSessionParentOf,
   threadDrawnParentOf,
   threadParentTagOf,
   ThreadLinkedPullRequest,
@@ -471,6 +470,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorChildSessionRefusedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
+const isOrchestratorV2Error = Schema.is(OrchestratorV2Error);
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
@@ -2288,20 +2288,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return queue.slice(1);
   });
 
-  /** Each thread's child sessions, from one read of the active threads. */
+  /** Each thread's child sessions, including archived ones that lead to active descendants. */
   const childSessionsByParent = Effect.fn("Orchestrator.childSessionsByParent")(function* (
     threadId: ThreadId,
   ) {
-    const index = yield* projectionStore
-      .listActiveShellIndex()
+    const edges = yield* projectionStore
+      .listChildSessionEdges()
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     const sessions = new Map<string, Array<ThreadId>>();
-    for (const entry of index) {
-      const parent = subSessionParentOf(entry);
-      if (parent === null) continue;
-      const siblings = sessions.get(parent);
-      if (siblings === undefined) sessions.set(parent, [entry.id]);
-      else siblings.push(entry.id);
+    for (const { threadId, parentThreadId } of edges) {
+      const siblings = sessions.get(parentThreadId);
+      if (siblings === undefined) sessions.set(parentThreadId, [threadId]);
+      else siblings.push(threadId);
     }
     return sessions;
   });
@@ -2405,7 +2403,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Side chats go on working on their own; archive leaves a busy one active.
     for (const childId of family.get(threadId) ?? []) {
       const thread = yield* findThread(childId);
-      if (thread === null || thread.archivedAt !== null || thread.lineage.sideChat === true) {
+      if (thread === null || thread.lineage.sideChat === true) {
         continue;
       }
       if ((yield* archiveBlocker(childId, check)) !== null) {
@@ -18360,7 +18358,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
+    const prepare = dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -18389,68 +18387,75 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "Command produced no domain events.",
           }),
       ),
-      Effect.catch((cause) =>
-        Effect.gen(function* () {
-          // Refusals depend on modes and settings the user can change; a recorded rejection would
-          // block the retry.
-          if (
-            cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorChildSessionRefusedError"
-          ) {
-            return yield* cause;
-          }
-          // Resolving a turn's policy refuses the same way, from inside the decision.
-          const ceiling = runtimePolicyCeilingCause(cause);
-          if (ceiling !== undefined) {
-            const { threadId, runtimeMode, maxRuntimeMode, organization } = ceiling;
-            return yield* new OrchestratorRuntimeModeAboveCeilingError({
-              commandId: command.commandId,
-              threadId,
-              refused: "turn",
-              runtimeMode,
-              maxRuntimeMode,
-              organization,
-            });
-          }
-          const rejectedAt = yield* DateTime.now;
-          const receipt = yield* eventSink
-            .commitRejectedCommand({
-              commandId: command.commandId,
-              threadId: commandThreadId(command),
-              commandType: command.type,
-              rejectedAt,
-              error:
-                userFacingDispatchErrorMessage(cause) ??
-                (cause instanceof Error ? cause.message : String(cause)),
-            })
-            .pipe(
-              Effect.mapError(
-                (receiptCause) =>
-                  new OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause: receiptCause,
-                  }),
-              ),
-            );
-          if (
-            command.type === "queued-run.edit" &&
-            receipt.status === "rejected" &&
-            cause._tag === "OrchestratorDispatchError"
-          ) {
-            return yield* new OrchestratorCommandRejectedError({
-              commandId: cause.commandId,
-              commandType: cause.commandType,
-              cause: cause.cause,
-            });
-          }
-          return yield* cause;
-        }),
-      ),
     );
+    const reject = Effect.fn("Orchestrator.rejectCommandPlan")(function* (
+      cause: OrchestratorV2Error,
+    ) {
+      // Refusals depend on modes and settings the user can change; a recorded rejection would
+      // block the retry.
+      if (
+        cause._tag === "OrchestratorThreadAboveModeLimitError" ||
+        cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+        cause._tag === "OrchestratorChildSessionRefusedError"
+      ) {
+        return yield* cause;
+      }
+      // Resolving a turn's policy refuses the same way, from inside the decision.
+      const ceiling = runtimePolicyCeilingCause(cause);
+      if (ceiling !== undefined) {
+        const { threadId, runtimeMode, maxRuntimeMode, organization } = ceiling;
+        return yield* new OrchestratorRuntimeModeAboveCeilingError({
+          commandId: command.commandId,
+          threadId,
+          refused: "turn",
+          runtimeMode,
+          maxRuntimeMode,
+          organization,
+        });
+      }
+      const rejectedAt = yield* DateTime.now;
+      const receipt = yield* eventSink
+        .commitRejectedCommand({
+          commandId: command.commandId,
+          threadId: commandThreadId(command),
+          commandType: command.type,
+          rejectedAt,
+          error:
+            userFacingDispatchErrorMessage(cause) ??
+            (cause instanceof Error ? cause.message : String(cause)),
+        })
+        .pipe(
+          Effect.mapError(
+            (receiptCause) =>
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: receiptCause,
+              }),
+          ),
+        );
+      if (
+        command.type === "queued-run.edit" &&
+        receipt.status === "rejected" &&
+        cause._tag === "OrchestratorDispatchError"
+      ) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: cause.commandId,
+          commandType: cause.commandType,
+          cause: cause.cause,
+        });
+      }
+      return yield* cause;
+    });
+    const plan =
+      command.type === "thread.archive" ? null : yield* prepare.pipe(Effect.catch(reject));
 
-    if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
+    if (
+      plan !== null &&
+      plan.events.length === 0 &&
+      plan.effects.length === 0 &&
+      cancelledTask === undefined
+    ) {
       // A settle that ended nothing still records its receipt: a replayed Stop
       // effect then finds it instead of settling work that appeared since.
       const { resultSequence, inserted } = yield* Effect.gen(function* () {
@@ -18493,7 +18498,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedEvents: [],
       } satisfies OrchestratorV2DispatchResult;
     }
-    const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
+    const acceptedAt = plan?.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
     const committed = yield* eventSink
       .commitCommand({
         commandId: command.commandId,
@@ -18501,35 +18506,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         acceptedAt,
         events:
-          cancelledTask === undefined
-            ? plan.events
-            : [
-                ...plan.events,
-                yield* makeSystemEvent({
-                  type: "subagent.updated",
-                  threadId: cancelledTask.threadId,
-                  nodeId: cancelledTask.id,
-                  occurredAt: cancelledTask.updatedAt,
-                  payload: cancelledTask,
-                }).pipe(mapDispatchError(command)),
-              ],
-        effects: plan.effects,
-        ...(plan.cancelUnsettledEffects === undefined
+          plan === null
+            ? []
+            : cancelledTask === undefined
+              ? plan.events
+              : [
+                  ...plan.events,
+                  yield* makeSystemEvent({
+                    type: "subagent.updated",
+                    threadId: cancelledTask.threadId,
+                    nodeId: cancelledTask.id,
+                    occurredAt: cancelledTask.updatedAt,
+                    payload: cancelledTask,
+                  }).pipe(mapDispatchError(command)),
+                ],
+        effects: plan?.effects ?? [],
+        ...(plan === null ? { archivePlan: { cascadeIds, evaluate: prepare } } : {}),
+        ...(plan?.cancelUnsettledEffects === undefined
           ? {}
           : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),
-        ...(plan.updateDelegatedCompletionOnlyRunId === undefined
+        ...(plan?.updateDelegatedCompletionOnlyRunId === undefined
           ? {}
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
       })
       .pipe(
-        Effect.mapError(
-          (cause) =>
+        Effect.catch((cause) => {
+          if (
+            plan === null &&
+            cause._tag === "EventSinkWriteError" &&
+            isOrchestratorV2Error(cause.cause)
+          ) {
+            return reject(cause.cause);
+          }
+          return Effect.fail(
             new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
               cause,
             }),
-        ),
+          );
+        }),
       );
 
     if (committed.receipt.status === "rejected") {
@@ -18622,17 +18638,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-  // Archive holds a parent's lock while it checks the parent's child sessions. A child session's
-  // message, or a thread taking a parent tag, takes that lock too, so neither commits in between.
-  const withSessionParentLock = <A, E, R>(
-    threadId: ThreadId,
-    parentId: string | null,
-    dispatch: Effect.Effect<A, E, R>,
-  ) =>
-    parentId === null || parentId === threadId
-      ? dispatch
-      : threadDispatch.withLock(ThreadId.make(parentId), dispatch);
-
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -18704,23 +18709,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
     if (message?.type === "message.dispatch") {
-      const thread = yield* findThread(message.threadId);
       return yield* messageIntake.withLock(
         message.threadId,
-        withSessionParentLock(
-          message.threadId,
-          thread === null ? null : subSessionParentOf(thread),
-          mayStartSubagentFollowup(message)
-            ? withSubagentParentLock(message.threadId, dispatch)
-            : dispatch,
-        ),
-      );
-    }
-    if (command.type === "thread.tag.set" && command.tagged) {
-      return yield* withSessionParentLock(
-        command.threadId,
-        threadParentTagOf([command.tag]),
-        dispatch,
+        mayStartSubagentFollowup(message)
+          ? withSubagentParentLock(message.threadId, dispatch)
+          : dispatch,
       );
     }
     // Answering a message-mode question can also start a follow-up.

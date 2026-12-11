@@ -374,7 +374,15 @@ const archiveFixture = (name: string) =>
       createdAt: "2026-09-07T00:00:00.000Z",
     });
     const id = (key: string) => ThreadId.make(`${name}-${key}`);
-    const create = (threadId: ThreadId, tags?: ReadonlyArray<string>) =>
+    const create = (
+      threadId: ThreadId,
+      tags?: ReadonlyArray<string>,
+      initialMessage?: {
+        readonly messageId: MessageId;
+        readonly text: string;
+        readonly attachments: [];
+      },
+    ) =>
       orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
@@ -389,6 +397,7 @@ const archiveFixture = (name: string) =>
         branch: null,
         worktreePath: null,
         ...(tags === undefined ? {} : { tags }),
+        ...(initialMessage === undefined ? {} : { initialMessage }),
       });
     const send = (
       threadId: ThreadId,
@@ -8764,61 +8773,202 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["message", "parent tag"] as const)(
-    "a child session's %s waits for its parent's lock, which archive holds while it checks",
-    (change) =>
-      Effect.gen(function* () {
-        const fixture = yield* archiveFixture(`archive-lock-${change.replace(" ", "-")}`);
-        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-        const parentId = fixture.id("parent");
-        const childId = fixture.id("child");
-        yield* fixture.create(parentId);
-        yield* fixture.create(childId, change === "message" ? [threadParentTag(parentId)] : []);
-
-        const lockHeld = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const holder = yield* executor
-          .withLock(
-            parentId,
-            Deferred.succeed(lockHeld, undefined).pipe(Effect.andThen(Deferred.await(release))),
-          )
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(lockHeld);
-        const parentLockRequested = yield* Deferred.make<void>();
-        const withLock = executor.withLock;
-        const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
-          key,
-          effect,
-        ) =>
-          key === parentId
-            ? Deferred.succeed(parentLockRequested, undefined).pipe(
-                Effect.andThen(withLock(key, effect)),
-              )
-            : withLock(key, effect);
-        const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
-        yield* Effect.gen(function* () {
-          const change$ =
-            change === "message"
-              ? fixture.send(childId, "first")
-              : fixture.orchestrator.dispatch({
-                  type: "thread.tag.set",
-                  commandId: CommandId.make(`${childId}:adopt`),
-                  threadId: childId,
-                  tag: threadParentTag(parentId),
-                  tagged: true,
-                });
-          const changeFiber = yield* change$.pipe(Effect.forkChild({ startImmediately: true }));
-          yield* Effect.raceFirst(
-            Deferred.await(parentLockRequested),
-            Fiber.join(changeFiber).pipe(
-              Effect.andThen(Effect.die("The child changed without its parent's lock.")),
-            ),
+  it.effect("archives a side chat without deadlocking a refused parent tag change", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("archive-tag-lock");
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const parentId = fixture.id("parent");
+      const sideChatId = fixture.id("side-chat");
+      yield* fixture.create(parentId);
+      const parent = (yield* fixture.projection(parentId)).thread;
+      yield* fixture.write([
+        {
+          id: EventId.make(`${sideChatId}:created`),
+          type: "thread.created",
+          threadId: sideChatId,
+          occurredAt: parent.createdAt,
+          payload: {
+            ...parent,
+            id: sideChatId,
+            lineage: {
+              parentThreadId: parentId,
+              rootThreadId: parentId,
+              relationshipToParent: "fork",
+              sideChat: true,
+            },
+          },
+        },
+      ]);
+      const archiveReachedChild = yield* Deferred.make<void>();
+      const tagReachedParent = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      const withLock = executor.withLock;
+      let sawParent = false;
+      let sawChild = false;
+      const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+        key,
+        effect,
+      ) => {
+        if (key === sideChatId && !sawChild) {
+          sawChild = true;
+          return Deferred.succeed(archiveReachedChild, undefined).pipe(
+            Effect.andThen(Deferred.await(proceed)),
+            Effect.andThen(withLock(key, effect)),
           );
-          yield* Deferred.succeed(release, undefined);
-          yield* Fiber.join(holder);
-          yield* Fiber.join(changeFiber);
-        }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
+        }
+        if (key === parentId) {
+          if (sawParent) {
+            return Deferred.succeed(tagReachedParent, undefined).pipe(
+              Effect.andThen(withLock(key, effect)),
+            );
+          }
+          sawParent = true;
+        }
+        return withLock(key, effect);
+      };
+      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      yield* Effect.addFinalizer(() => Effect.sync(() => lockSpy.mockRestore()));
+      const archive = yield* fixture.orchestrator
+        .dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`${parentId}:archive`),
+          threadId: parentId,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(archiveReachedChild);
+      const tag = yield* fixture.orchestrator
+        .dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make(`${parentId}:adopt`),
+          threadId: parentId,
+          tag: threadParentTag(sideChatId),
+          tagged: true,
+        })
+        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+      yield* Effect.raceFirst(Deferred.await(tagReachedParent), Fiber.await(tag));
+      yield* Deferred.succeed(proceed, undefined);
+      yield* Fiber.join(archive);
+      const refusal = yield* Fiber.join(tag);
+      assert.instanceOf(refusal, Orchestrator.OrchestratorChildSessionRefusedError);
+      assert.isNotNull(yield* fixture.archivedAt(sideChatId));
+    }),
+  );
+
+  it.effect("accepts simultaneous sends into reciprocal legacy parent tags", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("reciprocal-tag-sends");
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const a = fixture.id("a");
+      const b = fixture.id("b");
+      yield* fixture.create(a);
+      yield* fixture.create(b);
+      for (const [threadId, parentId] of [
+        [a, b],
+        [b, a],
+      ] as const) {
+        const { thread } = yield* fixture.projection(threadId);
+        yield* fixture.write([
+          {
+            id: EventId.make(`${thread.id}:legacy-parent`),
+            type: "thread.metadata-updated",
+            threadId: thread.id,
+            occurredAt: thread.updatedAt,
+            payload: { ...thread, tags: [threadParentTag(parentId)] },
+          },
+        ]);
+      }
+      const bothLocked = yield* Deferred.make<void>();
+      const locked = new Set<ThreadId>();
+      const withLock = executor.withLock;
+      const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+        key,
+        effect,
+      ) =>
+        withLock(
+          key,
+          Effect.gen(function* () {
+            if ((key === a || key === b) && !locked.has(key)) {
+              locked.add(key);
+              if (locked.size === 2) yield* Deferred.succeed(bothLocked, undefined);
+              yield* Deferred.await(bothLocked);
+            }
+            return yield* effect;
+          }),
+        );
+      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      yield* Effect.addFinalizer(() => Effect.sync(() => lockSpy.mockRestore()));
+      yield* Effect.all([fixture.send(a, "first"), fixture.send(b, "first")], {
+        concurrency: "unbounded",
+      });
+      assert.lengthOf((yield* fixture.projection(a)).runs, 1);
+      assert.lengthOf((yield* fixture.projection(b)).runs, 1);
+    }),
+  );
+
+  it.effect.each(["message", "launch prompt"] as const)(
+    "rechecks archive when a descendant commits a %s before archive commits",
+    (start) =>
+      Effect.gen(function* () {
+        const fixture = yield* archiveFixture(`archive-racing-${start.replace(" ", "-")}`);
+        const sink = yield* EventSink.EventSinkV2;
+        const root = fixture.id("root");
+        const middle = fixture.id("middle");
+        const leaf = fixture.id("leaf");
+        yield* fixture.create(root);
+        yield* fixture.create(middle, [threadParentTag(root)]);
+        if (start === "message") yield* fixture.create(leaf, [threadParentTag(middle)]);
+        const archiveReady = yield* Deferred.make<void>();
+        const proceed = yield* Deferred.make<void>();
+        const commit = sink.commitCommand;
+        const commitSpy = vi
+          .spyOn(sink, "commitCommand")
+          .mockImplementation((input) =>
+            input.commandType === "thread.archive"
+              ? Deferred.succeed(archiveReady, undefined).pipe(
+                  Effect.andThen(Deferred.await(proceed)),
+                  Effect.andThen(commit(input)),
+                )
+              : commit(input),
+          );
+        yield* Effect.addFinalizer(() => Effect.sync(() => commitSpy.mockRestore()));
+        const archive = yield* fixture
+          .refusal(root)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(archiveReady);
+        if (start === "message") {
+          yield* fixture.send(leaf, "first");
+        } else {
+          yield* fixture.create(leaf, [threadParentTag(middle)], {
+            messageId: MessageId.make(`${leaf}:first`),
+            text: "Work on it.",
+            attachments: [],
+          });
+        }
+        yield* Deferred.succeed(proceed, undefined);
+        assert.include(yield* Fiber.join(archive), "unfinished work");
+        assert.isNull(yield* fixture.archivedAt(root));
+        assert.lengthOf((yield* fixture.projection(leaf)).runs, 1);
       }),
+  );
+
+  it.effect("checks working child sessions beneath an archived intermediate", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("archive-intermediate");
+      const root = fixture.id("root");
+      const middle = fixture.id("middle");
+      const leaf = fixture.id("leaf");
+      yield* fixture.create(root);
+      yield* fixture.create(middle, [threadParentTag(root)]);
+      yield* fixture.create(leaf, [threadParentTag(middle)]);
+      yield* fixture.orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`${middle}:archive`),
+        threadId: middle,
+      });
+      yield* fixture.send(leaf, "first");
+      assert.include(yield* fixture.refusal(root), "unfinished work");
+      assert.isNull(yield* fixture.archivedAt(root));
+    }),
   );
 
   it.effect("unarchives only the side chats an archive from before recorded commands took", () =>

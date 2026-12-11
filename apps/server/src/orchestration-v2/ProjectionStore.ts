@@ -96,6 +96,7 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  subSessionParentOf,
   threadDrawnParentOf,
   threadParentTag,
 } from "@t3tools/contracts";
@@ -711,6 +712,11 @@ export interface ProjectionStoreV2Shape {
   readonly listLiveNestedThreads: (
     threadId: ThreadId,
   ) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
+    ProjectionStoreV2Error
+  >;
+  /** Undeleted child sessions, including archived ones, by their `parent:` tag. */
+  readonly listChildSessionEdges: () => Effect.Effect<
     ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
     ProjectionStoreV2Error
   >;
@@ -8247,6 +8253,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
         Effect.mapError(controlReadError(threadId)),
       );
+    const listChildSessionEdges = Effect.fn("ProjectionStore.listChildSessionEdges")(
+      function* () {
+        const rows = yield* sql<{
+          readonly thread_id: string;
+          readonly relationship_to_parent: string | null;
+          readonly tags: string | null;
+        }>`SELECT
+          t.thread_id,
+          ${indexedField("$.lineage.relationshipToParent")} AS relationship_to_parent,
+          ${indexedField("$.tags")} AS tags
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL AND instr(t.payload_json, '"parent:') > 0`;
+        return rows.flatMap((row) => {
+          const parent = subSessionParentOf({
+            tags: row.tags === null ? undefined : decodeIndexTags(row.tags),
+            lineage: { relationshipToParent: row.relationship_to_parent },
+          });
+          return parent === null
+            ? []
+            : [{ threadId: ThreadId.make(row.thread_id), parentThreadId: ThreadId.make(parent) }];
+        });
+      },
+      (effect) => effect.pipe(Effect.mapError(shellSnapshotReadError)),
+    );
     const listThreadsNamingParents: ProjectionStoreV2Shape["listThreadsNamingParents"] = (
       threadIds,
     ) =>
@@ -12800,6 +12830,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
+      listChildSessionEdges: readOnReader(listChildSessionEdges),
       listThreadsNamingParents: readOnReader(listThreadsNamingParents),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
