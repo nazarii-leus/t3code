@@ -137,6 +137,8 @@ export interface ProviderAccountsController {
    */
   readonly switchForLimit: (input: {
     readonly failedAt: string | null;
+    /** When the failed run started: an account active since then that holds the same limit owns it. */
+    readonly startedAt?: string | null;
     readonly windowId: string | null;
     readonly windowLabel: string | null;
     readonly resetAt: string | null;

@@ -227,6 +227,8 @@ const makeSweep = Effect.gen(function* () {
     if (!accounts) return undefined;
     const names = yield* accounts.switchForLimit({
       failedAt: DateTime.formatIso(thread.latestRunCompletedAt ?? thread.updatedAt),
+      startedAt:
+        thread.latestRunStartedAt === null ? null : DateTime.formatIso(thread.latestRunStartedAt),
       windowId: null,
       windowLabel: null,
       resetAt: thread.usageLimitResetAt ?? null,

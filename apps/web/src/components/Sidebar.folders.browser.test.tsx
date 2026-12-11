@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   type LocalApi,
   ProjectId,
+  RunId,
   type SidebarFolderEntry,
   ThreadId,
 } from "@t3tools/contracts";
@@ -34,6 +35,7 @@ import type { Project } from "../types";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
+import { SidebarStateMark } from "./sidebar/SidebarStateMark";
 import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -1156,8 +1158,8 @@ describe("sidebar folders", () => {
       const branch = part(child, "[data-branch=corner], [data-branch=stub]");
       near(branch.right, titleOf(child).left - 3);
       near(branch.bottom, middleOf(child));
-      // A child's title sits one short step (14px) further in than its parent's.
-      near(titleOf(child).left - titleOf(parent).left, 14);
+      // A child's title sits one step (20px) further in than its parent's.
+      near(titleOf(child).left - titleOf(parent).left, 20);
     }
     // The lead's line starts under its title; the line of its list runs past its child's child.
     expect(part(1, "[data-branch=opens]").top).toBeGreaterThan(middleOf(1) + 5);
@@ -1175,7 +1177,62 @@ describe("sidebar folders", () => {
     expect(row(4)).not.toBeNull();
   });
 
-  it("lists a child session under its parent before its first message, one short step in", async () => {
+  it("starts every level one 20px step right of its parent's title", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Lead child", { tags: ["in:Team", "parent:thread-1"] }),
+        thread(3, "Ops work", { tags: ["in:Team/Ops"] }),
+        thread(4, "Deep work", { tags: ["in:Team/Ops/Deep"] }),
+        thread(5, "Ops done", { tags: ["in:Team/Ops"], settled: true }),
+      ],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    // Settled threads are listed once the server's config is known.
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    // The real styles, so positions are what the app draws.
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await using screen = await renderSidebar();
+    // Where a piece of text starts on screen.
+    const textX = (root: Element, text: string) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        if (node.textContent?.trim() !== text) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().left;
+      }
+      throw new Error(`no text ${text}`);
+    };
+    const folder = (path: string) =>
+      screen.container.querySelector(`[data-sidebar-row="ufolder:${path}"]`)!;
+    const session = (index: number) =>
+      screen.container.querySelector(`[data-sidebar-row="${ENV}:thread-${index}"]`)!;
+    await vi.waitFor(() => expect(session(4)).not.toBeNull());
+    const near = (actual: number, expected: number) =>
+      expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
+    const team = textX(folder("Team"), "Team");
+    const ops = textX(folder("Team/Ops"), "Ops");
+    const deep = textX(folder("Team/Ops/Deep"), "Deep");
+    near(textX(session(1), "Lead"), team + 20);
+    near(textX(session(2), "Lead child"), textX(session(1), "Lead") + 20);
+    near(ops, team + 20);
+    near(textX(session(3), "Ops work"), ops + 20);
+    near(deep, ops + 20);
+    near(textX(session(4), "Deep work"), deep + 20);
+    const settled = page.getByRole("button", { name: "Settled", exact: true }).element();
+    near(textX(settled, "Settled"), ops + 20);
+  });
+
+  it("lists a child session under its parent before its first message, one step in", async () => {
     const { stack } = setup({ threads: THREADS, layout: [], routeThread: 1 });
     using _stack = stack;
     const draftId = DraftId.make("draft-child-of-pul");
@@ -1204,7 +1261,7 @@ describe("sidebar folders", () => {
       Number.parseFloat(getComputedStyle(element).paddingInlineStart);
     const fontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
     expect(inset(draftRow.element().querySelector("[role=button]")!) - inset(parentRow)).toBe(
-      0.875 * fontSize,
+      1.25 * fontSize,
     );
   });
 
@@ -1407,6 +1464,208 @@ describe("sidebar folders", () => {
     expect(screen.container.querySelector('[data-sidebar-row="local:thread-3"]')).toBeNull();
     expect(screen.container.querySelector('[data-sidebar-row="local:thread-4"]')).toBeNull();
     expect(page.getByRole("button", { name: "Settled", exact: true }).query()).toBeNull();
+  });
+
+  it("draws nothing as the state mark of an idle session", async () => {
+    await using idle = await render(<SidebarStateMark cls="idle" />);
+    expect(idle.container.querySelector("svg")).toBeNull();
+    await using working = await render(<SidebarStateMark cls="working" />);
+    expect(working.container.querySelector("svg")).not.toBeNull();
+  });
+
+  it("keeps a finished delegated task under its parent until it is read, and never loses it", async () => {
+    // A task that finished at 10:00, seen before (unread) or after (read).
+    const finished = (shell: EnvironmentThreadShell, seenAt: string): EnvironmentThreadShell => ({
+      ...shell,
+      latestRun: {
+        runId: RunId.make(`run-${shell.id}`),
+        status: "completed",
+        requestedAt: "2026-11-20T09:30:00.000Z",
+        startedAt: "2026-11-20T09:30:00.000Z",
+        completedAt: "2026-11-20T10:00:00.000Z",
+        assistantMessageId: null,
+      },
+      lastVisitedAt: seenAt,
+    });
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        finished(
+          thread(2, "Unread task", { tags: ["in:Team"], childOf: { parent: 1, by: "mcp" } }),
+          "2026-11-20T09:45:00.000Z",
+        ),
+        finished(
+          thread(3, "Read task", { tags: ["in:Team"], childOf: { parent: 1, by: "mcp" } }),
+          "2026-11-20T11:00:00.000Z",
+        ),
+        thread(4, "Unfiled lead"),
+        finished(
+          thread(5, "Unfiled task", { childOf: { parent: 4, by: "mcp" } }),
+          "2026-11-20T11:00:00.000Z",
+        ),
+        thread(6, "Quiet lead", { tags: ["in:Quiet"] }),
+        finished(
+          thread(7, "Quiet task", { tags: ["in:Quiet"], childOf: { parent: 6, by: "mcp" } }),
+          "2026-11-20T11:00:00.000Z",
+        ),
+      ],
+      layout: [{ path: "Team" }, { path: "Quiet", hideSettled: true }],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const row = (index: number) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-${index}"]`);
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-2 <local:thread-1>"),
+    );
+    // Unread, it stays under its parent and says so.
+    expect(row(2)!.querySelector("[data-testid=sidebar-row-state] svg")).not.toBeNull();
+    // Read, it goes to the folder's Settled list.
+    expect(row(3)).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "Settled", exact: true }));
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-3 <ufolder:Team>"),
+    );
+    // Where no Settled list is drawn, it stays under its parent.
+    expect(row(5)?.dataset.sidebarParent).toBe("local:thread-4");
+    expect(row(7)?.dataset.sidebarParent).toBe("local:thread-6");
+  });
+
+  it("dims a read delegated task kept under its parent where no Settled list is drawn", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Unfiled lead"),
+        {
+          ...thread(2, "Read task", { childOf: { parent: 1, by: "mcp" } }),
+          latestRun: {
+            runId: RunId.make("run-thread-2"),
+            status: "completed",
+            requestedAt: "2026-11-20T09:30:00.000Z",
+            startedAt: "2026-11-20T09:30:00.000Z",
+            completedAt: "2026-11-20T10:00:00.000Z",
+            assistantMessageId: null,
+          },
+          lastVisitedAt: "2026-11-20T11:00:00.000Z",
+        },
+        thread(3, "Filed", { tags: ["in:Team"] }),
+      ],
+      layout: [],
+      routeThread: 3,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const row = () =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-2"]`);
+    await vi.waitFor(() => expect(row()?.dataset.sidebarParent).toBe("local:thread-1"));
+    expect(row()!.className).toContain("text-sidebar-muted-foreground");
+  });
+
+  it("leaves a settled parent in Settled with its unread finished task", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Old lead", { tags: ["in:Team"], settled: true }),
+        {
+          ...thread(2, "Unread task", { tags: ["in:Team"], childOf: { parent: 1, by: "mcp" } }),
+          latestRun: {
+            runId: RunId.make("run-thread-2"),
+            status: "completed",
+            requestedAt: "2026-11-20T09:30:00.000Z",
+            startedAt: "2026-11-20T09:30:00.000Z",
+            completedAt: "2026-11-20T10:00:00.000Z",
+            assistantMessageId: null,
+          },
+          lastVisitedAt: "2026-11-20T09:45:00.000Z",
+        },
+        thread(3, "Daily plan", { tags: ["in:Team"] }),
+      ],
+      layout: [],
+      routeThread: 3,
+    });
+    using _stack = stack;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    await using screen = await renderSidebar();
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-3 <ufolder:Team>"),
+    );
+    expect(screen.container.querySelector('[data-sidebar-row="local:thread-1"]')).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "Settled", exact: true }));
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toEqual(
+        expect.arrayContaining([
+          "local:thread-1 <ufolder:Team>",
+          "local:thread-2 <local:thread-1>",
+        ]),
+      ),
+    );
+  });
+
+  it("keeps the open delegated task under its parent after it is read", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        {
+          ...thread(2, "Open task", { tags: ["in:Team"], childOf: { parent: 1, by: "mcp" } }),
+          latestRun: {
+            runId: RunId.make("run-thread-2"),
+            status: "completed",
+            requestedAt: "2026-11-20T09:30:00.000Z",
+            startedAt: "2026-11-20T09:30:00.000Z",
+            completedAt: "2026-11-20T10:00:00.000Z",
+            assistantMessageId: null,
+          },
+          // Opening it marked it read.
+          lastVisitedAt: "2026-11-20T11:00:00.000Z",
+        },
+      ],
+      layout: [],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await vi.waitFor(() =>
+      expect(treeRows(screen.container)).toContain("local:thread-2 <local:thread-1>"),
+    );
+  });
+
+  it("starts a parent's tree line in a project folder too", async () => {
+    const { stack } = setup({
+      threads: [thread(1, "Lead"), thread(2, "Child", { tags: ["parent:thread-1"] })],
+      layout: [],
+      routeThread: 1,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const row = (index: number) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-${index}"]`);
+    await vi.waitFor(() => expect(row(2)).not.toBeNull());
+    expect(row(1)!.closest("li")!.querySelector("[data-branch=opens]")).not.toBeNull();
+  });
+
+  it("draws no tree lines on a child kept alone under folded Unfiled", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Unfiled lead"),
+        thread(2, "Unfiled child", { tags: ["parent:thread-1"] }),
+        thread(3, "Second child", { tags: ["parent:thread-1"] }),
+        // One filed thread, so the sidebar draws folders and Unfiled.
+        thread(4, "Filed", { tags: ["in:Team"] }),
+      ],
+      layout: [],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    const row = (index: number) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-${index}"]`);
+    await vi.waitFor(() => expect(row(3)).not.toBeNull());
+    await userEvent.click(page.getByRole("button", { name: /^Unfiled/, expanded: true }));
+    await vi.waitFor(() => expect(row(3)).toBeNull());
+    expect(row(2)).not.toBeNull();
+    expect(row(2)!.closest("li")!.querySelector("[data-testid=sidebar-branch-lines]")).toBeNull();
   });
 
   it("files a dragged row into the folder it is dropped on, and out again on Unfiled", async () => {

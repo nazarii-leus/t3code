@@ -5,9 +5,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeClaudeAccounts, pickAccountSwitchTarget } from "./ClaudeAccounts.ts";
 import { ClaudeAccountStoreError } from "./ClaudeAccountStore.ts";
+import type { StoredAccountProbe } from "./ClaudeAccounts.ts";
 
 const NOW = Date.parse("2026-11-21T12:00:00.000Z");
 const account = (
@@ -136,7 +138,11 @@ const login = (accountUuid: string, organizationUuid: string, refreshToken: stri
 });
 
 /** A Claude folder with A signed in and B, C stored; C's probe fails with a timeout. */
-const service = Effect.fn("service")(function* (extraFiles: Record<string, unknown> = {}) {
+const service = Effect.fn("service")(function* (
+  extraFiles: Record<string, unknown> = {},
+  probeOf?: (account: string) => StoredAccountProbe | undefined,
+  activeUsage?: unknown,
+) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-service-" });
@@ -167,6 +173,8 @@ const service = Effect.fn("service")(function* (extraFiles: Record<string, unkno
     locks: { withLocks: (_dir, effect) => effect },
     probeStored: (accountDir) => {
       probed.push(path.basename(accountDir));
+      const own = probeOf?.(path.basename(accountDir));
+      if (own) return Effect.succeed(own);
       return accountDir.endsWith("acct-c.org")
         ? Effect.fail(new ClaudeAccountStoreError({ operation: "probe", detail: "timed out" }))
         : Effect.succeed({
@@ -183,7 +191,7 @@ const service = Effect.fn("service")(function* (extraFiles: Record<string, unkno
       version: "2.1.328",
       auth: { status: "authenticated" },
       models: [{ slug: "claude-fable-5-2" }],
-      usageLimits: {
+      usageLimits: activeUsage ?? {
         checkedAt: "2026-11-21T12:00:00.000Z",
         windows: [
           {
@@ -206,6 +214,13 @@ const service = Effect.fn("service")(function* (extraFiles: Record<string, unkno
     probed,
     folderToken,
     writeFile: (file: string, value: unknown) => write(path.join(root, file), value),
+    readIndex: fileSystem
+      .readFileString(path.join(storeDir, "index.json"))
+      .pipe(
+        Effect.map(
+          (text) => JSON.parse(text) as { limitedUntil: Record<string, Record<string, string>> },
+        ),
+      ),
   };
 });
 
@@ -247,6 +262,294 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           expect(second).toEqual(first);
           expect(yield* t.folderToken).toBe("rt-b");
         }),
+    );
+
+    it.effect(
+      "charges a limit to the account that held it during the run, not the one active at its end",
+      () =>
+        Effect.gen(function* () {
+          const resetAt = "2100-01-01T00:00:00.000Z";
+          // B's own reading: the window its limit filled, until that reset.
+          const t = yield* service({}, (account) =>
+            account === "acct-b.org"
+              ? {
+                  models: ["claude-fable-5-2"],
+                  usageLimits: {
+                    checkedAt: "2026-11-21T12:00:00.000Z",
+                    windows: [
+                      {
+                        id: "five_hour",
+                        kind: "session",
+                        label: "5-hour",
+                        usedPercent: 100,
+                        resetsAt: resetAt,
+                      },
+                    ],
+                  },
+                }
+              : undefined,
+          );
+          yield* t.accounts.checkUsage(null);
+          const user = { clientId: null, kind: "web" as const };
+          const at = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+          yield* t.accounts.use("acct-b.org", user);
+          yield* TestClock.adjust("1 second");
+          const startedAt = yield* at;
+          yield* TestClock.adjust("1 second");
+          // B's own limit, while B is active.
+          const limit = { startedAt, windowId: null, windowLabel: null, resetAt, modelsInUse: [] };
+          yield* t.accounts.switchForLimit({ ...limit, failedAt: yield* at });
+          yield* TestClock.adjust("1 second");
+          yield* t.accounts.use("acct-a.org", user);
+          yield* TestClock.adjust("1 second");
+          // A run that started on B reports the same limit after the switch to A.
+          yield* t.accounts.switchForLimit({ ...limit, failedAt: yield* at });
+          const { limitedUntil } = yield* t.readIndex;
+          expect(limitedUntil["acct-b.org"]?.limit).toBe(resetAt);
+          expect(limitedUntil["acct-a.org"]).toBeUndefined();
+        }),
+    );
+
+    it.effect(
+      "keeps the active account's limits: its snapshot can still hold the last account's usage",
+      () =>
+        Effect.gen(function* () {
+          const entry = (id: string) => ({
+            id,
+            name: id,
+            email: null,
+            organizationUuid: "org",
+            organizationName: null,
+            organizationKind: "personal",
+            plan: null,
+            autoSwitch: true,
+            addedAt: "2026-11-22T00:00:00.000Z",
+          });
+          const t = yield* service(
+            {
+              "store/index.json": {
+                version: 1,
+                accounts: [entry("acct-a.org"), entry("acct-b.org"), entry("acct-c.org")],
+                history: [],
+                autoSwitchLog: [],
+                pausedUntil: null,
+                limitedUntil: { "acct-a.org": { limit: "2026-12-12T19:00:00.000Z" } },
+              },
+            },
+            undefined,
+            {
+              checkedAt: "2026-12-11T07:33:00.000Z",
+              windows: [
+                {
+                  id: "five_hour",
+                  kind: "session",
+                  label: "5-hour",
+                  usedPercent: 5,
+                  resetsAt: "2026-12-11T10:59:59.511Z",
+                },
+              ],
+            },
+          );
+          yield* t.accounts.refresh;
+          expect((yield* t.readIndex).limitedUntil["acct-a.org"]?.limit).toBe(
+            "2026-12-12T19:00:00.000Z",
+          );
+        }),
+    );
+
+    it.effect(
+      "after a switch during the run, charges the account whose reading allows the limit, and stays",
+      () =>
+        Effect.gen(function* () {
+          const resetAt = "2100-01-01T00:00:00.000Z";
+          const reading = (used: number, resets: string) => ({
+            models: ["claude-fable-5-2"],
+            usageLimits: {
+              checkedAt: "2026-11-21T12:00:00.000Z",
+              windows: [
+                {
+                  id: "five_hour",
+                  kind: "session" as const,
+                  label: "5-hour",
+                  usedPercent: used,
+                  resetsAt: resets,
+                },
+              ],
+            },
+          });
+          // A's own window filled up until the limit's reset; B has room and resets at another time.
+          const t = yield* service(
+            {},
+            (account) =>
+              account === "acct-a.org"
+                ? reading(100, resetAt)
+                : account === "acct-b.org"
+                  ? reading(10, "2026-11-21T15:00:00.000Z")
+                  : undefined,
+            // B, active when the failure arrives, reads its own room.
+            reading(10, "2026-11-21T15:00:00.000Z").usageLimits,
+          );
+          yield* t.accounts.checkUsage(null);
+          const at = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+          const startedAt = yield* at;
+          yield* TestClock.adjust("1 second");
+          yield* t.accounts.use("acct-b.org", { clientId: null, kind: "web" });
+          yield* t.accounts.checkUsage(null);
+          yield* TestClock.adjust("1 second");
+          // The run that started on A reports A's limit after the switch to B.
+          const result = yield* t.accounts.switchForLimit({
+            startedAt,
+            failedAt: yield* at,
+            windowId: null,
+            windowLabel: null,
+            resetAt,
+            modelsInUse: [],
+          });
+          const { limitedUntil } = yield* t.readIndex;
+          expect(limitedUntil["acct-a.org"]?.limit).toBe(resetAt);
+          expect(limitedUntil["acct-b.org"]).toBeUndefined();
+          expect(result).toBeDefined();
+          expect(yield* t.folderToken).toBe("rt-b");
+        }),
+    );
+
+    it.effect(
+      "after a switch during the run, does not hold a reading taken before the failure against an account",
+      () =>
+        Effect.gen(function* () {
+          const resetAt = "2100-01-01T00:00:00.000Z";
+          const room = {
+            checkedAt: "2026-11-21T12:00:00.000Z",
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session" as const,
+                label: "5-hour",
+                usedPercent: 10,
+                resetsAt: "2026-11-21T15:00:00.000Z",
+              },
+            ],
+          };
+          // A's readings are from before the failure: they still show room. B, active at the failure, reads its own room.
+          const t = yield* service(
+            {},
+            (account) =>
+              account === "acct-a.org"
+                ? { models: ["claude-fable-5-2"], usageLimits: room }
+                : undefined,
+            room,
+          );
+          yield* t.accounts.checkUsage(null);
+          yield* TestClock.adjust("1 second");
+          const at = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+          const startedAt = yield* at;
+          yield* TestClock.adjust("1 second");
+          yield* t.accounts.use("acct-b.org", { clientId: null, kind: "web" });
+          yield* TestClock.adjust("1 second");
+          yield* t.accounts.switchForLimit({
+            startedAt,
+            failedAt: yield* at,
+            windowId: null,
+            windowLabel: null,
+            resetAt,
+            modelsInUse: [],
+          });
+          const { limitedUntil } = yield* t.readIndex;
+          expect(limitedUntil["acct-a.org"]?.limit).toBe(resetAt);
+          expect(limitedUntil["acct-b.org"]).toBeUndefined();
+        }),
+    );
+
+    it.effect(
+      "drops a mark the account's own fresh reading contradicts, and shows the marks in force",
+      () =>
+        Effect.gen(function* () {
+          const entry = (id: string) => ({
+            id,
+            name: id,
+            email: null,
+            organizationUuid: "org",
+            organizationName: null,
+            organizationKind: "personal",
+            plan: null,
+            autoSwitch: true,
+            addedAt: "2026-11-22T00:00:00.000Z",
+          });
+          const window = (
+            id: string,
+            kind: "session" | "weekly",
+            used: number,
+            resetsAt: string,
+          ) => ({
+            id,
+            kind,
+            label: id,
+            usedPercent: used,
+            resetsAt,
+          });
+          const t = yield* service(
+            {
+              "store/index.json": {
+                version: 1,
+                accounts: [entry("acct-a.org"), entry("acct-b.org"), entry("acct-c.org")],
+                history: [],
+                autoSwitchLog: [],
+                pausedUntil: null,
+                limitedUntil: {
+                  "acct-a.org": { five_hour: "1970-01-01T00:00:00.000Z" },
+                  // Charged to B, though none of B's windows resets then (his lvairo, 2026-12-11).
+                  "acct-b.org": { limit: "2026-12-12T19:00:00.000Z" },
+                  // C's own weekly limit.
+                  "acct-c.org": { limit: "2026-12-12T19:00:00.000Z" },
+                },
+              },
+            },
+            (account) =>
+              account === "acct-b.org"
+                ? {
+                    models: ["claude-fable-5-2"],
+                    usageLimits: {
+                      checkedAt: "2026-12-11T07:33:00.000Z",
+                      windows: [
+                        window("five_hour", "session", 5, "2026-12-11T10:59:59.511Z"),
+                        window("seven_day", "weekly", 61, "2026-12-15T06:59:59.511Z"),
+                        window("seven_day_fable", "weekly", 16, "2026-12-15T06:59:59.511Z"),
+                      ],
+                    },
+                  }
+                : account === "acct-c.org"
+                  ? {
+                      models: ["claude-fable-5-2"],
+                      usageLimits: {
+                        checkedAt: "2026-12-11T07:33:00.000Z",
+                        windows: [window("seven_day", "weekly", 40, "2026-12-12T19:00:00.364Z")],
+                      },
+                    }
+                  : undefined,
+          );
+          const snapshot = yield* t.accounts.checkUsage(null);
+          const { limitedUntil } = yield* t.readIndex;
+          expect(limitedUntil["acct-b.org"]?.limit).toBeUndefined();
+          expect(limitedUntil["acct-c.org"]?.limit).toBe("2026-12-12T19:00:00.000Z");
+          const row = (id: string) => snapshot.accounts.find((account) => account.id === id);
+          expect(row("acct-a.org")?.limitedUntil).toBeUndefined();
+          expect(row("acct-b.org")?.limitedUntil).toBeUndefined();
+          expect(row("acct-c.org")?.limitedUntil).toBe("2026-12-12T19:00:00.000Z");
+        }),
+    );
+
+    it.effect("says a stored account's usage could not be read when its probe brings none", () =>
+      Effect.gen(function* () {
+        const t = yield* service({}, (account) =>
+          account === "acct-b.org"
+            ? { models: ["claude-fable-5-2"], usageLimits: undefined }
+            : undefined,
+        );
+        const snapshot = yield* t.accounts.checkUsage(null);
+        const b = snapshot.accounts.find((account) => account.id === "acct-b.org");
+        expect(b?.usageLimits).toBeNull();
+        expect(b?.usageError).toBeTruthy();
+      }),
     );
 
     it.effect("fills a known account's missing organization kind from that account's profile", () =>

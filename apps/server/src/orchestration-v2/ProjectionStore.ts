@@ -241,6 +241,8 @@ export type ProjectionLimitSwitchCandidate = ProjectionLimitRecoveryCandidate &
   Pick<OrchestrationV2ThreadShell, "projectId" | "modelSelection"> & {
     /** Accounts this thread ran out of usage on whose limit has not reset yet. */
     readonly limitedInstanceIds: ReadonlyArray<ProviderInstanceId>;
+    /** When the failed run started: the accounts active since then may own its limit. */
+    readonly latestRunStartedAt: DateTime.Utc | null;
   };
 
 export type ProjectionThreadPullRequests = Pick<
@@ -6058,11 +6060,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly payload_json: string;
           readonly run_id: string;
           readonly completed_at: string | null;
+          readonly started_at: string | null;
           readonly failure_payload_json: string;
           readonly last_error: string | null;
           readonly limited_instances: string | null;
         }>`
           SELECT t.payload_json, r.run_id, r.completed_at,
+            json_extract(r.payload_json, '$.startedAt') AS started_at,
             item.payload_json AS failure_payload_json,
             (
               SELECT group_concat(DISTINCT json_extract(limited.payload_json, '$.providerInstanceId'))
@@ -6188,6 +6192,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             latestRunId: RunId.make(row.run_id),
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
+            latestRunStartedAt:
+              row.started_at === null ? null : DateTime.makeUnsafe(row.started_at),
             updatedAt: thread.updatedAt,
             archivedAt: thread.archivedAt,
             settledOverride: thread.settledOverride,

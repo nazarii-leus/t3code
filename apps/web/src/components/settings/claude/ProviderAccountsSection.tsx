@@ -2,6 +2,7 @@ import {
   accountMenuLabel,
   accountRowModel,
   autoSwitchStatusText,
+  planBesideName,
   switchAccountsText,
   switchReasonText,
   type AccountMenuItem,
@@ -344,7 +345,13 @@ export function ProviderAccountsSection({
               />
             }
           />
-          {snapshot.accounts.map((account) => {
+          {/* Names the column of the accounts' switches, at the rows' right end. */}
+          <div className="flex justify-end px-3 pt-2 sm:px-4">
+            <span className="text-2xs text-muted-foreground">
+              <T>Auto-switch</T>
+            </span>
+          </div>
+          {snapshot.accounts.map((account, index) => {
             const renewId = `${PROVIDER_ACCOUNT_RENEW_METHOD_PREFIX}${account.id}`;
             const model = accountRowModel({
               account,
@@ -378,6 +385,8 @@ export function ProviderAccountsSection({
                 className={cn(
                   "@container/account grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 px-3 py-3 sm:px-4",
                   account.active && "bg-foreground/[0.03]",
+                  // The caption above is this column's header: no rule between them.
+                  index === 0 && "!border-t-0 pt-1",
                 )}
               >
                 <AccountChip seed={account.id} label={account.name} className="size-7 text-2xs" />
@@ -423,9 +432,9 @@ export function ProviderAccountsSection({
                         <T>Active</T>
                       </Badge>
                     ) : null}
-                    {account.plan && !account.name.includes(account.plan) ? (
+                    {planBesideName(account) ? (
                       <Badge variant="outline" size="sm">
-                        {account.plan}
+                        {planBesideName(account)}
                       </Badge>
                     ) : null}
                     {account.organizationName &&
@@ -440,38 +449,63 @@ export function ProviderAccountsSection({
                     aria-live="polite"
                     className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
                   >
-                    {account.email ? (
-                      <>
-                        <RedactedSensitiveText
-                          value={account.email}
-                          ariaLabel={gt`Toggle account email visibility`}
-                          revealTooltip={gt`Click to reveal email`}
-                          hideTooltip={gt`Click to hide email`}
-                          className="max-w-64 truncate"
-                        />
-                        <span aria-hidden>·</span>
-                      </>
-                    ) : null}
-                    {/* One group, so a wrap never leaves the dot behind its text. */}
-                    <span className="inline-flex min-w-0 items-center gap-1.5">
-                      {model.tone === "busy" ? <Spinner size="xs" tone="muted" /> : null}
-                      {dot ? (
-                        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dot)} />
-                      ) : null}
-                      <span className={model.tone === "error" ? "text-destructive" : undefined}>
-                        {model.status}
-                      </span>
-                    </span>
-                    {model.signInEndsInDays !== null ? (
-                      <span className="text-warning">
-                        {model.signInEndsInDays === 0
-                          ? gt`· sign-in ends today`
-                          : gt`${plural({ count: model.signInEndsInDays }, { one: part`· sign-in ends in ${{ count: model.signInEndsInDays }} day`, other: part`· sign-in ends in ${{ count: model.signInEndsInDays }} days` })}`}
-                      </span>
-                    ) : null}
-                    {model.usageStale && account.usageCheckedAt ? (
-                      <span>· {gt`checked ${{ time: formatTime(account.usageCheckedAt) }}`}</span>
-                    ) : null}
+                    {(
+                      [
+                        [
+                          "email",
+                          account.email ? (
+                            <RedactedSensitiveText
+                              value={account.email}
+                              ariaLabel={gt`Toggle account email visibility`}
+                              revealTooltip={gt`Click to reveal email`}
+                              hideTooltip={gt`Click to hide email`}
+                              className="max-w-64 truncate"
+                            />
+                          ) : null,
+                        ],
+                        [
+                          "status",
+                          <>
+                            {model.tone === "busy" ? <Spinner size="xs" tone="muted" /> : null}
+                            {dot ? (
+                              <span
+                                aria-hidden
+                                className={cn("size-1.5 shrink-0 rounded-full", dot)}
+                              />
+                            ) : null}
+                            <span
+                              className={model.tone === "error" ? "text-destructive" : undefined}
+                            >
+                              {model.status}
+                            </span>
+                          </>,
+                        ],
+                        [
+                          "sign-in",
+                          model.signInEndsInDays !== null ? (
+                            <span className="text-warning">
+                              {model.signInEndsInDays === 0
+                                ? gt`sign-in ends today`
+                                : gt`${plural({ count: model.signInEndsInDays }, { one: part`sign-in ends in ${{ count: model.signInEndsInDays }} day`, other: part`sign-in ends in ${{ count: model.signInEndsInDays }} days` })}`}
+                            </span>
+                          ) : null,
+                        ],
+                        [
+                          "checked",
+                          model.usageStale && account.usageCheckedAt ? (
+                            <span>{gt`checked ${{ time: formatTime(account.usageCheckedAt) }}`}</span>
+                          ) : null,
+                        ],
+                      ] as const
+                    )
+                      .filter(([, part]) => part !== null)
+                      .map(([key, part], index, parts) => (
+                        // Each item carries the dot after it, so a wrapped line never starts with one.
+                        <span key={key} className="inline-flex min-w-0 items-center gap-1.5">
+                          {part}
+                          {index < parts.length - 1 ? <span aria-hidden>·</span> : null}
+                        </span>
+                      ))}
                   </div>
                   {showFlow(renewId) ? (
                     <div className="mt-2">
@@ -513,22 +547,10 @@ export function ProviderAccountsSection({
                       {actionLabel}
                     </Button>
                   ) : null}
-                  <Switch
-                    size="sm"
-                    checked={account.autoSwitch}
-                    disabled={readOnly || snapshot.switching !== null || flowActive}
-                    onCheckedChange={async (enabled) =>
-                      outcome(
-                        await setAutoSwitch({
-                          environmentId,
-                          input: { instanceId, accountId: account.id, enabled },
-                        }),
-                        gt`Couldn't change automatic switching`,
-                      )
-                    }
-                    aria-label={gt`${{ name: account.name }} in automatic switching`}
-                  />
-                  {readOnly || model.menu.length === 0 ? null : (
+                  {readOnly || model.menu.length === 0 ? (
+                    // Holds the menu's place, so the switches keep one column under their caption.
+                    <span aria-hidden className="size-7 shrink-0 sm:size-6" />
+                  ) : (
                     <Menu>
                       <MenuTrigger
                         render={
@@ -572,6 +594,21 @@ export function ProviderAccountsSection({
                       </MenuPopup>
                     </Menu>
                   )}
+                  <Switch
+                    size="sm"
+                    checked={account.autoSwitch}
+                    disabled={readOnly || snapshot.switching !== null || flowActive}
+                    onCheckedChange={async (enabled) =>
+                      outcome(
+                        await setAutoSwitch({
+                          environmentId,
+                          input: { instanceId, accountId: account.id, enabled },
+                        }),
+                        gt`Couldn't change automatic switching`,
+                      )
+                    }
+                    aria-label={gt`${{ name: account.name }} in automatic switching`}
+                  />
                 </div>
                 {account.usageLimits && account.usageLimits.windows.length > 0 ? (
                   // Own grid row under the text, so every account's bars start and end at the same place.

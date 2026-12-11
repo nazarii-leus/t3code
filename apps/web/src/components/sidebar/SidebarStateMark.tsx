@@ -53,13 +53,8 @@ export function SidebarStateMark(props: {
           className={cn("size-3 shrink-0 text-muted-foreground", props.className)}
         />
       );
-    // Nothing going on: a faint ring, so every row starts with its mark.
+    // Nothing going on: no mark.
     case "idle":
-      return (
-        <CircleIcon
-          aria-hidden
-          className={cn("size-2 shrink-0 text-sidebar-muted-foreground/50", props.className)}
-        />
-      );
+      return null;
   }
 }

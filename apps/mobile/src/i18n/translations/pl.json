@@ -5168,6 +5168,7 @@
   "9052ec822facbcc8": "Sign-in expired",
   "0aa1063c05b00682": ["Out of usage · ", ["window"], " resets ", ["time"]],
   "daac253c4c888b98": ["Out of usage · ", ["window"]],
+  "fd4dfd722cfbfaff": ["Limited until ", ["time"]],
   "13b23ed30474242c": ["Couldn't check usage: ", ["error"]],
   "b646f6a12a6953bc": "Usage not checked yet",
   "59c9f68eb5bf5b18": "Usage unknown",

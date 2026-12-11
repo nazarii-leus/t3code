@@ -2012,7 +2012,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     : "flex h-9 items-center gap-2.5 px-2.5",
                 outline && "ps-3",
               )}
-              // Lines titles up with the folder name, a short step further per parent.
+              // Titles start one step right of the folder's name, and a step further per parent.
               style={
                 inFolder && !outline
                   ? { paddingInlineStart: sessionRowInset(props.depth ?? 1, props.childLevel ?? 0) }
@@ -2068,12 +2068,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {inFolder && props.fromParentTitle ? (
-              <span className="max-w-32 shrink truncate text-xs text-sidebar-muted-foreground">
+              <span className="max-w-24 shrink truncate text-xs text-sidebar-muted-foreground">
                 {gt`from ${{ parent: props.fromParentTitle }}`}
               </span>
             ) : null}
             {inFolder && props.showProject && props.projectDisplayName && shows("projectName") ? (
-              <span className="max-w-24 shrink truncate text-xs text-sidebar-muted-foreground">
+              <span className="max-w-16 shrink truncate text-xs text-sidebar-muted-foreground">
                 {props.projectDisplayName}
               </span>
             ) : null}
@@ -2154,13 +2154,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       data-testid="sidebar-row-state"
                       className="flex size-3 items-center justify-center"
                     >
-                      {attentionClass === "idle" ? null : (
-                        <SidebarStateMark
-                          cls={attentionClass}
-                          // Hollow: what is asked is a child session's, below this one.
-                          className={askedBelow ? "fill-transparent" : undefined}
-                        />
-                      )}
+                      <SidebarStateMark
+                        cls={attentionClass}
+                        // Hollow: what is asked is a child session's, below this one.
+                        className={askedBelow ? "fill-transparent" : undefined}
+                      />
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">

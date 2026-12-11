@@ -334,6 +334,7 @@
   "9052ec822facbcc8": "Connexion expirée",
   "0aa1063c05b00682": ["Limite atteinte · ", ["window"], " se réinitialise ", ["time"]],
   "daac253c4c888b98": ["Limite atteinte · ", ["window"]],
+  "fd4dfd722cfbfaff": ["Limité jusqu’à ", ["time"]],
   "13b23ed30474242c": ["Impossible de vérifier l’utilisation : ", ["error"]],
   "b646f6a12a6953bc": "Utilisation pas encore vérifiée",
   "59c9f68eb5bf5b18": "Utilisation inconnue",
@@ -23759,14 +23760,14 @@
   "f29ffb3f51058699": "Impossible de reprendre",
   "42ef9333cbf0a645": ["Dernier changement ", ["time"], " : ", ["accounts"], " (", ["reason"], ")"],
   "a1983afb49e164f4": "Impossible de renommer.",
-  "13de1b1cc1bb1918": "· la connexion expire aujourd’hui",
-  "e8d8681ca3526db2": [
+  "6269cdde0384fb5f": "la connexion expire aujourd’hui",
+  "eb9c65e6e7062d1d": [
     [
       "count",
       "plural",
       {
-        "one": ["· la connexion expire dans ", ["count"], " jour"],
-        "other": ["· la connexion expire dans ", ["count"], " jours"]
+        "one": ["la connexion expire dans ", ["count"], " jour"],
+        "other": ["la connexion expire dans ", ["count"], " jours"]
       }
     ]
   ],
@@ -23780,6 +23781,7 @@
   "ccf2d1aa0a3cebb9": "Connectez-vous pour exécuter des conversations Claude.",
   "f981b5df9b9fd25f": "Reprendre maintenant",
   "1634284963571239": "Historique",
+  "e8fa8de657301454": "Changement auto",
   "2543655df54b5176": "Actifs",
   "e02e4c7a3e8ac418": "Nouveau compte",
   "1cdb5213a83f9d81": "La page de Claude connecte le compte utilisé par votre navigateur. Pour ajouter un autre compte, ouvrez le lien dans une fenêtre privée.",

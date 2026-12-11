@@ -1,5 +1,5 @@
 import type { SidebarRowBranch } from "../../sidebarUserFolders";
-import { branchLineInset } from "./folderInset";
+import { branchLineInset, CHILD_STEP_REM } from "./folderInset";
 
 // The middle of the title's first line, from the row's top: one-line rows are 28px tall, two-line
 // rows centre it in their 24px first line below 6px of padding.
@@ -7,7 +7,7 @@ const LINE_MIDDLE_PX = { single: 14, multiline: 18 } as const;
 // Below the middle, the title's letters have ended.
 const BELOW_TITLE_PX = 7;
 // From a line to 3px short of the next level's title.
-const STUB_WIDTH = "calc(0.875rem - 6px)";
+const STUB_WIDTH = `calc(${CHILD_STEP_REM}rem - 6px)`;
 
 /**
  * A row's part of the session tree: the lines of the lists above it that run on past it, its own

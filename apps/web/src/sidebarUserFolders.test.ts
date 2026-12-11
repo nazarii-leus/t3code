@@ -345,6 +345,13 @@ describe("flattenSidebarUserFolders", () => {
       "    b <ufolder:Tasks/Two>",
     ]);
     expect(rows(["Tasks"])).toEqual(["[Tasks] <->"]);
+    // A row kept alone draws no tree lines: what they would join is not drawn.
+    const alone = flattenSidebarUserFolders({
+      folders: build(threads).folders,
+      isCollapsed: (path) => path === "Tasks/Two",
+      routeKey: "local:fork",
+    }).find((row) => row.kind === "thread" && row.thread.id === "fork");
+    expect(alone).toMatchObject({ branch: null, childrenBelow: false });
   });
 
   it("draws deeper folders as a tree under the folders that hold them", () => {
@@ -482,6 +489,26 @@ describe("settled sessions in folders", () => {
     expect([...tree.shownSettledKeys].toSorted()).toEqual(
       ["child", "old-parent", "pul", "s1", "s2"].map((id) => `local:${id}`),
     );
+  });
+
+  it("keeps a fully settled family together as one tree in the Settled list", () => {
+    const family = buildSidebarUserFolders({
+      threads: [thread("live", 1, { tags: ["in:Tasks"] })],
+      settled: [
+        thread("r", 2, { tags: ["in:Tasks"] }),
+        thread("rc", 3, { tags: ["parent:r"] }),
+        thread("rg", 4, { tags: ["parent:rc"] }),
+        thread("rc2", 5, { tags: ["parent:r"] }),
+      ],
+      layout: [],
+      classOf: (entry) => entry.cls,
+      activityOf: (entry) => entry.activeAt,
+    });
+    const tasks = family.folders.find((folder) => folder.path === "Tasks")!;
+    expect(tasks.settled.map((node) => node.thread.id)).toEqual(["r"]);
+    expect(
+      (family.childrenByParentKey.get("local:r") ?? []).map((entry) => entry.id).toSorted(),
+    ).toEqual(["rc", "rc2", "rg"]);
   });
 
   it("leaves a folder's settled threads to the Settled section when the folder says so", () => {

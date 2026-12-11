@@ -60,6 +60,14 @@ five automatic switches in an hour pause automatic switching for the hour. An ac
 when its index entry has `autoSwitch`; the per-account switch in the Accounts section sets it, and
 an account migrated from a separate provider takes that provider's `enabled`.
 
+A usage-limit failure is charged to an account active since the run started that already holds a limit
+with the same reset (within a minute), since a running Claude can answer with a login T3 has left since. Failing
+that, after a switch during the run, it goes to whichever of the accounts at the run's start and at the failure has
+no reading, taken after the failure, that rules the limit out; otherwise to the account active when it arrived.
+The limits live in the index as `limitedUntil`. A stored account's probe drops those of its limits that no window of
+its reading resets with, when every window has room. The snapshot gives each account the latest limit still in force
+as `limitedUntil`, from the same rule the picker uses.
+
 ## Usage limits and continuing threads
 
 When a Claude run fails on a usage limit,

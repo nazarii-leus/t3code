@@ -152,6 +152,33 @@ const exhaustedWindow = (limits: ServerProviderUsageLimits | null | undefined, n
       (window.resetsAt === undefined || Date.parse(window.resetsAt) > now),
   );
 
+const MINUTE_MS = 60_000;
+/** The latest reset of the usage limits that keep an account out at `now`, if any. */
+const limitInForce = (marks: Readonly<Record<string, string>> | undefined, now: number) =>
+  Object.values(marks ?? {})
+    .filter((resetAt) => Date.parse(resetAt) > now)
+    .toSorted()
+    .at(-1);
+// A limit's reset is the reset of the window it filled; they differ by under a second.
+const sameReset = (left: string, right: string) =>
+  Math.abs(Date.parse(left) - Date.parse(right)) <= MINUTE_MS;
+/**
+ * An account's reading with room in every window, none of which resets when a limit does, shows
+ * that limit was another account's.
+ */
+const contradicts = (
+  limits: ServerProviderUsageLimits | null | undefined,
+  resetAt: string,
+  now: number,
+) => {
+  const windows = limits?.windows ?? [];
+  return (
+    windows.length > 0 &&
+    !exhaustedWindow(limits, now) &&
+    !windows.some((window) => window.resetsAt !== undefined && sameReset(window.resetsAt, resetAt))
+  );
+};
+
 /** The candidate of the automatic switch (plan 5.7): room for every model in use, soonest weekly reset first. */
 export const pickAccountSwitchTarget = (input: {
   readonly accounts: ReadonlyArray<ProviderAccount>;
@@ -174,8 +201,7 @@ export const pickAccountSwitchTarget = (input: {
     .filter((account) => {
       if (account.active || !account.autoSwitch || account.state !== "ready") return false;
       if (!account.usageLimits || account.usageLimits.windows.length === 0) return false;
-      const limits = input.limitedUntil[account.id] ?? {};
-      if (Object.values(limits).some((resetAt) => Date.parse(resetAt) > input.now)) return false;
+      if (limitInForce(input.limitedUntil[account.id], input.now)) return false;
       if (exhaustedWindow(account.usageLimits, input.now)) return false;
       const models = account.models;
       return !models || input.modelsInUse.every((model) => models.includes(model));
@@ -350,6 +376,27 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
   const storedLogin = (id: string) =>
     store.storedLogin(id).pipe(Effect.orElseSucceed(() => undefined));
 
+  /** A fresh reading of an account drops the limits charged to it that the reading contradicts. */
+  const dropContradictedLimits = Effect.fn("ClaudeAccounts.dropContradictedLimits")(function* (
+    accountId: string,
+    limits: ServerProviderUsageLimits | null | undefined,
+  ) {
+    const now = yield* nowMs;
+    const own = (resetAt: string) => !contradicts(limits, resetAt, now);
+    const marks = (yield* Ref.get(index)).limitedUntil[accountId] ?? {};
+    if (Object.values(marks).every(own)) return;
+    yield* updateIndexQuietly((latest) => {
+      const { [accountId]: previous = {}, ...others } = latest.limitedUntil;
+      const kept = Object.fromEntries(
+        Object.entries(previous).filter(([, resetAt]) => own(resetAt)),
+      );
+      return {
+        ...latest,
+        limitedUntil: Object.keys(kept).length > 0 ? { ...others, [accountId]: kept } : others,
+      };
+    });
+  });
+
   const uniqueName = (wanted: string, taken: ReadonlyArray<string>) => {
     if (!taken.includes(wanted)) return wanted;
     let n = 2;
@@ -466,6 +513,7 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
       const usageLimits = isActive
         ? (activeProvider.usageLimits ?? null)
         : (probe?.usageLimits ?? null);
+      const limited = limitInForce(current.limitedUntil[entry.id], now);
       const state: ProviderAccount["state"] = !login
         ? "signed-out"
         : isActive && activeProvider.auth.status === "unauthenticated"
@@ -500,6 +548,7 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
           ? (usageLimits?.checkedAt ?? null)
           : (probe?.usageCheckedAt ?? null),
         usageError: isActive ? null : (probe?.usageError ?? null),
+        ...(limited ? { limitedUntil: limited } : {}),
       });
     }
     const { switching, lastError } = yield* Ref.get(runtime);
@@ -584,7 +633,7 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
       yield* setProbe(id, () => ({
         usageLimits: result.success.usageLimits ?? null,
         usageCheckedAt: isoOf(finished),
-        usageError: null,
+        usageError: result.success.usageLimits ? null : "no usage returned",
         models: result.success.models ?? null,
         state: "ready",
         stateMessage: null,
@@ -592,6 +641,7 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
         failures: 0,
         probing: false,
       }));
+      yield* dropContradictedLimits(id, result.success.usageLimits);
     } else {
       const message = result.failure.detail;
       // The probe reports text only; these words are how Claude says the login is no longer valid.
@@ -857,6 +907,7 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
 
   const switchForLimit = Effect.fn("ClaudeAccounts.switchForLimit")(function* (input: {
     readonly failedAt: string | null;
+    readonly startedAt?: string | null;
     readonly windowId: string | null;
     readonly windowLabel: string | null;
     readonly resetAt: string | null;
@@ -869,11 +920,41 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
         const now = yield* nowMs;
         const before = yield* Ref.get(index);
         const active = snapshot.accounts.find((account) => account.active);
-        const failedId = activeAt(
-          before.history,
-          active?.id ?? null,
-          input.failedAt ? Date.parse(input.failedAt) : now,
-        );
+        const failedMs = input.failedAt ? Date.parse(input.failedAt) : now;
+        const activeAtFailure = activeAt(before.history, active?.id ?? null, failedMs);
+        // A running Claude can answer with a login T3 has left since: the limit belongs to the
+        // account active during the run that already holds the same reset, if one does.
+        const { resetAt } = input;
+        const holds = (id: string | null) =>
+          id !== null &&
+          resetAt !== null &&
+          Object.values(before.limitedUntil[id] ?? {}).some((held) => sameReset(held, resetAt));
+        const startedMs = input.startedAt ? Date.parse(input.startedAt) : failedMs;
+        const activeDuringRun = [
+          activeAt(before.history, active?.id ?? null, startedMs),
+          ...before.history
+            .filter((entry) => Date.parse(entry.at) >= startedMs && Date.parse(entry.at) < failedMs)
+            .map((entry) => entry.toId),
+        ];
+        // After a switch during the run, of the accounts at its start and at its failure, the one
+        // whose own reading allows the limit; with no switch, the account that ran, as before.
+        const startId = activeDuringRun[0] ?? null;
+        // Only a reading taken after the failure can tell that the limit is not an account's: one from
+        // before it can predate the run filling that account up.
+        const allows = (id: string | null) => {
+          const account = snapshot.accounts.find((candidate) => candidate.id === id);
+          const fresh =
+            account?.usageCheckedAt != null && Date.parse(account.usageCheckedAt) > failedMs;
+          return (
+            id !== null &&
+            resetAt !== null &&
+            !(fresh && contradicts(account?.usageLimits, resetAt, now))
+          );
+        };
+        const failedId =
+          [activeAtFailure, ...activeDuringRun].find(holds) ??
+          (startId !== activeAtFailure ? [activeAtFailure, startId].find(allows) : undefined) ??
+          activeAtFailure;
         if (failedId && input.resetAt) {
           const key = input.windowId ?? "limit";
           if (before.limitedUntil[failedId]?.[key] !== input.resetAt) {

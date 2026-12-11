@@ -1,6 +1,11 @@
 import * as Schema from "effect/Schema";
 
-import { ForwardCompatibleArray, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleArray,
+  ForwardCompatibleOptional,
+  IsoDateTime,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits } from "./providerUsageLimits.ts";
 
@@ -32,6 +37,8 @@ export const ProviderAccount = Schema.Struct({
   usageLimits: Schema.NullOr(ServerProviderUsageLimits),
   usageCheckedAt: Schema.NullOr(IsoDateTime),
   usageError: Schema.NullOr(Schema.String),
+  /** Until when a usage limit it hit keeps it out of automatic switching; absent when none. */
+  limitedUntil: ForwardCompatibleOptional(IsoDateTime),
 });
 export type ProviderAccount = typeof ProviderAccount.Type;
 

@@ -1,4 +1,5 @@
 import { Spinner } from "~/components/ui/spinner";
+import { planBesideName } from "@t3tools/client-runtime/provider-accounts";
 
 import {
   AlertTriangleIcon,
@@ -1112,7 +1113,7 @@ export function ProviderInstanceCard({
       <span className="min-w-0 max-w-full">
         {gt`Active account: ${{ name: activeAccount.name }}`}
       </span>
-      {activeAccount.plan ? <span>· {activeAccount.plan}</span> : null}
+      {planBesideName(activeAccount) ? <span>· {planBesideName(activeAccount)}</span> : null}
       {inlineStatusDetail ? (
         <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
       ) : null}

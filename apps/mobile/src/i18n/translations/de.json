@@ -4991,6 +4991,7 @@
   "9052ec822facbcc8": "Anmeldung abgelaufen",
   "0aa1063c05b00682": ["Limit erreicht · ", ["window"], " wird ", ["time"], " zurückgesetzt"],
   "daac253c4c888b98": ["Limit erreicht · ", ["window"]],
+  "fd4dfd722cfbfaff": ["Begrenzt bis ", ["time"]],
   "13b23ed30474242c": ["Nutzung konnte nicht geprüft werden: ", ["error"]],
   "b646f6a12a6953bc": "Nutzung noch nicht geprüft",
   "59c9f68eb5bf5b18": "Nutzung unbekannt",

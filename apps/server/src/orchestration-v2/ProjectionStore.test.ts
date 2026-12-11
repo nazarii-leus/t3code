@@ -8535,6 +8535,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             usageLimitResetAt: sqlShell.usageLimitResetAt,
             latestRunId: sqlShell.latestRunId,
             latestRunCompletedAt: sqlShell.latestRunCompletedAt,
+            latestRunStartedAt: now,
             updatedAt: sqlShell.updatedAt,
             archivedAt: sqlShell.archivedAt,
             settledOverride: sqlShell.settledOverride,

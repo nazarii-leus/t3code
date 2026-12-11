@@ -5029,6 +5029,7 @@
   "9052ec822facbcc8": "Connexion expirée",
   "0aa1063c05b00682": ["Limite atteinte · ", ["window"], " se réinitialise ", ["time"]],
   "daac253c4c888b98": ["Limite atteinte · ", ["window"]],
+  "fd4dfd722cfbfaff": ["Limité jusqu’à ", ["time"]],
   "13b23ed30474242c": ["Impossible de vérifier l’utilisation : ", ["error"]],
   "b646f6a12a6953bc": "Utilisation pas encore vérifiée",
   "59c9f68eb5bf5b18": "Utilisation inconnue",

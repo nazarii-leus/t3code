@@ -34,6 +34,16 @@ export interface AccountRowModel {
 const DAY_MS = 86_400_000;
 const STALE_MS = 30 * 60_000;
 
+/** The plan to show beside an account's name: none when the name already says it. */
+export const planBesideName = (account: Pick<ProviderAccount, "name" | "plan">) =>
+  account.plan && !account.name.includes(account.plan) ? account.plan : null;
+
+// Until when a usage limit it hit keeps the account out of automatic switching.
+const limitedUntil = (account: ProviderAccount, now: number) =>
+  account.limitedUntil !== undefined && Date.parse(account.limitedUntil) > now
+    ? account.limitedUntil
+    : null;
+
 const exhaustedWindow = (account: ProviderAccount, now: number) =>
   account.usageLimits?.windows.find(
     (window) =>
@@ -201,22 +211,25 @@ export function accountRowModel(input: {
       usageStale,
     };
   }
+  const limited = limitedUntil(account, input.now);
   const status = exhausted
     ? exhausted.resetsAt
       ? resolve(
           msg`Out of usage · ${{ window: exhausted.label }} resets ${{ time: input.formatTime(exhausted.resetsAt) }}`,
         )
       : resolve(msg`Out of usage · ${{ window: exhausted.label }}`)
-    : account.usageError
-      ? resolve(msg`Couldn't check usage: ${{ error: account.usageError }}`)
-      : !account.usageLimits
-        ? resolve(msg("Usage not checked yet"))
-        : account.usageLimits.windows.length === 0
-          ? resolve(msg("Usage unknown"))
-          : resolve(msg("Ready"));
+    : limited
+      ? resolve(msg`Limited until ${{ time: input.formatTime(limited) }}`)
+      : account.usageError
+        ? resolve(msg`Couldn't check usage: ${{ error: account.usageError }}`)
+        : !account.usageLimits
+          ? resolve(msg("Usage not checked yet"))
+          : account.usageLimits.windows.length === 0
+            ? resolve(msg("Usage unknown"))
+            : resolve(msg("Ready"));
   return {
     status,
-    tone: exhausted || account.usageError ? "warning" : "plain",
+    tone: exhausted || limited || account.usageError ? "warning" : "plain",
     action: snapshot.supported ? "use" : null,
     menu: ending(snapshot.supported ? inactiveMenu : inactiveMenu.filter((item) => item !== "use")),
     signInEndsInDays,
@@ -315,7 +328,8 @@ export function autoSwitchStatusText(
       !account.autoSwitch &&
       account.state === "ready" &&
       (account.usageLimits?.windows.length ?? 0) > 0 &&
-      !exhaustedWindow(account, now),
+      !exhaustedWindow(account, now) &&
+      limitedUntil(account, now) === null,
   );
   return leftOut.length > 0
     ? resolve(

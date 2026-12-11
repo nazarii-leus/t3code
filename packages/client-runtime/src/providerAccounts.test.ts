@@ -9,6 +9,7 @@ import {
   accountRowModel,
   autoSwitchStatusText,
   mcpServerRowModel,
+  planBesideName,
   switchConfirmLines,
   switchReasonText,
 } from "./providerAccounts.ts";
@@ -139,6 +140,12 @@ describe("accountRowModel", () => {
       }),
       [],
       { status: "Usage unknown", tone: "plain", action: "use" },
+    ],
+    [
+      "limited until its reset",
+      account({ limitedUntil: "2026-11-21T21:00:00.000Z" }),
+      [],
+      { status: "Limited until 21:00", action: "use" },
     ],
     [
       "not in auto switch",
@@ -281,6 +288,16 @@ describe("switchConfirmLines", () => {
   });
 });
 
+describe("planBesideName", () => {
+  it("shows the plan beside a name that does not already say it", () => {
+    expect(planBesideName({ name: "office@example.com", plan: "Team Max 5x" })).toBe("Team Max 5x");
+    expect(
+      planBesideName({ name: "claude@example.com (Team Max 5x)", plan: "Team Max 5x" }),
+    ).toBeNull();
+    expect(planBesideName({ name: "Max 20x", plan: null })).toBeNull();
+  });
+});
+
 describe("autoSwitchStatusText", () => {
   const a = account({ id: "a", active: true });
   const b = account({ id: "b", name: "Team" });
@@ -291,6 +308,19 @@ describe("autoSwitchStatusText", () => {
       "Next: Team.",
     ],
     ["has no room left", snapshot([a, b]), "No other account has room left."],
+    [
+      "does not name a left-out account that is limited",
+      snapshot([
+        a,
+        account({
+          id: "c",
+          name: "Max 20x",
+          autoSwitch: false,
+          limitedUntil: "2026-11-21T21:00:00.000Z",
+        }),
+      ]),
+      "No other account has room left.",
+    ],
     [
       "names the left-out accounts with room, not those without",
       snapshot([

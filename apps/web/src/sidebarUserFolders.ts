@@ -334,8 +334,27 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   const childrenByParentKey = new Map(
     [...children].map(([key, list]) => [key, list.toSorted(byCreation)] as const),
   );
+  const entryByPath = new Map<string, SidebarFolderEntry>();
+  const layoutTops: string[] = [];
+  const subfolderNamesByTop = new Map<string, Set<string>>();
+  // A deep folder brings the folders above it, so the tree has no gaps.
+  const addSubfolder = (top: string, sub: string) => {
+    const names = subfolderNamesByTop.get(top) ?? new Set();
+    const segments = sub.split("/");
+    for (let end = 1; end <= segments.length; end += 1) names.add(segments.slice(0, end).join("/"));
+    subfolderNamesByTop.set(top, names);
+  };
+  for (const entry of input.layout) {
+    const parsed = parseThreadFolderPath(entry.path);
+    if (parsed === null || entryByPath.has(parsed.path)) continue;
+    entryByPath.set(parsed.path, entry);
+    if (!layoutTops.includes(parsed.top)) layoutTops.push(parsed.top);
+    if (parsed.sub !== null) addSubfolder(parsed.top, parsed.sub);
+  }
+
   // A settled child leaves its parent's tree once nothing below it is live: it heads its own row
   // where its parent is filed, with its settled children under it, and so lists with the settled.
+  // A delegated task stays where that folder draws no Settled list, which does not list tasks.
   const drawnIn = new Map<string, T>();
   // Only the roots found so far: those this loop adds keep their settled families whole.
   for (const root of roots.slice()) {
@@ -361,15 +380,18 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
         seen.add(kidKey);
         return [kid, ...below(kidKey, seen)];
       });
-    const leaves = (member: T) =>
-      settledKeys.has(threadKeyOf(member)) &&
-      below(threadKeyOf(member)).every((kid) => settledKeys.has(threadKeyOf(kid)));
-    const byKey = new Map(members.map((member) => [threadKeyOf(member), member] as const));
-    const detached = members.filter((member) => {
-      if (!leaves(member)) return false;
-      const parent = byKey.get(ownParent(member));
-      return parent === undefined || !leaves(parent);
-    });
+    const leaves = (key: string) =>
+      settledKeys.has(key) && below(key).every((kid) => settledKeys.has(threadKeyOf(kid)));
+    const rootPath = folderOf(root);
+    const folder = rootPath === null ? null : parseThreadFolderPath(rootPath);
+    const settledListDrawn = folder !== null && entryByPath.get(folder.path)?.hideSettled !== true;
+    // Its parent leaving too keeps the family whole.
+    const detached = members.filter(
+      (member) =>
+        (settledListDrawn || member.lineage.relationshipToParent !== "subagent") &&
+        leaves(threadKeyOf(member)) &&
+        !leaves(ownParent(member)),
+    );
     if (detached.length === 0) continue;
     const gone = new Set<string>();
     for (const member of detached) {
@@ -397,24 +419,6 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
         .filter((thread) => !settledKeys.has(threadKeyOf(thread))),
       input.classOf,
     );
-
-  const entryByPath = new Map<string, SidebarFolderEntry>();
-  const layoutTops: string[] = [];
-  const subfolderNamesByTop = new Map<string, Set<string>>();
-  // A deep folder brings the folders above it, so the tree has no gaps.
-  const addSubfolder = (top: string, sub: string) => {
-    const names = subfolderNamesByTop.get(top) ?? new Set();
-    const segments = sub.split("/");
-    for (let end = 1; end <= segments.length; end += 1) names.add(segments.slice(0, end).join("/"));
-    subfolderNamesByTop.set(top, names);
-  };
-  for (const entry of input.layout) {
-    const parsed = parseThreadFolderPath(entry.path);
-    if (parsed === null || entryByPath.has(parsed.path)) continue;
-    entryByPath.set(parsed.path, entry);
-    if (!layoutTops.includes(parsed.top)) layoutTops.push(parsed.top);
-    if (parsed.sub !== null) addSubfolder(parsed.top, parsed.sub);
-  }
 
   const unfiledRoots: T[] = [];
   const rootsByPath = new Map<string, T[]>();
@@ -935,6 +939,21 @@ export function sidebarUserFolderSessionKeys(
   );
 }
 
+/** A row drawn apart from its tree, so without the lines that would join what is not drawn. */
+export const withoutTreeLines = <R extends object>(row: R): R => ({
+  ...row,
+  branch: null,
+  childrenBelow: false,
+});
+
+/** The open thread's row alone, as a folded list keeps it. */
+export function keepRouteRow<R extends { readonly thread: SidebarFolderThread }>(
+  rows: ReadonlyArray<R>,
+  routeKey: string | null,
+): R[] {
+  return rows.filter((row) => threadKeyOf(row.thread) === routeKey).map(withoutTreeLines);
+}
+
 /** Rows in drawing order. A folded folder keeps only the open thread's row under its heading. */
 export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: {
   readonly folders: ReadonlyArray<SidebarUserFolder<T>>;
@@ -944,7 +963,7 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
   readonly routeKey: string | null;
 }): SidebarFolderListRow<T>[] {
   const keepRoute = (rows: ThreadRow<T>[], collapsed: boolean) =>
-    collapsed ? rows.filter((row) => threadKeyOf(row.thread) === input.routeKey) : rows;
+    collapsed ? keepRouteRow(rows, input.routeKey) : rows;
   // Under a folded folder only the open thread stays, without the Settled row.
   const settledRows = (
     nodes: ReadonlyArray<SidebarSessionNode<T>>,

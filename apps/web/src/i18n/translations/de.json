@@ -340,6 +340,7 @@
   "9052ec822facbcc8": "Anmeldung abgelaufen",
   "0aa1063c05b00682": ["Limit erreicht · ", ["window"], " wird ", ["time"], " zurückgesetzt"],
   "daac253c4c888b98": ["Limit erreicht · ", ["window"]],
+  "fd4dfd722cfbfaff": ["Begrenzt bis ", ["time"]],
   "13b23ed30474242c": ["Nutzung konnte nicht geprüft werden: ", ["error"]],
   "b646f6a12a6953bc": "Nutzung noch nicht geprüft",
   "59c9f68eb5bf5b18": "Nutzung unbekannt",
@@ -23729,14 +23730,14 @@
   "f29ffb3f51058699": "Fortsetzen fehlgeschlagen",
   "42ef9333cbf0a645": ["Letzter Wechsel ", ["time"], ": ", ["accounts"], " (", ["reason"], ")"],
   "a1983afb49e164f4": "Umbenennen fehlgeschlagen.",
-  "13de1b1cc1bb1918": "· Anmeldung endet heute",
-  "e8d8681ca3526db2": [
+  "6269cdde0384fb5f": "Anmeldung endet heute",
+  "eb9c65e6e7062d1d": [
     [
       "count",
       "plural",
       {
-        "one": ["· Anmeldung endet in ", ["count"], " Tag"],
-        "other": ["· Anmeldung endet in ", ["count"], " Tagen"]
+        "one": ["Anmeldung endet in ", ["count"], " Tag"],
+        "other": ["Anmeldung endet in ", ["count"], " Tagen"]
       }
     ]
   ],
@@ -23750,6 +23751,7 @@
   "ccf2d1aa0a3cebb9": "Melde dich an, um Claude-Threads auszuführen.",
   "f981b5df9b9fd25f": "Jetzt fortsetzen",
   "1634284963571239": "Verlauf",
+  "e8fa8de657301454": "Auto-Wechsel",
   "2543655df54b5176": "Aktiv",
   "e02e4c7a3e8ac418": "Neues Konto",
   "1cdb5213a83f9d81": "Die Seite von Claude meldet das Konto an, das dein Browser nutzt. Um ein anderes Konto hinzuzufügen, öffne den Link in einem privaten Fenster.",

@@ -78,6 +78,7 @@ import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
@@ -374,8 +375,10 @@ import {
   flattenSidebarUserFolders,
   resolveSidebarSessionDrop,
   type SidebarSessionDrop,
+  keepRouteRow,
   sidebarSessionRows,
   sidebarSubSessionRequests,
+  withoutTreeLines,
   sidebarFolderSettledKey,
   sidebarUserFolderExpansionKey,
   resolveAdjacentAttentionKey,
@@ -613,6 +616,8 @@ function useSidebarThreads(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
+  /** The open thread itself, even one drawn only under its parent. */
+  readonly routeThreadKey: string | null;
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
@@ -632,6 +637,7 @@ function useSidebarThreads(input: {
     threads,
     delegatedUnderParent,
     routeRowThreadKey,
+    routeThreadKey,
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
@@ -706,6 +712,23 @@ function useSidebarThreads(input: {
             thread.source.creationSource === "mcp",
         );
   const liveDelegated = delegatedChildren.filter((thread) => isLiveSubagentShell(thread.source));
+  // A finished task stays under its parent until it is read, and while it is open; read, it goes
+  // with the settled. Under a settled parent it stays with its family in the Settled list.
+  const settledKeys = new Set(settledThreads.map(threadShellKey));
+  const unreadDelegated = delegatedChildren.filter(
+    (thread) =>
+      !isLiveSubagentShell(thread.source) &&
+      !settledKeys.has(`${thread.environmentId}:${thread.lineage.parentThreadId}`) &&
+      (threadShellKey(thread) === routeThreadKey ||
+        hasUnseenCompletion({
+          ...thread,
+          lastVisitedAt: resolveThreadLastVisitedAt(
+            thread.lastVisitedAt,
+            localLastVisitedAtById[threadShellKey(thread)],
+          ),
+        })),
+  );
+  const unreadDelegatedSet = new Set(unreadDelegated);
   // One question counts once: at the task that asks where its row is drawn, else at its parent.
   const taskByKey = new Map(liveDelegated.map((task) => [threadShellKey(task), task] as const));
   const asksBelowKeys = new Set<string>();
@@ -721,7 +744,7 @@ function useSidebarThreads(input: {
   }
   const activeKeySet = new Set(activeThreads.map(threadShellKey));
   const classByKey = new Map<string, SidebarAttentionClass>(
-    [...pinnedThreads, ...activeThreads, ...liveDelegated].map((thread) => {
+    [...pinnedThreads, ...activeThreads, ...liveDelegated, ...unreadDelegated].map((thread) => {
       const key = threadShellKey(thread);
       const asksBelow = asksBelowKeys.has(key) && (activeKeySet.has(key) || taskByKey.has(key));
       return [
@@ -753,10 +776,12 @@ function useSidebarThreads(input: {
     folderGroups === null
       ? null
       : buildSidebarUserFolders({
-          threads: [...activeThreads, ...liveDelegated],
+          threads: [...activeThreads, ...liveDelegated, ...unreadDelegated],
           settled: [
             ...settledThreads,
-            ...delegatedChildren.filter((thread) => !liveDelegated.includes(thread)),
+            ...delegatedChildren.filter(
+              (thread) => !isLiveSubagentShell(thread.source) && !unreadDelegatedSet.has(thread),
+            ),
           ],
           elsewhere: [...pinnedThreads, ...snoozedThreads, ...workingThreads],
           layout: folderLayout,
@@ -840,9 +865,7 @@ function useSidebarThreads(input: {
                 null,
               ),
             );
-          const rows = collapsed
-            ? allRows.filter((row) => threadShellKey(row.thread) === routeRowThreadKey)
-            : allRows;
+          const rows = collapsed ? keepRouteRow(allRows, routeRowThreadKey) : allRows;
           return {
             collapsed,
             rows,
@@ -870,15 +893,13 @@ function useSidebarThreads(input: {
                     thread,
                     children: folderTree.childrenByParentKey.get(threadShellKey(thread)) ?? [],
                   },
-                  1,
+                  0,
                   sidebarFolderRowId(folder.group.projectKey),
                   null,
                 ),
               );
               // A closed folder still shows the open thread, and counts the rest.
-              const rows = collapsed
-                ? allRows.filter((row) => threadShellKey(row.thread) === routeRowThreadKey)
-                : allRows;
+              const rows = collapsed ? keepRouteRow(allRows, routeRowThreadKey) : allRows;
               const hiddenThreads = collapsed
                 ? allRows
                     .map((row) => row.thread)
@@ -1818,6 +1839,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
+    routeThreadKey: routeThreadRef === null ? null : scopedThreadKey(routeThreadRef),
     departingThreadKey,
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
@@ -5038,6 +5060,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       dragState === null || isContextDrag
                         ? undefined
                         : groupOutlines.get(dragState.activeKey);
+                    // A settled row kept in a folder's tree is drawn muted.
+                    const folderSection = (thread: EnvironmentThreadShell): SidebarSection =>
+                      settledThreadKeys.has(threadShellKey(thread)) ? "settled" : "active";
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
@@ -5525,9 +5550,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           items.push(
                             renderThreadRow(
                               row.thread,
-                              settledThreadKeys.has(threadShellKey(row.thread))
-                                ? "settled"
-                                : "active",
+                              folderSection(row.thread),
                               row.parentRowId,
                               {
                                 depth: row.depth,
@@ -5565,10 +5588,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 above.add(threadShellKey(parent.thread));
                               }
                             }
-                            return unfiled.allRows.filter(
-                              (row) =>
-                                matches.includes(row) || above.has(threadShellKey(row.thread)),
-                            );
+                            return unfiled.allRows
+                              .filter(
+                                (row) =>
+                                  matches.includes(row) || above.has(threadShellKey(row.thread)),
+                              )
+                              .map(withoutTreeLines);
                           })();
                           // Always there as the way out of a folder; a filter shows it only with a match.
                           if (unfiledRows.length > 0 || attentionFilterKeys === null) {
@@ -5591,18 +5616,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             );
                             for (const row of unfiledRows) {
                               items.push(
-                                renderThreadRow(row.thread, "active", row.parentRowId, {
-                                  depth: row.depth,
-                                  childLevel: row.childLevel,
-                                  branch: row.branch,
-                                  childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
-                                  relation: row.relation,
-                                  dropTarget: "project",
-                                  childrenBelow: row.childrenBelow,
-                                  showProject: true,
-                                  fromParent:
-                                    row.childLevel === 0 ? parentTitleOf(row.thread) : null,
-                                }),
+                                renderThreadRow(
+                                  row.thread,
+                                  folderSection(row.thread),
+                                  row.parentRowId,
+                                  {
+                                    depth: row.depth,
+                                    childLevel: row.childLevel,
+                                    branch: row.branch,
+                                    childDraftBelow: childDraftsShown.has(
+                                      threadShellKey(row.thread),
+                                    ),
+                                    relation: row.relation,
+                                    dropTarget: "project",
+                                    childrenBelow: row.childrenBelow,
+                                    showProject: true,
+                                    fromParent:
+                                      row.childLevel === 0 ? parentTitleOf(row.thread) : null,
+                                  },
+                                ),
                               );
                               items.push(...childDraftRows(row));
                             }
@@ -5616,10 +5648,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               attentionFilterKeys.has(threadShellKey(row.thread)),
                             );
                             const parents = new Set(matches.map((row) => row.parentRowId));
-                            return folder.rows.filter(
-                              (row) =>
-                                matches.includes(row) || parents.has(threadShellKey(row.thread)),
-                            );
+                            return folder.rows
+                              .filter(
+                                (row) =>
+                                  matches.includes(row) || parents.has(threadShellKey(row.thread)),
+                              )
+                              .map(withoutTreeLines);
                           })();
                           if (attentionFilterKeys !== null && rows.length === 0) continue;
                           items.push(
@@ -5635,14 +5669,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           for (const row of rows) {
                             items.push(
-                              renderThreadRow(row.thread, "active", row.parentRowId, {
-                                depth: row.depth,
-                                childLevel: row.childLevel,
-                                branch: row.branch,
-                                childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
-                                relation: row.relation,
-                                dropTarget: "project",
-                              }),
+                              renderThreadRow(
+                                row.thread,
+                                folderSection(row.thread),
+                                row.parentRowId,
+                                {
+                                  depth: row.depth,
+                                  childLevel: row.childLevel,
+                                  branch: row.branch,
+                                  childDraftBelow: childDraftsShown.has(threadShellKey(row.thread)),
+                                  relation: row.relation,
+                                  dropTarget: "project",
+                                  childrenBelow: row.childrenBelow,
+                                },
+                              ),
                             );
                           }
                         }
