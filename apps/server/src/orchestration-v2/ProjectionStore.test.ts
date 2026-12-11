@@ -2729,6 +2729,137 @@ it.effect("reads a thread's family of every kind, nested and archived on request
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a family entry with a task reads its thread's own work and unseen result", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parentId = ThreadId.make("thread:family-task-thread");
+    const id = (name: string) => ThreadId.make(`thread:family-task-thread:${name}`);
+    yield* store.apply(recordsThreadCreated(parentId));
+    const child = Effect.fnUntraced(function* (
+      name: string,
+      creationSource: "mcp" | "provider",
+      task: Record<string, unknown>,
+    ) {
+      const threadId = id(name);
+      const created = recordsThreadCreated(threadId) as {
+        readonly payload: Record<string, unknown>;
+      };
+      const payload = {
+        ...created.payload,
+        creationSource,
+        lineage: {
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+          rootThreadId: parentId,
+        },
+      };
+      yield* store.apply({ ...created, payload } as never);
+      const taskId = NodeId.make(`node:family-task-thread:${name}`);
+      yield* store.apply({
+        id: EventId.make(`event:family-task-thread:${name}:task`),
+        type: "subagent.updated",
+        threadId: parentId,
+        nodeId: taskId,
+        driver,
+        providerInstanceId,
+        occurredAt: recordsAt(6),
+        payload: {
+          id: taskId,
+          threadId: parentId,
+          runId: null,
+          parentNodeId: NodeId.make("node:family-task-thread:root"),
+          origin: creationSource === "provider" ? "provider_native" : "app_owned",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: threadId,
+          nativeTaskRef:
+            creationSource === "provider"
+              ? { driver, nativeId: `family-task-thread-${name}`, strength: "strong" }
+              : null,
+          prompt: "Do the work",
+          title: name,
+          model: null,
+          status: "completed",
+          result: "done",
+          startedAt: recordsAt(1),
+          completedAt: recordsAt(6),
+          updatedAt: recordsAt(6),
+          ...task,
+        },
+      });
+      return payload;
+    });
+    const visit = (name: string, payload: Record<string, unknown>, second: number) =>
+      store.apply({
+        id: EventId.make(`event:family-task-thread:${name}:visited`),
+        type: "thread.visited",
+        threadId: id(name),
+        occurredAt: recordsAt(second),
+        payload: { ...payload, lastVisitedAt: recordsAt(second) },
+      } as never);
+    const run = (name: string, status: "running" | "completed") => {
+      const runId = RunId.make(`run:family-task-thread:${name}`);
+      return store.apply({
+        id: EventId.make(`event:family-task-thread:${name}:run:${status}`),
+        type: status === "running" ? "run.created" : "run.updated",
+        threadId: id(name),
+        runId,
+        nodeId: NodeId.make(`node:family-task-thread:${name}:run`),
+        driver,
+        providerInstanceId,
+        occurredAt: recordsAt(9),
+        payload: {
+          id: runId,
+          threadId: id(name),
+          ordinal: 1,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make(`message:family-task-thread:${name}`),
+          rootNodeId: NodeId.make(`node:family-task-thread:${name}:run`),
+          activeAttemptId: null,
+          status,
+          requestedAt: recordsAt(8),
+          startedAt: recordsAt(8),
+          completedAt: status === "running" ? null : recordsAt(9),
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      } as never);
+    };
+
+    // The user writes to a delegated child after its result reached the parent.
+    yield* child("working", "mcp", {
+      completionDelivery: { state: "acknowledged", observedByRunId: null },
+    });
+    yield* run("working", "running");
+    // A task recorded before delivery was tracked; its child finished after the user's visit.
+    const old = yield* child("old", "mcp", {});
+    yield* visit("old", old, 7);
+    yield* run("old", "running");
+    yield* run("old", "completed");
+    // A provider subagent that finished after the user last opened it.
+    const native = yield* child("native", "provider", {});
+    yield* visit("native", native, 3);
+
+    const family = yield* store.getThreadChildren({
+      threadId: parentId,
+      depth: 1,
+      includeArchived: false,
+    });
+    assert.sameDeepMembers(
+      family.map((entry) => [entry.threadId, entry.state, entry.finished, entry.unreadResult]),
+      [
+        [id("working"), "running", false, false],
+        [id("old"), "completed", true, true],
+        [id("native"), "completed", true, true],
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads a cyclic tag family once", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

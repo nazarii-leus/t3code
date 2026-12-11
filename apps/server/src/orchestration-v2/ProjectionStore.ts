@@ -12623,9 +12623,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         };
         visit(threadId);
 
-        // A thread without a task record has its state in its runs and background work.
+        // A thread here has its own runs, background work and the user's visits.
         const shellIds = ordered.flatMap((member) =>
-          member.taskStatus === null && member.entry.threadId !== null
+          member.entry.kind !== "linked_task" && member.entry.threadId !== null
             ? [member.entry.threadId]
             : [],
         );
@@ -12638,13 +12638,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         );
         return ordered.map((member): OrchestrationV2ThreadFamilyEntry => {
           const shell =
-            member.entry.threadId === null ? undefined : shells.get(member.entry.threadId);
+            member.entry.kind === "linked_task" || member.entry.threadId === null
+              ? undefined
+              : shells.get(member.entry.threadId);
+          const threadState = shell === undefined ? null : threadListStatus(shell);
+          const taskState =
+            member.taskStatus === null ? null : shellStatusFromTaskStatus(member.taskStatus);
+          const live = (status: OrchestrationV2ShellThreadStatus) =>
+            status !== "idle" && !FINISHED_THREAD_STATUSES.has(status);
+          // A thread that works after its task ended, on a follow-up or the user's message, shows it.
           const state =
-            member.taskStatus !== null
-              ? shellStatusFromTaskStatus(member.taskStatus)
-              : shell === undefined
-                ? "idle"
-                : threadListStatus(shell);
+            taskState === null || (threadState !== null && live(threadState) && !live(taskState))
+              ? (threadState ?? "idle")
+              : taskState;
           const finished = FINISHED_THREAD_STATUSES.has(state);
           const completedAt = shell?.latestRunCompletedAt ?? null;
           const lastVisitedAt = shell?.lastVisitedAt ?? null;
@@ -12652,12 +12658,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ...member.entry,
             state,
             finished,
+            // Owed to its parent, or finished after the user last opened it, as the sidebar marks it.
             unreadResult:
               finished &&
               (member.owed ||
-                (shell !== undefined &&
-                  state !== "interrupted" &&
-                  state !== "cancelled" &&
+                (threadState !== null &&
+                  threadState !== "interrupted" &&
+                  threadState !== "cancelled" &&
                   completedAt !== null &&
                   lastVisitedAt !== null &&
                   DateTime.isGreaterThan(completedAt, lastVisitedAt))),
