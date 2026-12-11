@@ -716,27 +716,34 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     if (profileAccountId(incoming) !== toId) {
       return yield* failure("switch", "No saved profile names this account.");
     }
-    const folderProfile = yield* readJsonFile(options.profileFile);
-    if (fromId && profileAccountId(folderProfile) === fromId) {
-      const kept = yield* readJsonFile(storedProfile(fromId));
-      yield* store.writeJson(storedProfile(fromId), {
-        ...kept,
-        oauthAccount: folderProfile.oauthAccount,
-      });
-    }
     const pending = `${options.profileFile}.t3-${process.pid}`;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const original = yield* fileSystem.readFileString(options.profileFile);
-      // A profile Claude is half way through writing is read again.
-      const decoded = yield* decodeJson(original).pipe(Effect.option);
-      if (decoded._tag === "None") continue;
+    // A missing profile is written new; an empty one is still being written.
+    const readFolderProfile = fileSystem
+      .readFileString(options.profileFile)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const original = yield* readFolderProfile;
+      const decoded = yield* decodeJson(original ?? "{}").pipe(Effect.option);
+      if (decoded._tag === "None") {
+        // Claude is half way through writing it: read it again a moment later.
+        yield* Effect.sleep("100 millis");
+        continue;
+      }
+      const folderProfile = asRecord(decoded.value);
+      if (fromId && profileAccountId(folderProfile) === fromId) {
+        const kept = yield* readJsonFile(storedProfile(fromId));
+        yield* store.writeJson(storedProfile(fromId), {
+          ...kept,
+          oauthAccount: folderProfile.oauthAccount,
+        });
+      }
       const replaced = yield* Effect.gen(function* () {
         yield* fileSystem.writeFileString(
           pending,
-          yield* encodeProfile({ ...asRecord(decoded.value), oauthAccount: incoming.oauthAccount }),
+          yield* encodeProfile({ ...folderProfile, oauthAccount: incoming.oauthAccount }),
           { mode: 0o600 },
         );
-        if ((yield* fileSystem.readFileString(options.profileFile)) !== original) return false;
+        if ((yield* readFolderProfile) !== original) return false;
         yield* fileSystem.rename(pending, options.profileFile);
         return true;
       }).pipe(Effect.ensuring(fileSystem.remove(pending, { force: true }).pipe(Effect.ignore)));
@@ -944,10 +951,16 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     // The rows show a stored account's failed check, not the active one's; a check of one says why.
     const row = snapshot.accounts.find((account) => account.id === accountId);
     const failed =
-      row?.usageError ??
-      (row?.usageLimits?.unavailable
-        ? (row.usageLimits.unavailable.message ?? "Claude returned no usage.")
-        : null);
+      accountId === null
+        ? null
+        : !row
+          ? "This account is no longer listed."
+          : row.state === "expired"
+            ? "The sign-in expired. Sign in to this account again."
+            : (row.usageError ??
+              (row.usageLimits?.unavailable?.reason === "probeFailed"
+                ? (row.usageLimits.unavailable.message ?? "Claude returned no usage.")
+                : null));
     if (failed) return yield* failure("checkUsage", failed);
     return snapshot;
   });
@@ -1091,6 +1104,66 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
   });
 
   /**
+   * Stores a sign-in and, when it is the active account, points Claude's profile at it. Returns the
+   * account that was active before.
+   */
+  const installSignIn = Effect.fn("ClaudeAccounts.installSignIn")(function* (
+    scratchDir: string,
+    accountId: string,
+    credentials: Record<string, unknown>,
+  ) {
+    const wasActive = (yield* activeLogin)?.accountId;
+    yield* store
+      .storeLogin(credentials)
+      .pipe(Effect.mapError((error) => failure("signIn", error.detail)));
+    // A login keeps its profile beside it, so its row has an email and organization, and a switch to
+    // it can point Claude's profile at it.
+    {
+      const profileFile = path.join(scratchDir, ".claude.json");
+      const profile = yield* readJsonFile(profileFile).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not read the profile of a new sign-in.", {
+            accountId,
+            file: profileFile,
+            cause,
+          }),
+        ),
+        Effect.orElseSucceed((): Record<string, unknown> => ({})),
+      );
+      // Without a profile the row shows no email; nothing is written that would hide that.
+      if (profile.oauthAccount !== undefined)
+        yield* store
+          .writeJson(path.join(store.accountDir(accountId), ".claude.json"), {
+            hasCompletedOnboarding: true,
+            oauthAccount: profile.oauthAccount,
+            userID: profile.userID,
+          })
+          .pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Could not save a stored account's profile.", { cause }),
+            ),
+            Effect.ignore,
+          );
+    }
+    if (wasActive === undefined) {
+      // The folder was empty, so this sign-in is now the active account.
+      yield* Ref.set(lastActive, accountId);
+    }
+    if (wasActive === undefined || wasActive === accountId) {
+      yield* moveProfile(null, accountId).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not point Claude's profile at the signed-in account.", {
+            accountId,
+            file: options.profileFile,
+            cause,
+          }),
+        ),
+      );
+    }
+    return wasActive;
+  });
+
+  /**
    * Takes over a login that a sign-in left in `scratchDir`: a new account is stored inactive (or
    * becomes active when none is), a known one gets the new login. Returns the flow's message.
    */
@@ -1107,54 +1180,10 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
     if (!login) return yield* failure("signIn", "Claude did not save a sign-in. Try again.");
     const before = yield* Ref.get(index);
     const known = before.accounts.some((entry) => entry.id === login.accountId);
-    const wasActive = (yield* activeLogin)?.accountId;
-    yield* store
-      .storeLogin(credentials)
-      .pipe(Effect.mapError((error) => failure("signIn", error.detail)));
-    // A login keeps its profile beside it, so its row has an email and organization, and a switch to
-    // it can point Claude's profile at it.
-    {
-      const profileFile = path.join(scratchDir, ".claude.json");
-      const profile = yield* readJsonFile(profileFile).pipe(
-        Effect.tapError((cause) =>
-          Effect.logWarning("Could not read the profile of a new sign-in.", {
-            accountId: login.accountId,
-            file: profileFile,
-            cause,
-          }),
-        ),
-        Effect.orElseSucceed((): Record<string, unknown> => ({})),
-      );
-      // Without a profile the row shows no email; nothing is written that would hide that.
-      if (profile.oauthAccount !== undefined)
-        yield* store
-          .writeJson(path.join(store.accountDir(login.accountId), ".claude.json"), {
-            hasCompletedOnboarding: true,
-            oauthAccount: profile.oauthAccount,
-            userID: profile.userID,
-          })
-          .pipe(
-            Effect.tapError((cause) =>
-              Effect.logWarning("Could not save a stored account's profile.", { cause }),
-            ),
-            Effect.ignore,
-          );
-    }
-    if (wasActive === undefined) {
-      // The folder was empty, so this sign-in is now the active account.
-      yield* Ref.set(lastActive, login.accountId);
-    }
-    if (wasActive === undefined || wasActive === login.accountId) {
-      yield* moveProfile(null, login.accountId).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Claude's profile still describes another account.", {
-            accountId: login.accountId,
-            file: options.profileFile,
-            cause,
-          }),
-        ),
-      );
-    }
+    // A switch meanwhile would leave Claude's profile on the other account.
+    const wasActive = yield* switchLock.withPermits(1)(
+      installSignIn(scratchDir, login.accountId, credentials),
+    );
     const pending = expectedId?.startsWith("pending:")
       ? before.accounts.find((entry) => entry.id === expectedId)
       : undefined;

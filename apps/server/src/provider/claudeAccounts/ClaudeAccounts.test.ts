@@ -150,7 +150,8 @@ const login = (accountUuid: string, organizationUuid: string, refreshToken: stri
 /** A Claude folder with A signed in and B, C stored; C's probe fails with a timeout. */
 const service = Effect.fn("service")(function* (
   extraFiles: Record<string, unknown> = {},
-  probeOf?: (account: string) => StoredAccountProbe | undefined,
+  /** A text is a failed probe with that message. */
+  probeOf?: (account: string) => StoredAccountProbe | string | undefined,
   activeUsage?: unknown,
   refreshActive: Effect.Effect<void> = Effect.void,
 ) {
@@ -185,6 +186,8 @@ const service = Effect.fn("service")(function* (
     probeStored: (accountDir) => {
       probed.push(path.basename(accountDir));
       const own = probeOf?.(path.basename(accountDir));
+      if (typeof own === "string")
+        return Effect.fail(new ClaudeAccountStoreError({ operation: "probe", detail: own }));
       if (own) return Effect.succeed(own);
       return accountDir.endsWith("acct-c.org")
         ? Effect.fail(new ClaudeAccountStoreError({ operation: "probe", detail: "timed out" }))
@@ -589,6 +592,22 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
         });
         const active = yield* Effect.flip(t.accounts.checkUsage("acct-a.org"));
         expect(active.detail).toBe("Claude returned no usage.");
+
+        // A sign-in without usage limits has none to read: that is no failure.
+        const unlimited = yield* service({}, undefined, {
+          checkedAt: "2026-11-21T12:00:00.000Z",
+          windows: [],
+          unavailable: { reason: "unsupported" },
+        });
+        yield* unlimited.accounts.checkUsage("acct-a.org");
+
+        const expired = yield* service({}, (account) =>
+          account === "acct-b.org" ? "401 unauthorized" : undefined,
+        );
+        const signedOut = yield* Effect.flip(expired.accounts.checkUsage("acct-b.org"));
+        expect(signedOut.detail).toBe("The sign-in expired. Sign in to this account again.");
+        const gone = yield* Effect.flip(expired.accounts.checkUsage("acct-x.org"));
+        expect(gone.detail).toBe("This account is no longer listed.");
       }),
     );
 
@@ -773,6 +792,53 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
         });
         // Claude's reading of the active account came from B's profile: it is taken again.
         yield* Deferred.await(reread);
+      }),
+    );
+
+    it.effect("a switch reads Claude's profile again while Claude is still writing it", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const oauthAccount = (accountUuid: string) => ({ accountUuid, organizationUuid: "org" });
+        // Claude truncates the file before it writes it, so a read can also find it empty.
+        for (const partial of ['{"oauthAccount":', ""]) {
+          // From the switch on, Claude's profile reads half written twice.
+          let halfWrittenReads = 0;
+          const halfWritten = FileSystem.FileSystem.of({
+            ...fileSystem,
+            readFileString: (file, encoding) =>
+              Effect.suspend(() =>
+                file.endsWith("/.claude.json") &&
+                !file.includes("/store/") &&
+                halfWrittenReads-- > 0
+                  ? Effect.succeed(partial)
+                  : fileSystem.readFileString(file, encoding),
+              ),
+          });
+          const t = yield* service({
+            ".claude.json": { oauthAccount: oauthAccount("acct-a"), numStartups: 3 },
+            "store/acct-b.org/.claude.json": { oauthAccount: oauthAccount("acct-b") },
+          }).pipe(Effect.provideService(FileSystem.FileSystem, halfWritten));
+
+          halfWrittenReads = 2;
+          // The pause between reads runs on the real clock.
+          yield* TestClock.withLive(t.accounts.use("acct-b.org", { clientId: null, kind: "web" }));
+
+          expect(yield* t.readProfile).toEqual({
+            oauthAccount: oauthAccount("acct-b"),
+            numStartups: 3,
+          });
+        }
+      }),
+    );
+
+    it.effect("a first sign-in writes Claude's profile when there is none yet", () =>
+      Effect.gen(function* () {
+        const oauthAccount = { accountUuid: "acct-a", organizationUuid: "org" };
+        const t = yield* service();
+        yield* t.writeFile("scratch/.credentials.json", login("acct-a", "org", "rt-a2"));
+        yield* t.writeFile("scratch/.claude.json", { oauthAccount });
+        yield* t.accounts.adoptSignIn(`${t.root}/scratch`, "acct-a.org");
+        expect((yield* t.readProfile).oauthAccount).toEqual(oauthAccount);
       }),
     );
 
