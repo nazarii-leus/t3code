@@ -56,6 +56,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   planThreadFolderTagChanges,
   threadFolderOf,
+  threadParentTag,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -7898,19 +7899,266 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("cancels preparing work on archive and keeps it cancelled through replay", () =>
+  it.effect.each([
+    { work: "running", reason: "is still running. Stop it before archiving." },
+    { work: "preparing", reason: "is still running. Stop it before archiving." },
+    {
+      work: "queued",
+      reason: "has a queued message. Send it or remove it from the queue before archiving.",
+    },
+    {
+      work: "question",
+      reason: "is waiting on an approval or question. Answer it before archiving.",
+    },
+    {
+      work: "provider-subagent",
+      reason:
+        "is still running background agents or commands, and archiving would end them. Wait for them to finish, or stop the thread, then archive.",
+    },
+    {
+      work: "linked-task",
+      reason: "has running delegated tasks. Wait for them or cancel them before archiving.",
+    },
+    {
+      work: "child-session",
+      reason:
+        "has child sessions still working, whose answers would not reach it once archived. Wait for them or stop them before archiving.",
+    },
+  ] as const)("refuses to archive a thread with $work work", ({ work, reason }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const maintenance = yield* ProjectionReplay.ProjectionReplay;
-      const threadId = ThreadId.make("runtime-layer-archive-preparing-thread");
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`archive-guard-${work}`);
+      const projectId = ProjectId.make(`archive-guard-${work}-project`);
+      yield* seedProject({
+        projectId,
+        title: "Archive guard",
+        workspaceRoot: `/workspace/archive-guard-${work}`,
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
+      const create = (id: ThreadId, tags?: ReadonlyArray<string>) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${id}:create`),
+          threadId: id,
+          projectId,
+          title: "Archive guard",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...(tags === undefined ? {} : { tags }),
+        });
+      const send = (
+        id: ThreadId,
+        key: string,
+        dispatchMode: { readonly type: "start_immediately" | "queue_after_active" | "defer_start" },
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${id}:${key}`),
+          threadId: id,
+          messageId: MessageId.make(`${id}:${key}`),
+          text: "Work on it.",
+          attachments: [],
+          modelSelection,
+          dispatchMode,
+        });
+      yield* create(threadId);
+      yield* send(
+        threadId,
+        "first",
+        work === "preparing" ? { type: "defer_start" } : { type: "start_immediately" },
+      );
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const run = before.runs[0]!;
+      const providerThread = before.providerThreads[0];
+      const now = yield* DateTime.now;
+      const completeRun = {
+        id: EventId.make(`${threadId}:completed`),
+        type: "run.updated" as const,
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "completed" as const, startedAt: now, completedAt: now },
+      };
+      if (work === "queued") {
+        yield* send(threadId, "second", { type: "queue_after_active" });
+        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.status === "queued",
+        )!;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:held`),
+              type: "run.updated",
+              threadId,
+              runId: queued.id,
+              occurredAt: now,
+              payload: { ...queued, queueHeld: true },
+            },
+            completeRun,
+          ],
+        });
+      }
+      if (work === "question") {
+        const requestId = RuntimeRequestId.make(`${threadId}:request`);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:request`),
+              type: "runtime-request.updated",
+              threadId,
+              nodeId: run.rootNodeId!,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: run.rootNodeId!,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            completeRun,
+          ],
+        });
+      }
+      if (work === "provider-subagent") {
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:subagent`),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${threadId}:subagent`),
+                type: "subagent",
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: providerThread!.id,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "running",
+                title: "Review",
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                subagentId: NodeId.make(`${threadId}:subagent`),
+                origin: "provider_native",
+                driver: providerThread!.driver,
+                providerInstanceId: providerThread!.providerInstanceId,
+                childThreadId: null,
+                prompt: "Review the change",
+                result: null,
+              },
+            },
+            completeRun,
+          ],
+        });
+      }
+      if (work === "linked-task") {
+        const taskId = NodeId.make(`${threadId}:linked`);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:linked`),
+              type: "subagent.updated",
+              threadId,
+              nodeId: taskId,
+              occurredAt: now,
+              payload: {
+                id: taskId,
+                threadId,
+                runId: run.id,
+                parentNodeId: run.rootNodeId!,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: providerThread!.driver,
+                providerInstanceId: run.providerInstanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                remoteChild: {
+                  environmentId: EnvironmentId.make("archive-guard-linked-environment"),
+                  threadId: ThreadId.make("archive-guard-linked-thread"),
+                  label: "Linked machine",
+                },
+                nativeTaskRef: null,
+                prompt: "Work on the linked machine.",
+                title: null,
+                model: null,
+                status: "running",
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+            completeRun,
+          ],
+        });
+      }
+      if (work === "child-session") {
+        const childId = ThreadId.make(`${threadId}:child`);
+        yield* create(childId, [threadParentTag(threadId)]);
+        yield* send(childId, "child", { type: "start_immediately" });
+        yield* sink.write({ events: [completeRun] });
+      }
+
+      const runStatuses = Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
+        projection.runs.map((candidate) => candidate.status),
+      );
+      const statusesBefore = yield* runStatuses;
+      const error = yield* orchestrator
+        .dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`${threadId}:archive`),
+          threadId,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
+      assert.equal(error.cause, `Thread ${threadId} ${reason}`);
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+      assert.deepEqual(yield* runStatuses, statusesBefore);
+    }),
+  );
+
+  it.effect("archives a parent's finished subagents with it and brings back only those", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("archive-cascade-parent");
+      yield* seedProject({
+        projectId: ProjectId.make("archive-cascade-project"),
+        title: "Archive cascade",
+        workspaceRoot: "/workspace/archive-cascade",
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
       yield* orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make("archive-preparing-create"),
+        commandId: CommandId.make("archive-cascade-create"),
         threadId,
-        projectId: ProjectId.make("archive-preparing-project"),
-        title: "Archive preparing work",
+        projectId: ProjectId.make("archive-cascade-project"),
+        title: "Archive cascade",
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -7921,86 +8169,95 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         type: "message.dispatch",
         createdBy: "user",
         creationSource: "web",
-        commandId: CommandId.make("archive-preparing-message"),
+        commandId: CommandId.make("archive-cascade-message"),
         threadId,
-        messageId: MessageId.make("archive-preparing-message"),
-        text: "Prepare my workspace.",
+        messageId: MessageId.make("archive-cascade-message"),
+        text: "Delegate two tasks.",
         attachments: [],
         modelSelection,
-        dispatchMode: { type: "defer_start" },
+        dispatchMode: { type: "start_immediately" },
       });
-      const before = yield* orchestrator.getThreadProjection(threadId);
-      assert.lengthOf(before.runs, 1);
-      assert.isEmpty(before.subagents);
-      const run = before.runs[0]!;
-      assert.equal(run.status, "preparing");
-      const preparation = before.turnItems.find((item) => item.type === "command_execution")!;
-      assert.equal(preparation.status, "running");
-      assert.isEmpty((yield* orchestrator.getThreadShell(threadId))!.pendingBackgroundTasks);
-
-      const archive = {
-        type: "thread.archive" as const,
-        commandId: CommandId.make("archive-preparing-archive"),
-        threadId,
-      };
-      const archivedResult = yield* orchestrator.dispatch(archive);
-      assert.equal((yield* orchestrator.dispatch(archive)).sequence, archivedResult.sequence);
-
-      const assertCancelled = Effect.gen(function* () {
-        const projection = yield* orchestrator.getThreadProjection(threadId);
-        const cancelledRun = projection.runs.find((candidate) => candidate.id === run.id)!;
-        assert.equal(cancelledRun.status, "cancelled");
-        assert.isNull(cancelledRun.queuePosition);
-        assert.isNotNull(cancelledRun.completedAt);
-        assert.equal(projection.attempts[0]?.status, "cancelled");
-        assert.isNotNull(projection.attempts[0]?.completedAt);
-        assert.equal(projection.nodes[0]?.status, "cancelled");
-        assert.isNotNull(projection.nodes[0]?.completedAt);
-        const item = projection.turnItems.find((candidate) => candidate.id === preparation.id)!;
-        assert.equal(item.status, "cancelled");
-        assert.equal(item.title, "Workspace preparation cancelled");
-        assert.deepEqual(item.completedAt, cancelledRun.completedAt);
-        assert.deepEqual(item.updatedAt, cancelledRun.completedAt);
-        assert.isEmpty((yield* orchestrator.getThreadShell(threadId))!.pendingBackgroundTasks);
-        assert.equal(yield* orchestrator.resumeQueuedRuns, 0);
-      });
-      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
-      yield* assertCancelled;
-      assert.isTrue((yield* maintenance.rebuild).valid);
-      yield* assertCancelled;
-
-      // Late preparation callbacks must not revive archived runs, even after reopen.
-      yield* orchestrator.dispatch({
-        type: "thread.unarchive",
-        commandId: CommandId.make("archive-preparing-unarchive"),
-        threadId,
-      });
-      for (const callback of [
-        { type: "prepared-run.progress", phase: "setup" },
-        { type: "prepared-run.release" },
-        {
-          type: "prepared-run.fail",
-          failure: {
-            class: "validation_error",
-            message: "Late preparation failure",
-            code: null,
-            retryable: false,
-          },
-        },
-      ] as const) {
-        const error = yield* orchestrator
-          .dispatch({
-            ...callback,
-            commandId: CommandId.make(`archive-preparing-late:${callback.type}`),
-            threadId,
-            runId: run.id,
-          })
-          .pipe(Effect.flip);
-        assert.equal(error._tag, "OrchestratorDispatchError");
+      const parentRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      for (const key of ["one", "two"]) {
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`archive-cascade-request-${key}`),
+          parentThreadId: threadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: `Task ${key}.`,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+        });
       }
-      yield* assertCancelled;
-      assert.isTrue((yield* maintenance.rebuild).valid);
-      yield* assertCancelled;
+      const delegated = yield* orchestrator.getThreadProjection(threadId);
+      const now = yield* DateTime.now;
+      const childEvents = yield* Effect.forEach(delegated.subagents, (task) =>
+        Effect.gen(function* () {
+          const childRun = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
+          return [
+            {
+              id: EventId.make(`${task.id}:run-completed`),
+              type: "run.updated" as const,
+              threadId: task.childThreadId!,
+              runId: childRun.id,
+              occurredAt: now,
+              payload: { ...childRun, status: "completed" as const, completedAt: now },
+            },
+            {
+              id: EventId.make(`${task.id}:completed`),
+              type: "subagent.updated" as const,
+              threadId,
+              nodeId: task.id,
+              occurredAt: now,
+              payload: { ...task, status: "completed" as const, result: "Done", completedAt: now },
+            },
+          ];
+        }),
+      );
+      yield* sink.write({
+        events: [
+          ...childEvents.flat(),
+          {
+            id: EventId.make("archive-cascade-parent-completed"),
+            type: "run.updated",
+            threadId,
+            runId: parentRun.id,
+            occurredAt: now,
+            payload: {
+              ...delegated.runs[0]!,
+              status: "completed",
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      const [first, second] = delegated.subagents.map((task) => task.childThreadId!);
+      const archivedAt = (id: ThreadId) =>
+        orchestrator.getThreadProjection(id).pipe(Effect.map((p) => p.thread.archivedAt));
+      const lifecycle = (type: "thread.archive" | "thread.unarchive", id: ThreadId, key: string) =>
+        orchestrator.dispatch({
+          type,
+          commandId: CommandId.make(`archive-cascade-${key}`),
+          threadId: id,
+        });
+
+      yield* lifecycle("thread.archive", threadId, "parent-archive");
+      assert.isNotNull(yield* archivedAt(threadId));
+      assert.isNotNull(yield* archivedAt(first!));
+      assert.isNotNull(yield* archivedAt(second!));
+
+      // Archived again on its own, the second child no longer belongs to the parent's archive.
+      yield* lifecycle("thread.unarchive", second!, "second-unarchive");
+      yield* lifecycle("thread.archive", second!, "second-archive");
+      yield* lifecycle("thread.unarchive", threadId, "parent-unarchive");
+      assert.isNull(yield* archivedAt(threadId));
+      assert.isNull(yield* archivedAt(first!));
+      assert.isNotNull(yield* archivedAt(second!));
     }),
   );
 

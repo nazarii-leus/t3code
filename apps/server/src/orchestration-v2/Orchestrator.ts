@@ -86,6 +86,7 @@ import {
   RunId,
   RUN_STOPPED_BY_USER_REASON,
   RuntimeMode,
+  subSessionParentOf,
   ThreadLinkedPullRequest,
   ThreadId,
   TurnItemId,
@@ -1841,12 +1842,7 @@ const nativeSubagentRef = (subagent: OrchestrationV2Subagent): DyingNativeSubage
 });
 
 const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subagent>) =>
-  subagents.some(
-    (task) =>
-      task.origin === "app_owned" &&
-      task.childThreadId !== null &&
-      isOrchestrationV2WorkActive(task.status),
-  );
+  subagents.some((task) => task.origin === "app_owned" && isOrchestrationV2WorkActive(task.status));
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
@@ -2176,13 +2172,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /**
-   * Deleting a thread also takes its side chats and the subagents working for it, nested ones too.
-   * Found by lineage, not the parent's subagent records, which a provider can report after the
-   * child. Parents come before their children.
+   * Deleting a thread also takes its side chats and the subagents working for it, nested ones too;
+   * archiving takes those that finished. Found by lineage, not the parent's subagent records, which
+   * a provider can report after the child. Parents come before their children.
    */
-  const liveDeletionCascadeIds = Effect.fn("Orchestrator.liveDeletionCascadeIds")(function* (
-    threadId: ThreadId,
-  ) {
+  const liveCascadeIds = Effect.fn("Orchestrator.liveCascadeIds")(function* (threadId: ThreadId) {
     const sideChatIds = yield* liveSideChatIds(threadId);
     const nested = yield* projectionStore
       .listLiveNestedThreads(threadId)
@@ -2197,6 +2191,82 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     return queue.slice(1);
+  });
+
+  /** Threads with a child session at work, whose answer an archived parent would not receive. */
+  const parentsOfWorkingSessions = Effect.fn("Orchestrator.parentsOfWorkingSessions")(function* (
+    threadId: ThreadId,
+  ) {
+    const index = yield* projectionStore
+      .listActiveShellIndex()
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const parents = new Set<string>();
+    for (const entry of index) {
+      const parent = entry.mayBeLive ? subSessionParentOf(entry) : null;
+      if (parent === null || parents.has(parent)) continue;
+      const { runs } = yield* projectionStore
+        .getThreadRecords(entry.id, ["runs"], {
+          runStatuses: ["preparing", "starting", "running", "waiting"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: entry.id, cause }),
+          ),
+        );
+      if (runs.some(isActiveRun)) parents.add(parent);
+    }
+    return parents;
+  });
+
+  /**
+   * Why archiving the thread would end its work or lose an answer it waits for, or null. Archive
+   * detaches the provider session and no result reaches an archived thread.
+   */
+  const archiveBlocker = Effect.fn("Orchestrator.archiveBlocker")(function* (
+    threadId: ThreadId,
+    workingSessionParents: Effect.Effect<ReadonlySet<string>, OrchestratorProjectionError>,
+  ) {
+    const projection = yield* projectionStore
+      .getThreadRecords(
+        threadId,
+        ["runs", "runtimeRequests", "subagents", "providerThreads", "turnItems"],
+        {
+          runtimeRequestStatuses: ["pending"],
+          omitSettledSubagents: true,
+          turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+          turnItemStatuses: ["pending", "running", "waiting"],
+        },
+      )
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    if (projection.runtimeRequests.some((request) => request.status === "pending")) {
+      return "is waiting on an approval or question. Answer it before archiving.";
+    }
+    if (projection.runs.some(isActiveRun)) return "is still running. Stop it before archiving.";
+    if (projection.runs.some((run) => run.status === "queued")) {
+      return "has a queued message. Send it or remove it from the queue before archiving.";
+    }
+    if (hasRunningDelegatedTasks(projection.subagents)) {
+      return "has running delegated tasks. Wait for them or cancel them before archiving.";
+    }
+    if (
+      backgroundWorkHoldsCompletion(
+        derivePendingBackgroundWork({
+          latestRun: projection.runs.at(-1),
+          providerThreads: projection.providerThreads,
+          turnItems: projection.turnItems.filter(
+            (item) => item.type !== "subagent" || item.origin !== "app_owned",
+          ),
+          activeProviderThreadId: projection.thread.activeProviderThreadId,
+          runs: projection.runs,
+        }),
+      )
+    ) {
+      return "is still running background agents or commands, and archiving would end them. Wait for them to finish, or stop the thread, then archive.";
+    }
+    if ((yield* workingSessionParents).has(threadId)) {
+      return "has child sessions still working, whose answers would not reach it once archived. Wait for them or stop them before archiving.";
+    }
+    return null;
   });
 
   const getProjectionWithPendingEvents =
@@ -4850,6 +4920,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    /** The archive command recorded on the thread: its parent's when archived with the parent. */
+    archiveCommandId: CommandId = command.commandId,
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -4982,18 +5054,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is already archived.`,
       });
-    }
-    if (command.type === "thread.archive") {
-      const records = yield* projectionStore
-        .getThreadRecords(command.threadId, ["subagents"])
-        .pipe(mapDispatchError(command));
-      if (hasRunningDelegatedTasks(records.subagents)) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} has running delegated tasks. Wait for them or cancel them before archiving.`,
-        });
-      }
     }
     if (command.type === "thread.unarchive" && thread.archivedAt === null) {
       return yield* new OrchestratorDispatchError({
@@ -5527,6 +5587,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            archiveCommandId,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
@@ -6299,93 +6360,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (command.type === "thread.archive") {
-      const projection = yield* loadProjectionForCommand(
-        command,
-        ["runs", "attempts", "nodes", "subagents", "messages"],
-        { turnItemTypes: [], messageRoles: ["user"] },
-      );
-      const emitEvent = emit(events, command);
-      const activeRunIds = new Set(
-        projection.runs
-          .filter((run) => run.status === "queued" || run.status === "preparing")
-          .map((run) => run.id),
-      );
-      const preparingRuns = projection.runs.filter((run) => run.status === "preparing");
-      const preparationItems =
-        preparingRuns.length === 0
-          ? []
-          : (yield* loadProjectionForCommand(command, ["turnItems"], {
-              turnItemTypes: ["command_execution"],
-              turnItemRunIds: preparingRuns.map((run) => run.id),
-            })).turnItems;
-      for (const run of projection.runs.filter((candidate) => activeRunIds.has(candidate.id))) {
-        yield* emitEvent({
-          type: "run.updated",
-          threadId: command.threadId,
-          runId: run.id,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
-        });
-      }
-      for (const run of preparingRuns) {
-        const preparationItem = preparationItems.find(
-          (item) =>
-            item.runId === run.id &&
-            item.type === "command_execution" &&
-            item.input === WORKSPACE_PREPARATION_INPUT &&
-            item.status === "running",
-        );
-        if (preparationItem === undefined) continue;
-        yield* emitEvent({
-          type: "turn-item.updated",
-          threadId: command.threadId,
-          runId: run.id,
-          nodeId: preparationItem.nodeId ?? undefined,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: {
-            ...preparationItem,
-            status: "cancelled",
-            title: "Workspace preparation cancelled",
-            completedAt: now,
-            updatedAt: now,
-          },
-        });
-      }
-      for (const attempt of projection.attempts.filter(
-        (candidate) =>
-          activeRunIds.has(candidate.runId) &&
-          (candidate.status === "pending" || candidate.status === "running"),
-      )) {
-        const run = projection.runs.find((candidate) => candidate.id === attempt.runId)!;
-        yield* emitEvent({
-          type: "run-attempt.updated",
-          threadId: command.threadId,
-          runId: attempt.runId,
-          nodeId: attempt.rootNodeId,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...attempt, status: "cancelled", completedAt: now },
-        });
-      }
-      for (const node of projection.nodes.filter(
-        (candidate) =>
-          candidate.runId !== null &&
-          activeRunIds.has(candidate.runId) &&
-          ["pending", "running", "waiting"].includes(candidate.status),
-      )) {
-        const run = projection.runs.find((candidate) => candidate.id === node.runId)!;
-        yield* emitEvent({
-          type: "node.updated",
-          threadId: command.threadId,
-          runId: run.id,
-          nodeId: node.id,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...node, status: "cancelled", completedAt: now },
-        });
-      }
       yield* disposeAllDelegatedCompletionCohorts({
         command,
         events,
@@ -17540,34 +17514,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "thread.archive":
       case "thread.unarchive": {
-        const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;
+        const parent = yield* findThread(command.threadId);
+        const workingSessionParents = yield* Effect.cached(
+          parentsOfWorkingSessions(command.threadId),
+        );
+        if (
+          command.type === "thread.archive" &&
+          parent?.archivedAt === null &&
+          parent.deletedAt === null
+        ) {
+          const blocker = yield* archiveBlocker(command.threadId, workingSessionParents);
+          if (blocker !== null) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Thread ${command.threadId} ${blocker}`,
+            });
+          }
+        }
         yield* dispatchThreadMutation(command, events, effects);
-        // Unarchive restores the side chats this parent's archive took, not ones archived before it.
+        // Archive takes the finished threads under it and records its command on each; unarchive
+        // brings back only the threads still archived by that command.
+        const taken = new Set([command.threadId]);
         for (const threadId of cascadeIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+          const child = yield* findThread(threadId);
+          if (child === null) continue;
           const follows =
             command.type === "thread.archive"
-              ? sideChatArchivedAt === null
-              : sideChatArchivedAt !== null &&
-                parentArchivedAt !== null &&
-                DateTime.toEpochMillis(sideChatArchivedAt) >=
-                  DateTime.toEpochMillis(parentArchivedAt);
+              ? child.archivedAt === null &&
+                child.lineage.parentThreadId !== null &&
+                taken.has(child.lineage.parentThreadId) &&
+                (yield* archiveBlocker(threadId, workingSessionParents)) === null
+              : child.archivedAt !== null &&
+                (parent?.archiveCommandId !== undefined
+                  ? child.archiveCommandId === parent.archiveCommandId
+                  : // An archive with no recorded command took the side chats archived with or after it.
+                    child.lineage.sideChat === true &&
+                    child.lineage.parentThreadId === command.threadId &&
+                    parent?.archivedAt != null &&
+                    DateTime.toEpochMillis(child.archivedAt) >=
+                      DateTime.toEpochMillis(parent.archivedAt));
           if (!follows) continue;
-          // Archive refuses a side chat still waiting on delegated tasks, so it stays active.
-          if (command.type === "thread.archive") {
-            const { subagents } = yield* projectionStore
-              .getThreadRecords(threadId, ["subagents"])
-              .pipe(mapDispatchError(command));
-            if (hasRunningDelegatedTasks(subagents)) continue;
-          }
+          taken.add(threadId);
           yield* dispatchThreadMutation(
             {
               ...command,
-              commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
+              commandId: CommandId.make(`${command.commandId}:cascade:${threadId}`),
               threadId,
             },
             events,
             effects,
+            command.commandId,
           );
         }
         break;
@@ -18373,10 +18370,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const cascade = threadDispatch.withLock(
         command.threadId,
-        (command.type === "thread.delete"
-          ? liveDeletionCascadeIds(command.threadId)
-          : liveSideChatIds(command.threadId)
-        ).pipe(
+        liveCascadeIds(command.threadId).pipe(
           Effect.flatMap((cascadeIds) =>
             // reduceRight takes the first id's lock first, so ancestors lock before descendants.
             cascadeIds.reduceRight(

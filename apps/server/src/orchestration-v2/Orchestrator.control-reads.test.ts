@@ -975,6 +975,11 @@ it.effect(
       yield* sql`DELETE FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = 'obsolete-task-thread'`;
       yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop-with-old-history"),
+        threadId,
+      });
+      yield* orchestrator.dispatch({
         type: "thread.archive",
         commandId: CommandId.make("archive-with-old-history"),
         threadId,

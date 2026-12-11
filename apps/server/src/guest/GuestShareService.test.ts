@@ -631,6 +631,23 @@ it.effect.each(["thread.guest-share.close", "thread.archive"] as const)(
       yield* Deferred.await(opened);
       // Let the periodic revocation fiber finish its initial open-share check and enter its 30s wait.
       yield* TestClock.adjust("1 second");
+      if (type === "thread.archive") {
+        // Archive waits for the turn; a command it left running is background work archive ends.
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("event:owner-run-completed"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+        });
+      }
       yield* orchestrator.dispatch({
         type,
         commandId: CommandId.make(`${type}-during-command`),
