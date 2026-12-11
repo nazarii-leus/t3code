@@ -21959,6 +21959,9 @@
   ],
   "edb38fdc9f7c97fa": "Borrador sin enviar",
   "90a349d827d1dcf5": "Descartar borrador",
+  "8d20432f01f27297": [
+    ["count", "plural", { "one": [["count"], " finalizada"], "other": [["count"], " finalizadas"] }]
+  ],
   "536f22b18be19223": [["count"], " te necesitan"],
   "849be05c37ee95a4": "Para soltar carpetas se necesita la app de escritorio",
   "02851d34961b46f1": "Los navegadores no comparten las rutas de las carpetas. Usa Añadir proyecto para elegir una carpeta.",

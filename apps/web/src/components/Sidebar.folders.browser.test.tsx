@@ -223,7 +223,7 @@ const renderSidebar = () =>
 function treeRows(container: HTMLElement) {
   return Array.from(container.querySelectorAll<HTMLElement>("[data-sidebar-row]"))
     .map((row) => [row.dataset.sidebarRow!, row.dataset.sidebarParent ?? null] as const)
-    .filter(([id]) => /^(ufolder|folder|local):/.test(id))
+    .filter(([id]) => /^(ufolder|folder|local|finished):/.test(id))
     .map(
       ([id, parent]) =>
         `${id.startsWith("folder:") ? "folder:project" : id} <${
@@ -1871,7 +1871,7 @@ describe("sidebar folders", () => {
     expect(working.container.querySelector("svg")).not.toBeNull();
   });
 
-  it("keeps a finished delegated task under its parent until it is read, and never loses it", async () => {
+  it("keeps an unread task under its parent and folds the read ones into a row that unfolds", async () => {
     // A task that finished at 10:00, seen before (unread) or after (read).
     const finished = (shell: EnvironmentThreadShell, seenAt: string): EnvironmentThreadShell => ({
       ...shell,
@@ -1906,52 +1906,61 @@ describe("sidebar folders", () => {
           thread(7, "Quiet task", { tags: ["in:Quiet"], childOf: { parent: 6, by: "mcp" } }),
           "2026-11-20T11:00:00.000Z",
         ),
+        finished(
+          thread(8, "Second read task", { tags: ["in:Team"], childOf: { parent: 1, by: "mcp" } }),
+          "2026-11-20T11:00:00.000Z",
+        ),
       ],
       layout: [{ path: "Team" }, { path: "Quiet", hideSettled: true }],
       routeThread: 1,
     });
     using _stack = stack;
     await using screen = await renderSidebar();
-    const row = (index: number) =>
-      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-${index}"]`);
-    await vi.waitFor(() =>
-      expect(treeRows(screen.container)).toContain("local:thread-2 <local:thread-1>"),
-    );
-    // Unread, it stays under its parent and says so.
-    expect(row(2)!.querySelector("[data-testid=sidebar-row-state] svg")).not.toBeNull();
-    // Read, it stays under its parent too: the Settled section lists no tasks.
-    expect(row(3)?.dataset.sidebarParent).toBe("local:thread-1");
-    expect(row(5)?.dataset.sidebarParent).toBe("local:thread-4");
-    expect(row(7)?.dataset.sidebarParent).toBe("local:thread-6");
-  });
-
-  it("dims a read delegated task kept under its parent", async () => {
-    const { stack } = setup({
-      threads: [
-        thread(1, "Unfiled lead"),
-        {
-          ...thread(2, "Read task", { childOf: { parent: 1, by: "mcp" } }),
-          latestRun: {
-            runId: RunId.make("run-thread-2"),
-            status: "completed",
-            requestedAt: "2026-11-20T09:30:00.000Z",
-            startedAt: "2026-11-20T09:30:00.000Z",
-            completedAt: "2026-11-20T10:00:00.000Z",
-            assistantMessageId: null,
-          },
-          lastVisitedAt: "2026-11-20T11:00:00.000Z",
-        },
-        thread(3, "Filed", { tags: ["in:Team"] }),
-      ],
-      layout: [],
-      routeThread: 3,
+    const row = (id: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${id}"]`);
+    const focusedRow = () =>
+      document.activeElement?.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow;
+    await vi.waitFor(() => {
+      const rows = treeRows(screen.container);
+      const parent = rows.indexOf("local:thread-1 <ufolder:Team>");
+      expect(rows.slice(parent, parent + 3)).toEqual([
+        "local:thread-1 <ufolder:Team>",
+        "local:thread-2 <local:thread-1>",
+        "finished:local:thread-1 <local:thread-1>",
+      ]);
     });
-    using _stack = stack;
-    await using screen = await renderSidebar();
-    const row = () =>
-      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${ENV}:thread-2"]`);
-    await vi.waitFor(() => expect(row()?.dataset.sidebarParent).toBe("local:thread-1"));
-    expect(row()!.className).toContain("text-sidebar-muted-foreground");
+    // Unread, it stays a row and says so; read ones fold into one muted row, counted nowhere.
+    expect(
+      row("local:thread-2")!.querySelector("[data-testid=sidebar-row-state] svg"),
+    ).not.toBeNull();
+    const fold = row("finished:local:thread-1")!;
+    expect(fold.textContent).toBe("2 finished");
+    expect(fold.className).toContain("text-sidebar-muted-foreground");
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(row("local:thread-3")).toBeNull();
+    await expect.element(page.getByRole("button", { name: /^Unread\s*1$/ })).toBeInTheDocument();
+    // Never lost: the Settled section lists no tasks, so a parent anywhere keeps its row.
+    expect(row("finished:local:thread-4")?.dataset.sidebarParent).toBe("local:thread-4");
+    expect(row("finished:local:thread-6")?.dataset.sidebarParent).toBe("local:thread-6");
+
+    // The arrow keys unfold it, go into it and back, and fold it again.
+    fold.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await vi.waitFor(() => expect(fold.getAttribute("aria-expanded")).toBe("true"));
+    expect(treeRows(screen.container)).toEqual(
+      expect.arrayContaining([
+        "local:thread-3 <finished:local:thread-1>",
+        "local:thread-8 <finished:local:thread-1>",
+      ]),
+    );
+    expect(row("local:thread-3")!.className).toContain("text-sidebar-muted-foreground");
+    await userEvent.keyboard("{ArrowRight}");
+    await vi.waitFor(() => expect(focusedRow()).toBe("local:thread-3"));
+    await userEvent.keyboard("{ArrowLeft}");
+    await vi.waitFor(() => expect(focusedRow()).toBe("finished:local:thread-1"));
+    await userEvent.keyboard("{ArrowLeft}");
+    await vi.waitFor(() => expect(row("local:thread-3")).toBeNull());
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("lists a settled parent in the Settled section and leaves its unread task to its Subagents tab, uncounted", async () => {
@@ -2414,8 +2423,8 @@ describe("sidebar folders", () => {
         hasPendingApprovals: true,
       }),
       thread(4, "Other lead", { tags: ["in:Team"] }),
-      // A read delegated task its usage limit stopped: muted under its parent, counted by no
-      // counter.
+      // A read delegated task its usage limit stopped: folded under its parent, muted when
+      // unfolded, counted by no counter.
       thread(5, "Task lead", { tags: ["in:Team"] }),
       {
         ...thread(6, "Limited task", { tags: ["in:Team"], childOf: { parent: 5, by: "mcp" } }),
@@ -2436,6 +2445,7 @@ describe("sidebar folders", () => {
       const { stack } = setup({ threads, layout: [], routeThread });
       using _stack = stack;
       await using screen = await renderSidebar();
+      if (routeThread === 4) await userEvent.click(screen.getByText("1 finished"));
       await expect.element(screen.getByText("Limited task")).toBeInTheDocument();
       // The counter beside each mark shape, and the rows' marks of that shape.
       const counted = (shape: string) => {

@@ -21698,6 +21698,16 @@
   ],
   "edb38fdc9f7c97fa": "Unsent draft",
   "90a349d827d1dcf5": "Discard draft",
+  "8d20432f01f27297": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " finished"],
+        "other": [["count"], " finished"]
+      }
+    ]
+  ],
   "536f22b18be19223": [["count"], " need you"],
   "849be05c37ee95a4": "Dropping folders needs the desktop app",
   "02851d34961b46f1": "Browsers do not share folder paths. Use Add project to choose a folder.",

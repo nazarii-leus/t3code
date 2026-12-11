@@ -21979,6 +21979,9 @@
   ],
   "edb38fdc9f7c97fa": "Rascunho não enviado",
   "90a349d827d1dcf5": "Descartar rascunho",
+  "8d20432f01f27297": [
+    ["count", "plural", { "one": [["count"], " concluída"], "other": [["count"], " concluídas"] }]
+  ],
   "536f22b18be19223": [["count"], " precisam de você"],
   "849be05c37ee95a4": "Soltar pastas exige o app desktop",
   "02851d34961b46f1": "Os navegadores não compartilham caminhos de pastas. Use Adicionar projeto para escolher uma pasta.",

@@ -332,7 +332,9 @@ describe("flattenSidebarUserFolders", () => {
     }).map((row) =>
       row.kind === "heading"
         ? `${"  ".repeat(row.depth)}[${row.name}] <${row.parentRowId ?? "-"}>`
-        : `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
+        : row.kind === "thread"
+          ? `${"  ".repeat(row.depth)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`
+          : row.rowId,
     );
 
   it("draws every subfolder with its heading and nests children under their parent", () => {
@@ -384,7 +386,9 @@ describe("flattenSidebarUserFolders", () => {
       }).map((row) =>
         row.kind === "heading"
           ? `${"  ".repeat(row.depth)}[${row.name}] <${row.parentRowId ?? "-"}> ${row.counts.needsYou}${row.empty ? " empty" : ""}`
-          : `${"  ".repeat(row.depth)}${row.thread.id}`,
+          : row.kind === "thread"
+            ? `${"  ".repeat(row.depth)}${row.thread.id}`
+            : row.rowId,
       );
     expect(drawn([])).toEqual([
       "[Tasks] <-> 1",
@@ -530,7 +534,9 @@ describe("settled sessions in folders", () => {
     }).map((row) =>
       row.kind === "heading"
         ? `[${row.name}]`
-        : `${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
+        : row.kind === "thread"
+          ? `${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`
+          : row.rowId,
     );
     expect(rows).toEqual([
       "[Tasks]",
@@ -576,7 +582,9 @@ describe("settled sessions in folders", () => {
     }).map((row) =>
       row.kind === "heading"
         ? `[${row.name}]`
-        : `${"  ".repeat(row.depth - 1)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`,
+        : row.kind === "thread"
+          ? `${"  ".repeat(row.depth - 1)}${row.thread.id}${row.relation ? ` (${row.relation})` : ""} <${row.parentRowId}>`
+          : row.rowId,
     );
     // A settled child with a live child stays; one with nothing live below goes, with its own, to
     // the Settled section. A settled delegated task stays under its parent: that section lists none.
@@ -615,31 +623,91 @@ describe("delegated children", () => {
     expect(summarize(result)).toEqual({ folders: ["Tasks: lead(worker)"], unfiled: [] });
   });
 
+  // Read finished tasks come in as settled; running, unread and open ones as live.
+  const tree = (threads: ReadonlyArray<TestThread>, settled: ReadonlyArray<TestThread>) =>
+    buildSidebarUserFolders({
+      threads,
+      settled,
+      layout: [],
+      classOf: (entry) => entry.cls,
+      activityOf: (entry) => entry.activeAt,
+    });
+  const drawn = (
+    built: ReturnType<typeof tree>,
+    unfolded: ReadonlyArray<string> = [],
+    routeKey: string | null = null,
+  ) =>
+    flattenSidebarUserFolders({
+      folders: built.folders,
+      isCollapsed: () => false,
+      routeKey,
+      fold: { finished: built.finishedKeys, unfolded: new Set(unfolded), routeKey },
+    });
+
+  it("folds the finished tasks under a live parent into one row that unfolds", () => {
+    const built = tree(
+      [
+        thread("lead", 1, { tags: ["in:Tasks"] }),
+        delegated("running", 5, "lead"),
+        delegated("busy", 7, "held"),
+      ],
+      [
+        delegated("a", 2, "lead"),
+        delegated("b", 3, "lead"),
+        delegated("c", 4, "lead"),
+        delegated("c-below", 8, "c"),
+        delegated("held", 6, "lead"),
+      ],
+    );
+    const lines = (unfolded: ReadonlyArray<string> = [], routeKey: string | null = null) =>
+      drawn(built, unfolded, routeKey).map((row) =>
+        row.kind === "heading"
+          ? `[${row.name}]`
+          : `${"  ".repeat(row.depth - 1)}${
+              row.kind === "finished"
+                ? `${row.count} finished${row.unfolded ? " (open)" : ""}`
+                : row.thread.id
+            } <${row.parentRowId}>`,
+      );
+    // A finished task with a running one of its own stays a row; a finished one below it folds.
+    expect(lines()).toEqual([
+      "[Tasks]",
+      "lead <ufolder:Tasks>",
+      "  running <local:lead>",
+      "  held <local:lead>",
+      "    busy <local:held>",
+      "  4 finished <local:lead>",
+    ]);
+    expect(lines(["finished:local:lead"]).slice(5)).toEqual([
+      "  4 finished (open) <local:lead>",
+      "    a <finished:local:lead>",
+      "    b <finished:local:lead>",
+      "    c <finished:local:lead>",
+      "      c-below <local:c>",
+    ]);
+    // Folded, it still draws the open thread under it, as a folded folder does.
+    expect(lines([], "local:c-below").slice(5)).toEqual([
+      "  4 finished <local:lead>",
+      "      c-below <local:c>",
+    ]);
+  });
+
   it("builds and draws 5 000 siblings in steps linear in the rows", () => {
     const siblings = 5_000;
     const lead = thread("lead", 0, { tags: ["in:Tasks"] });
     const finished = Array.from({ length: siblings }, (_, index) =>
       delegated(`task-${index}`, 1, "lead"),
     );
-    const tree = (threads: ReadonlyArray<TestThread>, settled: ReadonlyArray<TestThread>) =>
-      buildSidebarUserFolders({
-        threads,
-        settled,
-        layout: [],
-        classOf: (entry) => entry.cls,
-        activityOf: (entry) => entry.activeAt,
-      });
     let built: ReturnType<typeof tree> | undefined;
     const building = countIterationSteps(() => {
       built = tree([lead, delegated("running", 2, "lead")], finished);
     });
-    let rows: ReturnType<typeof flattenSidebarUserFolders<TestThread>> = [];
+    let rows: ReturnType<typeof drawn> = [];
     const drawing = countIterationSteps(() => {
-      rows = flattenSidebarUserFolders({
-        folders: built!.folders,
-        isCollapsed: () => false,
-        routeKey: null,
-      });
+      rows = drawn(built!);
+    });
+    const unfolding = countIterationSteps(() => {
+      rows = drawn(built!, ["finished:local:lead"]);
     });
     // Settled child sessions beside a live one leave the tree, each after the same check of it.
     const leaving = countIterationSteps(() => {
@@ -654,9 +722,9 @@ describe("delegated children", () => {
       );
     });
     // Up to about 20 per sibling; copying a parent's list for each child it gets takes thousands.
-    const counts = JSON.stringify({ building, drawing, leaving });
-    expect(Math.max(building, drawing, leaving), counts).toBeLessThan(100 * siblings);
-    expect(rows).toHaveLength(siblings + 3);
+    const counts = JSON.stringify({ building, drawing, unfolding, leaving });
+    expect(Math.max(building, drawing, unfolding, leaving), counts).toBeLessThan(100 * siblings);
+    expect(rows).toHaveLength(siblings + 4);
   });
 });
 

@@ -21848,6 +21848,9 @@
   ],
   "edb38fdc9f7c97fa": "Ej skickat utkast",
   "90a349d827d1dcf5": "Kasta utkast",
+  "8d20432f01f27297": [
+    ["count", "plural", { "one": [["count"], " klar"], "other": [["count"], " klara"] }]
+  ],
   "536f22b18be19223": [["count"], " behöver dig"],
   "849be05c37ee95a4": "Att släppa mappar kräver skrivbordsappen",
   "02851d34961b46f1": "Webbläsare delar inte mappsökvägar. Använd Lägg till projekt för att välja en mapp.",

@@ -22055,6 +22055,13 @@
   ],
   "edb38fdc9f7c97fa": "Nicht gesendeter Entwurf",
   "90a349d827d1dcf5": "Entwurf verwerfen",
+  "8d20432f01f27297": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " abgeschlossen"], "other": [["count"], " abgeschlossen"] }
+    ]
+  ],
   "536f22b18be19223": [["count"], " brauchen dich"],
   "849be05c37ee95a4": "Ordner ablegen erfordert die Desktop-App",
   "02851d34961b46f1": "Browser geben keine Ordnerpfade weiter. Verwende „Projekt hinzufügen“, um einen Ordner zu wählen.",

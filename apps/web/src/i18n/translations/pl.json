@@ -23482,6 +23482,18 @@
   ],
   "edb38fdc9f7c97fa": "Niewysłany szkic",
   "90a349d827d1dcf5": "Odrzuć szkic",
+  "8d20432f01f27297": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " zakończone"],
+        "many": [["count"], " zakończonych"],
+        "one": [["count"], " zakończone"],
+        "other": [["count"], " zakończonych"]
+      }
+    ]
+  ],
   "536f22b18be19223": [["count"], " need you"],
   "849be05c37ee95a4": "Przeciąganie folderów wymaga aplikacji desktopowej",
   "02851d34961b46f1": "Przeglądarki nie współdzielą ścieżek folderów. Użyj Dodaj projekt, aby wybrać folder.",

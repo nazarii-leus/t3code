@@ -22079,6 +22079,9 @@
   ],
   "edb38fdc9f7c97fa": "Brouillon non envoyé",
   "90a349d827d1dcf5": "Abandonner le brouillon",
+  "8d20432f01f27297": [
+    ["count", "plural", { "one": [["count"], " terminée"], "other": [["count"], " terminées"] }]
+  ],
   "536f22b18be19223": [["count"], " ont besoin de vous"],
   "849be05c37ee95a4": "Déposer des dossiers nécessite l’app de bureau",
   "02851d34961b46f1": "Les navigateurs ne partagent pas les chemins des dossiers. Utilisez Ajouter un projet pour choisir un dossier.",

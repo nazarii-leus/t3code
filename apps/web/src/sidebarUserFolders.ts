@@ -281,6 +281,8 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
   readonly childrenByParentKey: ReadonlyMap<string, ReadonlyArray<T>>;
   /** Keys of the settled threads drawn here, which the Settled section leaves out. */
   readonly shownSettledKeys: ReadonlySet<string>;
+  /** Settled tasks with nothing live below them, and what is below them: they fold. */
+  readonly finishedKeys: ReadonlySet<string>;
 } {
   const settledKeys = new Set((input.settled ?? []).map(threadKeyOf));
   const everyThread = [...input.threads, ...(input.settled ?? [])];
@@ -356,8 +358,9 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
 
   // A settled child leaves its parent's tree once nothing below it is live: it heads its own row,
   // with its settled children under it, and so goes to the Settled section. A delegated task stays
-  // under its parent: the Settled section does not list tasks.
+  // under its parent, as the Settled section does not list tasks, and folds there.
   const drawnIn = new Map<string, T>();
+  const finishedKeys = new Set<string>();
   // Only the roots found so far: those this loop adds keep their settled families whole.
   for (const root of roots.slice()) {
     const rootKey = threadKeyOf(root);
@@ -397,7 +400,6 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
         leaves(threadKeyOf(member)) &&
         !leaves(ownParent(member)),
     );
-    if (detached.length === 0) continue;
     const gone = new Set<string>();
     for (const member of detached) {
       const subtree = below(threadKeyOf(member));
@@ -406,6 +408,12 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
       childrenByParentKey.set(threadKeyOf(member), subtree);
       for (const thread of [member, ...subtree]) gone.add(threadKeyOf(thread));
     }
+    // What stays and is settled throughout is a finished task with what is below it.
+    for (const member of members) {
+      const key = threadKeyOf(member);
+      if (!gone.has(key) && leaves(key)) finishedKeys.add(key);
+    }
+    if (detached.length === 0) continue;
     childrenByParentKey.set(
       rootKey,
       members.filter((member) => !gone.has(threadKeyOf(member))),
@@ -500,6 +508,7 @@ export function buildSidebarUserFolders<T extends SidebarFolderThread>(input: {
     unfiledRoots: unfiledRoots.toSorted(byCreation),
     childrenByParentKey,
     shownSettledKeys,
+    finishedKeys,
   };
 }
 
@@ -741,7 +750,33 @@ export type SidebarFolderListRow<T> =
       readonly folderPath: string | null;
       /** Its own children are drawn right below it, so its tree line starts under its title. */
       readonly childrenBelow: boolean;
+    }
+  | {
+      /** A parent's finished tasks, folded into one row after its other children. */
+      readonly kind: "finished";
+      /** How many threads it folds: the tasks and what is below them. */
+      readonly count: number;
+      readonly unfolded: boolean;
+      readonly depth: number;
+      readonly childLevel: number;
+      readonly branch: SidebarRowBranch;
+      readonly rowId: string;
+      readonly parentRowId: string;
+      readonly folderPath: string | null;
     };
+
+/**
+ * A parent's finished tasks fold into one row, which the user unfolds. A task given as settled
+ * (read, not open) folds with what is below it once nothing there is live.
+ */
+export interface SidebarFinishedFold {
+  /** `finishedKeys` from `buildSidebarUserFolders`. */
+  readonly finished: ReadonlySet<string>;
+  /** Row ids of the finished rows unfolded. */
+  readonly unfolded: ReadonlySet<string>;
+  /** A folded row still draws this thread under it, as a folded folder does. */
+  readonly routeKey: string | null;
+}
 
 /**
  * Where a child row sits in its parent's list: `last` ends the list's line at this row; `through`
@@ -753,6 +788,7 @@ export interface SidebarRowBranch {
 }
 
 type ThreadRow<T> = Extract<SidebarFolderListRow<T>, { kind: "thread" }>;
+export type SidebarSessionRow<T> = Exclude<SidebarFolderListRow<T>, { kind: "heading" }>;
 type SubfolderUnit<T> = Extract<SidebarFolderUnit<T>, { kind: "subfolder" }>;
 
 /**
@@ -763,7 +799,8 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
   depth: number,
   parentRowId: string,
   folderPath: string | null,
-): ThreadRow<T>[] {
+  fold?: SidebarFinishedFold,
+): SidebarSessionRow<T>[] {
   // A fork or a task keeps its mark also where it heads its own row.
   const markOf = (thread: T) =>
     thread.lineage.relationshipToParent === "fork"
@@ -796,6 +833,7 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
       : rootKey;
   };
   const below = groupByParent(node.children, parentIn);
+  const isFinished = (thread: T) => fold?.finished.has(threadKeyOf(thread)) === true;
   const drawn = new Set<string>();
   const rowsOf = (
     thread: T,
@@ -803,17 +841,55 @@ export function sidebarSessionRows<T extends SidebarFolderThread>(
     parentRow: string,
     relation: ThreadRow<T>["relation"],
     branch: SidebarRowBranch | null,
-  ): ThreadRow<T>[] => {
+  ): SidebarSessionRow<T>[] => {
     const key = threadKeyOf(thread);
     drawn.add(key);
     const kids = (below.get(key) ?? []).filter((kid) => !drawn.has(threadKeyOf(kid)));
     const through = branch === null ? [] : [...branch.through, !branch.last];
-    const childRows = kids.flatMap((kid, index) =>
-      rowsOf(kid, rowDepth + 1, key, markOf(kid) ?? "sub", {
-        last: index === kids.length - 1,
-        through,
-      }),
-    );
+    const listRows = (
+      list: ReadonlyArray<T>,
+      listDepth: number,
+      listParent: string,
+      listThrough: ReadonlyArray<boolean>,
+      endsBranch: boolean,
+    ) =>
+      list.flatMap((kid, index) =>
+        rowsOf(kid, listDepth, listParent, markOf(kid) ?? "sub", {
+          last: endsBranch && index === list.length - 1,
+          through: listThrough,
+        }),
+      );
+    // Inside a folded row its threads are drawn as they are.
+    const finished = fold === undefined || isFinished(thread) ? [] : kids.filter(isFinished);
+    let childRows: SidebarSessionRow<T>[];
+    if (fold === undefined || finished.length === 0) {
+      childRows = listRows(kids, rowDepth + 1, key, through, true);
+    } else {
+      const rowId = `finished:${key}`;
+      const unfolded = fold.unfolded.has(rowId);
+      const finishedRows = listRows(finished, rowDepth + 2, rowId, [...through, false], true);
+      childRows = [
+        ...listRows(
+          kids.filter((kid) => !isFinished(kid)),
+          rowDepth + 1,
+          key,
+          through,
+          false,
+        ),
+        {
+          kind: "finished",
+          count: finishedRows.length,
+          unfolded,
+          depth: rowDepth + 1,
+          childLevel: rowDepth + 1 - depth,
+          branch: { last: true, through },
+          rowId,
+          parentRowId: key,
+          folderPath,
+        },
+        ...(unfolded ? finishedRows : keepRouteRow(finishedRows, fold.routeKey)),
+      ];
+    }
     return [
       {
         kind: "thread",
@@ -918,9 +994,11 @@ const withoutTreeLines = <R extends object>(row: R): R => ({
 });
 
 /** What a counter's filter draws of a folder, folded or not: its matches and every row above one. */
-export function filterFolderRows<
-  R extends { readonly thread: SidebarFolderThread; readonly parentRowId: string },
->(rows: ReadonlyArray<R>, keys: ReadonlySet<string>): R[] {
+export function filterFolderRows<T extends SidebarFolderThread>(
+  sessionRows: ReadonlyArray<SidebarSessionRow<T>>,
+  keys: ReadonlySet<string>,
+): ThreadRow<T>[] {
+  const rows = sessionRows.filter((row) => row.kind === "thread");
   const byKey = new Map(rows.map((row) => [threadKeyOf(row.thread), row]));
   const matches = rows.filter((row) => keys.has(threadKeyOf(row.thread)));
   const drawn = new Set(matches.map((row) => threadKeyOf(row.thread)));
@@ -937,11 +1015,13 @@ export function filterFolderRows<
 }
 
 /** The open thread's row alone, as a folded list keeps it. */
-export function keepRouteRow<R extends { readonly thread: SidebarFolderThread }>(
-  rows: ReadonlyArray<R>,
+export function keepRouteRow<T extends SidebarFolderThread>(
+  rows: ReadonlyArray<SidebarSessionRow<T>>,
   routeKey: string | null,
-): R[] {
-  return rows.filter((row) => threadKeyOf(row.thread) === routeKey).map(withoutTreeLines);
+): ThreadRow<T>[] {
+  return rows.flatMap((row) =>
+    row.kind === "thread" && threadKeyOf(row.thread) === routeKey ? [withoutTreeLines(row)] : [],
+  );
 }
 
 /** Rows in drawing order. A folded folder keeps only the open thread's row under its heading. */
@@ -949,8 +1029,9 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
   readonly folders: ReadonlyArray<SidebarUserFolder<T>>;
   readonly isCollapsed: (path: string) => boolean;
   readonly routeKey: string | null;
+  readonly fold?: SidebarFinishedFold | undefined;
 }): SidebarFolderListRow<T>[] {
-  const keepRoute = (rows: ThreadRow<T>[], collapsed: boolean) =>
+  const keepRoute = (rows: SidebarSessionRow<T>[], collapsed: boolean) =>
     collapsed ? keepRouteRow(rows, input.routeKey) : rows;
   return input.folders.flatMap((folder) => {
     const collapsed = input.isCollapsed(folder.path);
@@ -988,7 +1069,7 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
           [
             ...keepRoute(
               unit.sessions.flatMap((node) =>
-                sidebarSessionRows(node, depth + 1, subRowId, unit.path),
+                sidebarSessionRows(node, depth + 1, subRowId, unit.path, input.fold),
               ),
               hidden,
             ),
@@ -1037,7 +1118,10 @@ export function flattenSidebarUserFolders<T extends SidebarFolderThread>(input: 
         .flatMap(subfolderRows),
       ...folder.units.flatMap((unit) =>
         unit.kind === "session"
-          ? keepRoute(sidebarSessionRows(unit.session, 1, rowId, folder.path), collapsed)
+          ? keepRoute(
+              sidebarSessionRows(unit.session, 1, rowId, folder.path, input.fold),
+              collapsed,
+            )
           : [],
       ),
     ];

@@ -231,6 +231,7 @@ import { sessionRowInset } from "./sidebar/folderInset";
 import { useStartChildSession } from "../hooks/useStartChildSession";
 import { childSessionsOf } from "../lib/childSessions";
 import { SidebarChildDraftRow } from "./sidebar/SidebarChildDraftRow";
+import { SidebarFinishedRow } from "./sidebar/SidebarFinishedRow";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -383,6 +384,7 @@ import {
   resolveAdjacentAttentionKey,
   type SidebarAttentionClass,
   type SidebarFolderListRow,
+  type SidebarSessionRow,
   type SidebarRowBranch,
   type SidebarSessionNode,
   type SidebarUserFolder,
@@ -679,6 +681,7 @@ function useSidebarThreads(input: {
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const [unfoldedFinished, setUnfoldedFinished] = useState<ReadonlySet<string>>(() => new Set());
   const [settledTail, setSettledTail] = useState({
     scopeKey: projectScopeKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -717,8 +720,8 @@ function useSidebarThreads(input: {
             thread.source.creationSource === "mcp",
         );
   const liveDelegated = delegatedChildren.filter((thread) => isLiveSubagentShell(thread.source));
-  // A finished task stays under its parent; read and not open, it is muted like a settled thread.
-  // Under a settled parent only the parent's Subagents tab lists it.
+  // A finished task stays under its parent; read and not open, it is settled there and folds into
+  // the parent's finished row. Under a settled parent only the parent's Subagents tab lists it.
   const settledKeys = new Set(settledThreads.map(threadShellKey));
   const unseen = (thread: EnvironmentThreadShell) =>
     hasUnseenCompletion({
@@ -835,6 +838,14 @@ function useSidebarThreads(input: {
       ))
       ? routeThreadKey
       : routeAncestorRowKey;
+  const finishedFold =
+    folderTree === null
+      ? undefined
+      : {
+          finished: folderTree.finishedKeys,
+          unfolded: unfoldedFinished,
+          routeKey: routeRowThreadKey,
+        };
   if (!holdOrder || folderTree === null) {
     if (held !== null) setHeld(null);
   } else {
@@ -879,6 +890,8 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
+  const folderRowThreads = (rows: ReadonlyArray<SidebarFolderListRow<EnvironmentThreadShell>>) =>
+    rows.flatMap((row) => (row.kind === "thread" ? [row.thread] : []));
   const isFolderCollapsed = (path: string) =>
     !resolveProjectExpanded(projectExpandedById, [sidebarUserFolderExpansionKey(path)]);
   const userFolderRows =
@@ -888,6 +901,7 @@ function useSidebarThreads(input: {
           folders: folderTree.folders,
           isCollapsed: isFolderCollapsed,
           routeKey: routeRowThreadKey,
+          fold: finishedFold,
         });
   // Once the user has folders, the sessions without one form a single Unfiled section, newest first.
   const unfiled =
@@ -908,6 +922,7 @@ function useSidebarThreads(input: {
                 1,
                 sidebarUserFolderExpansionKey(SIDEBAR_UNFILED_PATH),
                 null,
+                finishedFold,
               ),
             );
           const rows = collapsed ? keepRouteRow(allRows, routeRowThreadKey) : allRows;
@@ -915,10 +930,7 @@ function useSidebarThreads(input: {
             collapsed,
             rows,
             allRows,
-            counts: countSidebarThreadsByClass(
-              allRows.map((row) => row.thread),
-              classOf,
-            ),
+            counts: countSidebarThreadsByClass(folderRowThreads(allRows), classOf),
           };
         })();
   const projectFolders =
@@ -941,34 +953,33 @@ function useSidebarThreads(input: {
                   0,
                   sidebarFolderRowId(folder.group.projectKey),
                   null,
+                  finishedFold,
                 ),
               );
               // A closed folder still shows the open thread, and counts the rest.
               const rows = collapsed ? keepRouteRow(allRows, routeRowThreadKey) : allRows;
               const hiddenThreads = collapsed
-                ? allRows
-                    .map((row) => row.thread)
-                    .filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+                ? folderRowThreads(allRows).filter(
+                    (thread) => threadShellKey(thread) !== routeRowThreadKey,
+                  )
                 : EMPTY_THREADS;
               return {
                 group: folder.group,
                 collapsed,
                 rows,
                 allRows,
-                threads: rows.map((row) => row.thread),
+                threads: folderRowThreads(rows),
                 hiddenCounts: countSidebarThreadsByClass(hiddenThreads, classOf),
               };
             },
           );
-  const folderRowThreads = (rows: ReadonlyArray<SidebarFolderListRow<EnvironmentThreadShell>>) =>
-    rows.flatMap((row) => (row.kind === "thread" ? [row.thread] : []));
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
       : [
           ...folderRowThreads(userFolderRows),
-          ...(unfiled?.rows.map((row) => row.thread) ?? []),
+          ...folderRowThreads(unfiled?.rows ?? []),
           ...projectFolders.flatMap((folder) => folder.threads),
         ]),
     ...visibleWorkingThreads,
@@ -1001,7 +1012,7 @@ function useSidebarThreads(input: {
               routeKey: null,
             }),
           ),
-          ...(unfiled?.allRows.map((row) => row.thread) ?? []),
+          ...folderRowThreads(unfiled?.allRows ?? []),
           ...projectFolders.flatMap((folder) => folderRowThreads(folder.allRows)),
         ]),
   ];
@@ -1052,6 +1063,12 @@ function useSidebarThreads(input: {
     classByKey,
     attentionOrderedThreads,
     attentionOrderedKeys,
+    toggleFinishedRow: (rowId: string) =>
+      setUnfoldedFinished((current) => {
+        const next = new Set(current);
+        if (!next.delete(rowId)) next.add(rowId);
+        return next;
+      }),
     toggleUserFolder: (path: string) => {
       const keys = [sidebarUserFolderExpansionKey(path)];
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1860,6 +1877,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     classByKey,
     attentionOrderedThreads,
     attentionOrderedKeys,
+    toggleFinishedRow,
     toggleUserFolder,
     allFoldersFolded,
     toggleAllFolders,
@@ -3249,7 +3267,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
       .join("\n") ?? "",
     userFolderRows
-      .map((row) => (row.kind === "heading" ? row.rowId : threadShellKey(row.thread)))
+      .map((row) => (row.kind === "thread" ? threadShellKey(row.thread) : row.rowId))
       .join("\n"),
     draftIds.join("\n"),
   ].join("\0");
@@ -5316,7 +5334,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               ...userFolderRows.flatMap((row) =>
                                 row.kind === "thread" ? [row.thread] : [],
                               ),
-                              ...(unfiled?.rows.map((row) => row.thread) ?? []),
+                              ...(unfiled?.rows.flatMap((row) =>
+                                row.kind === "thread" ? [row.thread] : [],
+                              ) ?? []),
                             ].flatMap((thread) => {
                               const key = threadShellKey(thread);
                               const drafts = childDraftsByParent.get(key);
@@ -5351,6 +5371,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         />
                       ));
                     };
+                    const finishedRow = (
+                      row: Extract<
+                        SidebarFolderListRow<EnvironmentThreadShell>,
+                        { kind: "finished" }
+                      >,
+                      dropTarget: string,
+                    ) => (
+                      <SidebarFinishedRow
+                        key={row.rowId}
+                        rowId={row.rowId}
+                        parentRowId={row.parentRowId}
+                        count={row.count}
+                        unfolded={row.unfolded}
+                        depth={row.depth}
+                        childLevel={row.childLevel}
+                        branch={row.branch}
+                        dropTarget={dropTarget}
+                        onToggle={toggleFinishedRow}
+                      />
+                    );
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
@@ -5615,6 +5655,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             continue;
                           }
+                          if (row.kind === "finished") {
+                            items.push(finishedRow(row, `folder:${row.folderPath}`));
+                            continue;
+                          }
                           items.push(
                             renderThreadRow(
                               row.thread,
@@ -5633,11 +5677,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           items.push(...childDraftRows(row));
                         }
                         items.push(newFolderHeading(null));
-                        const filteredFolderRows = <
-                          R extends Parameters<typeof filterFolderRows>[0][number],
-                        >(folder: {
-                          readonly rows: ReadonlyArray<R>;
-                          readonly allRows: ReadonlyArray<R>;
+                        const filteredFolderRows = (folder: {
+                          readonly rows: ReadonlyArray<SidebarSessionRow<EnvironmentThreadShell>>;
+                          readonly allRows: ReadonlyArray<
+                            SidebarSessionRow<EnvironmentThreadShell>
+                          >;
                         }) =>
                           attentionFilterKeys === null
                             ? folder.rows
@@ -5664,6 +5708,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               />,
                             );
                             for (const row of unfiledRows) {
+                              if (row.kind === "finished") {
+                                items.push(finishedRow(row, "project"));
+                                continue;
+                              }
                               items.push(
                                 renderThreadRow(
                                   row.thread,
@@ -5700,6 +5748,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           for (const row of rows) {
+                            if (row.kind === "finished") {
+                              items.push(finishedRow(row, "project"));
+                              continue;
+                            }
                             items.push(
                               renderThreadRow(
                                 row.thread,
