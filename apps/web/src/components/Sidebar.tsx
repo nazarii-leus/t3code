@@ -384,6 +384,7 @@ import {
   type SidebarAttentionClass,
   type SidebarFolderListRow,
   type SidebarRowBranch,
+  type SidebarSessionNode,
   type SidebarUserFolder,
 } from "../sidebarUserFolders";
 import { useSidebarFolderLayout } from "../hooks/useSidebarFolderLayout";
@@ -734,12 +735,6 @@ function useSidebarThreads(input: {
       (threadShellKey(thread) === routeThreadKey || unseen(thread)),
   );
   const unreadDelegatedSet = new Set(unreadDelegated);
-  // An open task drawn under its parent is the open row itself; one not drawn has its parent stand in.
-  const routeRowThreadKey = [...liveDelegated, ...unreadDelegated].some(
-    (thread) => threadShellKey(thread) === routeThreadKey,
-  )
-    ? routeThreadKey
-    : routeAncestorRowKey;
   // One question counts once: at the task that asks where its row is drawn, else at its parent.
   const taskByKey = new Map(liveDelegated.map((task) => [threadShellKey(task), task] as const));
   const asksBelowKeys = new Set<string>();
@@ -820,6 +815,26 @@ function useSidebarThreads(input: {
           activityOf: resolveThreadActivityTimestamp,
           heldOrder,
         });
+  // An open task drawn under its parent is the open row itself; one not drawn (its parent pinned,
+  // snoozed, working or settled) has the row drawn for it stand in.
+  const drawnUnder = (parents: ReadonlyArray<SidebarSessionNode<EnvironmentThreadShell>>) =>
+    parents.some((node) => node.children.some((child) => threadShellKey(child) === routeThreadKey));
+  const routeRowThreadKey =
+    routeThreadKey !== null &&
+    folderTree !== null &&
+    (folderTree.folders.some((folder) =>
+      folder.units.some((unit) =>
+        drawnUnder(unit.kind === "session" ? [unit.session] : unit.sessions),
+      ),
+    ) ||
+      drawnUnder(
+        folderTree.unfiledRoots.map((root) => ({
+          thread: root,
+          children: folderTree.childrenByParentKey.get(threadShellKey(root)) ?? [],
+        })),
+      ))
+      ? routeThreadKey
+      : routeAncestorRowKey;
   if (!holdOrder || folderTree === null) {
     if (held !== null) setHeld(null);
   } else {
@@ -5218,7 +5233,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           attentionClass={rowClassOf(thread)}
                           parentTitle={parentTitleOf(thread)}
                           isActive={routeRowThreadKey === threadKey}
-                          revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
+                          revealRef={
+                            routeRowThreadKey === threadKey
+                              ? // The route reveals the row drawn for it, also an open task's own.
+                                (row) => revealActiveRow(row, routeRevealKey ?? threadKey)
+                              : undefined
+                          }
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
                           jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}

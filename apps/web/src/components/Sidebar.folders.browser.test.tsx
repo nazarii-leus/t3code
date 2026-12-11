@@ -460,7 +460,9 @@ describe("sidebar folders", () => {
     await act(() =>
       document.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]')!.click(),
     );
-    await expect.element(screen.getByText("Old settled")).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-sidebar-row="settled:more"]')).not.toBeNull(),
+    );
     const counter = screen.getByRole("button", { name: /^Needs you/ });
     counter.element().focus();
     await userEvent.keyboard("{Enter}");
@@ -1903,6 +1905,46 @@ describe("sidebar folders", () => {
     );
   });
 
+  it("marks a settled parent's row as open while its task, drawn nowhere, is open", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Old lead", { tags: ["in:Team"], settled: true }),
+        {
+          ...thread(2, "Finished task", { tags: ["in:Team"], childOf: { parent: 1, by: "mcp" } }),
+          latestRun: {
+            runId: RunId.make("run-thread-2"),
+            status: "completed",
+            requestedAt: "2026-11-20T09:30:00.000Z",
+            startedAt: "2026-11-20T09:30:00.000Z",
+            completedAt: "2026-11-20T10:00:00.000Z",
+            assistantMessageId: null,
+          },
+          lastVisitedAt: "2026-11-20T11:00:00.000Z",
+        },
+        thread(3, "Daily plan", { tags: ["in:Team"] }),
+      ],
+      layout: [],
+      // Opened from the parent's Subagents tab.
+      routeThread: 2,
+    });
+    using _stack = stack;
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    await using screen = await renderSidebar();
+    const shelf = await vi.waitFor(() =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]')!,
+    );
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    await vi.waitFor(() => {
+      const open = Array.from(screen.container.querySelectorAll("[aria-current]")).map(
+        (row) => row.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow,
+      );
+      expect(open).toEqual(["local:thread-1"]);
+    });
+  });
+
   it("keeps the open delegated task under its parent after it is read", async () => {
     const { stack } = setup({
       threads: [
@@ -1953,6 +1995,44 @@ describe("sidebar folders", () => {
       expect(open).toEqual(["local:thread-2"]);
     });
   });
+
+  it.each(["pinned", "snoozed"] as const)(
+    "marks a %s parent as the open row while its task is open",
+    async (place) => {
+      const lead = thread(1, "Lead", { tags: ["in:Team"], pinned: place === "pinned" });
+      const { stack } = setup({
+        threads: [
+          place === "snoozed"
+            ? ({
+                ...lead,
+                snoozedUntil: "2099-01-01T08:00:00.000Z",
+                snoozedAt: "2026-11-20T08:00:00.000Z",
+              } as never)
+            : lead,
+          thread(2, "Running task", {
+            tags: ["in:Team"],
+            childOf: { parent: 1, by: "mcp" },
+            live: true,
+          }),
+        ],
+        layout: [],
+        routeThread: 2,
+      });
+      using _stack = stack;
+      // Snooze applies once the server's config has loaded.
+      vi.mocked(useServerConfigs).mockReturnValue(
+        new Map([[ENV, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig]]),
+      );
+      stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+      await using screen = await renderSidebar();
+      await vi.waitFor(() => {
+        const open = Array.from(screen.container.querySelectorAll("[aria-current]")).map(
+          (row) => row.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow,
+        );
+        expect(open).toEqual(["local:thread-1"]);
+      });
+    },
+  );
 
   it("starts a parent's tree line in a project folder too", async () => {
     const { stack } = setup({
