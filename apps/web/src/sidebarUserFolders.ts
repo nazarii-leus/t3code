@@ -57,7 +57,7 @@ export interface SidebarUserFolder<T> {
 }
 
 /** Settled sessions the server sends per folder; a folder with this many may have more. */
-export const SIDEBAR_FOLDER_SETTLED_KEPT = 25;
+const SIDEBAR_FOLDER_SETTLED_KEPT = 25;
 
 export type SidebarFolderThread = Pick<
   EnvironmentThreadShell,

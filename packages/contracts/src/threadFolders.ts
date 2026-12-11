@@ -51,7 +51,7 @@ export function threadFolderOf(tags: ReadonlyArray<string> | undefined): ThreadF
 }
 
 /** Marks a fork made independent: it is no longer drawn under the thread it came from. */
-export const THREAD_INDEPENDENT_TAG = `${THREAD_PARENT_TAG_PREFIX}none`;
+const THREAD_INDEPENDENT_TAG = `${THREAD_PARENT_TAG_PREFIX}none`;
 
 export function threadParentTagOf(tags: ReadonlyArray<string> | undefined): string | null {
   for (let index = (tags?.length ?? 0) - 1; index >= 0; index -= 1) {
