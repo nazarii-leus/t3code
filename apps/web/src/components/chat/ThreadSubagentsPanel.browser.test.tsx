@@ -48,6 +48,10 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
   useAtomValue: (() => false) as never,
 }));
+vi.mock(import("@t3tools/client-runtime/state/threads"), async (original) => ({
+  ...(await original()),
+  threadFamilyRead: () => "settled",
+}));
 vi.mock(import("../ThreadRouteView"), () => ({ useOpenThreadFamily: (() => {}) as never }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -122,9 +126,24 @@ it("lists child sessions and forks, and archived ones on request", async () => {
   await expect.element(list.getByText("Fix it")).toBeVisible();
   await expect.element(list.getByText("Old attempt")).not.toBeInTheDocument();
 
-  await screen.getByRole("button", { name: "Archived" }).click();
+  await screen.getByRole("button", { name: "Show archived" }).click();
   await expect.element(list.getByText("Old attempt")).toBeVisible();
   await expect.element(list.getByText("Archived", { exact: true })).toBeVisible();
+});
+
+it("says when every child is archived, and offers the switch only then", async () => {
+  state.shells = [];
+  state.children = () => [entry("old", { title: "Old attempt", archived: true })];
+
+  await using screen = await render(
+    <ThreadSubagentsPanel threadRef={scopeThreadRef(environmentId, parentId)} />,
+  );
+
+  await expect.element(screen.getByText("All subagents are archived")).toBeVisible();
+  await screen.getByRole("button", { name: "Show archived" }).click();
+  await expect
+    .element(screen.getByRole("list", { name: "Subagents" }).getByText("Old attempt"))
+    .toBeVisible();
 });
 
 it("shows a linked task under a child session as on its own environment", async () => {
@@ -158,4 +177,7 @@ it("shows a linked task under a child session as on its own environment", async 
   await expect.element(list.getByText("Review the parser")).toBeVisible();
   await expect.element(list.getByText("Run the build")).toBeVisible();
   await expect.element(list.getByText("on Build box")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Show archived" }))
+    .not.toBeInTheDocument();
 });

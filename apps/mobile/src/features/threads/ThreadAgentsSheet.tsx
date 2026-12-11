@@ -143,6 +143,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     orchestrationEnvironment.threadChildren(threadChildrenReadTarget(target)),
   );
   const [showArchived, setShowArchived] = useState(false);
+  const hasArchived = children.data?.some((entry) => entry.archived === true) === true;
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,
@@ -233,7 +234,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {children.data?.some((entry) => entry.archived === true) === true ? (
+      {hasArchived ? (
         <ListToggleRow
           label={gt`Show archived`}
           value={showArchived}
@@ -242,7 +243,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       ) : null}
       {overview.rows.length === 0 ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
-          <T>No agents yet</T>
+          {hasArchived ? <T>All agents are archived</T> : <T>No agents yet</T>}
         </Text>
       ) : (
         overview.rows.map((row) =>

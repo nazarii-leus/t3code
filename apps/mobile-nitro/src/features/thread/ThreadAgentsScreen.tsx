@@ -425,6 +425,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     () => null,
   );
   const [showArchived, setShowArchived] = useState(false);
+  const hasArchived = children?.some((entry) => entry.archived === true) === true;
   const overview = useMemo(
     () =>
       deriveThreadSubagentsOverview({
@@ -513,7 +514,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {inspector === undefined ? null : <NavigationBar title={{ text: m(msg("Agents")) }} />}
       <ScrollPage paddingHorizontal={20} paddingBottom={24}>
-        {children?.some((entry) => entry.archived === true) === true ? (
+        {hasArchived ? (
           <View
             key="archived"
             layout={{
@@ -538,7 +539,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             textAlign="center"
             layout={{ paddingTop: 24 }}
           >
-            {m(msg("No agents yet"))}
+            {m(hasArchived ? msg("All agents are archived") : msg("No agents yet"))}
           </Text>
         ) : (
           overview.rows.map((row) =>

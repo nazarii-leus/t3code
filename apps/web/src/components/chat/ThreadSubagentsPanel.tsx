@@ -900,16 +900,18 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     }
   };
 
-  const archivedToggle = (
+  // Offered only when the family read lists an archived child, which an older server never does.
+  const hasArchived = children.data?.some((entry) => entry.archived === true) === true;
+  const archivedToggle = hasArchived ? (
     <Toggle
       size="segmented"
       variant="pill"
       pressed={showArchived}
       onPressedChange={setShowArchived}
     >
-      {gt`Archived`}
+      {gt`Show archived`}
     </Toggle>
-  );
+  ) : null;
 
   if (overview.rows.length === 0) {
     const loadingEmpty =
@@ -933,6 +935,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             <p className="text-sm font-medium">
               {familyReadState === "failed" ? (
                 <T>Could not load subagents</T>
+              ) : hasArchived ? (
+                <T>All subagents are archived</T>
               ) : (
                 <T>No subagents yet</T>
               )}
