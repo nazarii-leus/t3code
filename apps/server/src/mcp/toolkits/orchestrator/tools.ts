@@ -261,7 +261,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadFamilyTool = Tool.make("t3_thread_family", {
   description:
-    "List the children of a thread (default: yours): child sessions, forks, delegated tasks, provider subagents, and tasks delegated to linked environments, each with its state, whether it finished, and whether its result is unread. `depth` adds their children, each listed after its parent. Finished entries whose result was seen are left out with `include.finished:false`; archived ones are listed only with `include.archived:true`. Page with `cursor`.",
+    "List a thread's children: child sessions, forks, delegated tasks, provider subagents, and tasks delegated to linked environments. `depth` adds their children; entries come in tree order, each before its own children, newest first among siblings. `unreadResult`: it finished, and its result still waits to be delivered to its parent (a delegated or linked task), or it finished after the user last opened its thread (a thread never opened counts as read). A linked task shows only what its task record here knows. Each page reads the family anew, so entries can shift between pages.",
   parameters: OrchestratorMcpThreadFamilyInput,
   success: OrchestratorMcpThreadFamilyResult,
   failure: OrchestratorMcpFailure,

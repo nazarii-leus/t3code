@@ -2844,12 +2844,15 @@ export const OrchestrationV2ThreadFamilyEntry = Schema.Struct({
   /** Its place in this family: 1 under the thread read, 2 under one of its children, and so on. */
   depth: PositiveInt,
   title: Schema.String,
-  /** A task's state from its task record; a thread's from its runs and background work. */
+  /**
+   * From its thread's runs and background work. A task's comes from its task record unless its
+   * thread works after the task ended; a linked task has only its task record here.
+   */
   state: OrchestrationV2ShellThreadStatus,
   finished: Schema.Boolean,
   /**
-   * A finished result not yet seen: for a delegated or linked task, its parent has not received
-   * it; for a child session or fork, the user has not opened it since.
+   * Finished, and its result still waits to be delivered to its parent (a delegated or linked
+   * task), or it finished after the user last opened its thread (never opened counts as read).
    */
   unreadResult: Schema.Boolean,
   /** Null for a linked task, whose thread is in the other environment. */

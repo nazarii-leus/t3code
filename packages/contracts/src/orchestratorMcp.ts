@@ -480,21 +480,30 @@ export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListRe
 
 export const OrchestratorMcpThreadFamilyInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  /** Default: your thread. */
-  threadId: Schema.optional(ThreadId),
+  threadId: Schema.optional(ThreadId).annotate({
+    description:
+      "Default: the thread this call comes from. Required outside a T3 thread and with a linked `environmentId`.",
+  }),
   depth: Schema.optional(clampedPositiveInt(ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH)).annotate({
     description: `Levels below the thread. Default 1, max ${ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH}.`,
   }),
   include: Schema.optional(
     Schema.Struct({
-      /** Default true. False leaves out finished entries whose result was seen. */
-      finished: Schema.optional(Schema.Boolean),
-      /** Default false. */
-      archived: Schema.optional(Schema.Boolean),
+      finished: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "Default true. False leaves out finished entries without an unread result; their children stay listed.",
+      }),
+      archived: Schema.optional(Schema.Boolean).annotate({
+        description: "Default false. True adds archived threads and what is under them.",
+      }),
     }),
   ),
-  cursor: Schema.optional(NonNegativeInt),
-  limit: Schema.optional(clampedPositiveInt(100)),
+  cursor: Schema.optional(NonNegativeInt).annotate({
+    description: "`nextCursor` of the previous page.",
+  }),
+  limit: Schema.optional(clampedPositiveInt(100)).annotate({
+    description: "Entries per page. Default 10, max 100.",
+  }),
 });
 export type OrchestratorMcpThreadFamilyInput = typeof OrchestratorMcpThreadFamilyInput.Type;
 
@@ -559,7 +568,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   /**
    * The thread here it is a child of: by its `parent:` tag (`tag`, a child session) or by its
-   * lineage (a fork, or a task or subagent). Absent from linked environments that predate it.
+   * lineage (a fork, or a task or subagent). Null for a side chat and a thread with no parent here.
+   * Linked environments that predate the field leave it out.
    */
   parent: Schema.optional(
     Schema.NullOr(
