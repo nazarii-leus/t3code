@@ -142,6 +142,7 @@ const service = Effect.fn("service")(function* (
   extraFiles: Record<string, unknown> = {},
   probeOf?: (account: string) => StoredAccountProbe | undefined,
   activeUsage?: unknown,
+  refreshActive: Effect.Effect<void> = Effect.void,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -203,7 +204,7 @@ const service = Effect.fn("service")(function* (
         ],
       },
     } as unknown as ServerProvider),
-    refreshActive: Effect.void,
+    refreshActive,
   });
   const folderToken = fileSystem
     .readFileString(path.join(folder, ".credentials.json"))
@@ -698,15 +699,24 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
     it.effect("at start, points a profile left on another account at the signed-in one", () =>
       Effect.gen(function* () {
         const oauthAccount = (accountUuid: string) => ({ accountUuid, organizationUuid: "org" });
-        const t = yield* service({
-          // An earlier version switched to A and left the profile on B.
-          ".claude.json": { oauthAccount: oauthAccount("acct-b"), numStartups: 7 },
-          "store/acct-a.org/.claude.json": { oauthAccount: oauthAccount("acct-a") },
-        });
+        let rereads = 0;
+        const t = yield* service(
+          {
+            // An earlier version switched to A and left the profile on B.
+            ".claude.json": { oauthAccount: oauthAccount("acct-b"), numStartups: 7 },
+            "store/acct-a.org/.claude.json": { oauthAccount: oauthAccount("acct-a") },
+          },
+          undefined,
+          undefined,
+          Effect.sync(() => void rereads++),
+        );
         expect(yield* t.readProfile).toEqual({
           oauthAccount: oauthAccount("acct-a"),
           numStartups: 7,
         });
+        // Claude's reading of the active account came from B's profile: it is taken again.
+        yield* Effect.yieldNow;
+        expect(rereads).toBe(1);
       }),
     );
 

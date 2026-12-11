@@ -1194,6 +1194,8 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
   );
   if (startLogin && profileAccountId(startProfile) !== startLogin.accountId) {
     yield* moveProfile(null, startLogin.accountId).pipe(
+      // What Claude reported for the active account came from the other account's profile.
+      Effect.andThen(Effect.forkScoped(options.refreshActive.pipe(Effect.ignore))),
       Effect.catch((cause) =>
         Effect.logWarning("Claude's profile still describes another account.", { cause }),
       ),
