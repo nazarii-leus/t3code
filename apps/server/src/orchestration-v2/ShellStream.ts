@@ -17,7 +17,6 @@ import {
   isLiveSubagentShell,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
-  threadFolderOf,
   OrchestrationV2ThreadShell as ThreadShellSchema,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
@@ -241,8 +240,6 @@ interface ShellTrimFacts {
    * keep those threads listed.
    */
   readonly nestedSubagentAncestorIds: ReadonlySet<string>;
-  /** The newest settled threads of each sidebar folder, which stay listed in their folder. */
-  readonly folderKeptIds: ReadonlySet<string>;
   /** Undefined when no thread is settled, so none is older. */
   readonly olderSettledBeforeMs: number | undefined;
   readonly olderSettledCounts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
@@ -255,7 +252,6 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const subagentThreadIds = new Set<string>();
   const remoteTaskParentIds = new Set<string>();
   const settledTimes: Array<number> = [];
-  const settledByFolder = new Map<string, Array<{ readonly id: string; readonly ms: number }>>();
   // A delegated child, or a subagent kept above one, follows its parent instead of nesting it.
   const delegatedChainIds = subagentChainIds(rows, isDelegatedChild);
   for (const row of rows) {
@@ -270,25 +266,10 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
       row.settledOverride === "settled" &&
       row.settledAt !== null
     ) {
-      const ms = DateTime.toEpochMillis(row.settledAt);
-      settledTimes.push(ms);
-      const folder = threadFolderOf(row.tags)?.path;
-      if (folder !== undefined) {
-        const folderSettled = settledByFolder.get(folder);
-        if (folderSettled === undefined) settledByFolder.set(folder, [{ id: row.id, ms }]);
-        else folderSettled.push({ id: row.id, ms });
-      }
+      settledTimes.push(DateTime.toEpochMillis(row.settledAt));
     }
   }
   settledTimes.sort((left, right) => right - left);
-  const folderKeptIds = new Set(
-    [...settledByFolder.values()].flatMap((settled) =>
-      settled
-        .toSorted((left, right) => right.ms - left.ms)
-        .slice(0, NEWEST_SETTLED_KEPT)
-        .map((entry) => entry.id),
-    ),
-  );
   // With fewer than 25, the oldest one is the cut, so nothing is older.
   const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
   const counts = new Map<ProjectId, number>();
@@ -314,7 +295,6 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     subagentThreadIds,
     remoteTaskParentIds,
     nestedSubagentAncestorIds,
-    folderKeptIds,
     olderSettledBeforeMs,
     olderSettledCounts: Array.from(counts, ([projectId, count]) => ({ projectId, count })),
   };
@@ -397,7 +377,6 @@ function omitOlderSettledShellsWith(
     | "olderSettledCounts"
     | "remoteTaskParentIds"
     | "nestedSubagentAncestorIds"
-    | "folderKeptIds"
   >,
 ): {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -429,8 +408,7 @@ function omitOlderSettledShellsWith(
       isLiveSubagentShell(thread) ||
       ancestorIds.has(thread.id) ||
       facts.nestedSubagentAncestorIds.has(thread.id) ||
-      facts.remoteTaskParentIds.has(thread.id) ||
-      facts.folderKeptIds.has(thread.id),
+      facts.remoteTaskParentIds.has(thread.id),
   );
   const listedIds = new Set<string>(listed.map((thread) => thread.id));
   const threads = listed.filter((thread) => {
@@ -461,10 +439,10 @@ export function omitIdleSubagentShells(
 }
 
 /**
- * Opted-in snapshots keep the 25 newest settled top-level threads (and ties), and of each sidebar
- * folder, and count the rest per project in `olderSettled`. Older rows stay while pinned, snoozed,
- * live, above a kept subagent, side chat or subagent parent, or the parent of a linked
- * environment's task, so walks over shell rows and other environments' tasks find them.
+ * Opted-in snapshots keep the 25 newest settled top-level threads (and ties) and count the rest per
+ * project in `olderSettled`; clients page them with `getOlderSettledThreads`. Older rows stay while
+ * pinned, snoozed, live, above a kept subagent, side chat or subagent parent, or the parent of a
+ * task in a linked environment, so walks over shell rows and other environments' tasks find them.
  */
 export function omitOlderSettledShells(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -532,8 +510,7 @@ function shellSubscriberThreadIds(
           entry.mayBeLive ||
           entry.hasRemoteTasks ||
           ancestorIds.has(entry.id) ||
-          facts.nestedSubagentAncestorIds.has(entry.id) ||
-          facts.folderKeptIds.has(entry.id)
+          facts.nestedSubagentAncestorIds.has(entry.id)
         ? [entry.id]
         : [],
   );

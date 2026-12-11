@@ -433,7 +433,7 @@ describe("omitOlderSettledShells", () => {
     });
   });
 
-  it("keeps the 25 newest settled threads of each sidebar folder, and still counts them", () => {
+  it("keeps no older settled thread for its sidebar folder; the Settled section lists them", () => {
     const tasks = Array.from({ length: 27 }, (_, index) =>
       row(`task-${index}`, 30 + index, { tags: ["in:Tasks"] }),
     );
@@ -443,11 +443,7 @@ describe("omitOlderSettledShells", () => {
       row("pul", 90, { tags: ["pinned-by-hand", "in:Customers/PuL"] }),
       row("unfiled", 30),
     ]);
-    expect(result.threads.map((thread) => thread.id)).toEqual([
-      ...newest.map((thread) => thread.id),
-      ...tasks.slice(0, 25).map((thread) => thread.id),
-      "pul",
-    ]);
+    expect(result.threads.map((thread) => thread.id)).toEqual(newest.map((thread) => thread.id));
     expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 29 }]);
   });
 
@@ -574,13 +570,12 @@ describe("omitOlderSettledShells with delegated children", () => {
       snapshotSequence: 7,
       now,
     });
+    // A filed one is dropped like any other: folders list no settled threads.
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
       "old-fork",
       "old-pinned",
-      "old-filed",
       "of-fork",
       "of-pinned",
-      "of-filed",
     ]);
   });
 });

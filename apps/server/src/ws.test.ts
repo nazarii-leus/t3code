@@ -1509,7 +1509,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
       shell("nested-root", null, null, 50),
       shell("nested-middle", "nested-root", null),
       shell("nested-leaf", "nested-middle", null, null, "nested-root"),
-      // Among the newest settled of its sidebar folder.
+      // Older settled in a sidebar folder: listed only in the Settled section.
       { ...shell("filed-old", null, null, 60), tags: ["in:Tasks"] },
       // A finished child that T3's delegate tool started stays under its parent.
       { ...shell("delegated", "parent", null), creationSource: "mcp" },
@@ -1631,7 +1631,6 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
         "chain-middle",
         "chain-leaf",
         "nested-root",
-        "filed-old",
         "delegated",
       ],
     );
