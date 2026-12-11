@@ -25267,7 +25267,10 @@
     "? This stops running threads that share this sign-in. Thread history is kept."
   ],
   "d24ed5637f46e40e": "Couldn't sign out",
-  "430e816733b216e0": [["name"], " nie jest już aktywnym kontem, więc nic nie zostało wylogowane."],
+  "430e816733b216e0": [
+    ["name"],
+    " nie jest już aktywnym kontem, więc nie wylogowano żadnego konta."
+  ],
   "12ed4263d9993ff2": [
     "Remove ",
     ["name"],
@@ -25335,7 +25338,7 @@
   "3fc52d32ef24ef20": ["Remove ", ["name"], "? It's removed from all your projects."],
   "d4e9c1cea6d02266": "Its sign-in is deleted too.",
   "aed992ad9b3c1894": "Couldn't remove the server",
-  "72fc4c3b2c755238": "Open claude.ai connectors",
+  "72fc4c3b2c755238": "Otwórz konektory claude.ai",
   "c31ca58b98d9a916": "Nie udało się otworzyć konektorów claude.ai",
   "dd280fc868c7ac7d": "All your projects",
   "e6c5eefaafbdf38a": [["project"], ", only you"],
