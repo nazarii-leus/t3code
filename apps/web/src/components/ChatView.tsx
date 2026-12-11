@@ -2382,9 +2382,12 @@ export default function ChatView(props: ChatViewProps) {
         projection: serverProjection,
         shells: familyChildShells,
       }));
-  // Archived children are not loaded here, so a thread with no other child asks the family read.
+  // Archived children are not loaded here, so a thread with no other child asks the family read
+  // while the right panel, which offers the subagents surface, is open.
   const familyRead = useEnvironmentQuery(
-    subagentsOwnerRef === null || familyLoaded ? null : threadChildrenRead(subagentsOwnerRef),
+    subagentsOwnerRef === null || familyLoaded || !rightPanelOpen
+      ? null
+      : threadChildrenRead(subagentsOwnerRef),
   );
   const subagentsSurfaceAvailable =
     isServerThread &&
