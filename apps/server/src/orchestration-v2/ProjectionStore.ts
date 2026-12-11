@@ -12381,22 +12381,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
+    // One transaction, so the edges, tasks and shells of a response describe the same moment.
     const getThreadChildren: ProjectionStoreV2Shape["getThreadChildren"] = Effect.fn(
       "ProjectionStore.getThreadChildren",
-    )(function* ({ threadId, depth, includeArchived }) {
-      // Every thread with a parent edge: a lineage parent or a `parent:` tag.
-      const threadRows = yield* sql<{
-        readonly thread_id: string;
-        readonly title: string;
-        readonly created_at: string;
-        readonly archived_at: string | null;
-        readonly relationship_to_parent: string | null;
-        readonly parent_thread_id: string | null;
-        readonly side_chat: number | null;
-        readonly tags: string | null;
-        readonly creation_source: string | null;
-        readonly settled_override: string | null;
-      }>`
+    )(
+      function* ({ threadId, depth, includeArchived }) {
+        // Every thread with a parent edge: a lineage parent or a `parent:` tag.
+        const threadRows = yield* sql<{
+          readonly thread_id: string;
+          readonly title: string;
+          readonly created_at: string;
+          readonly archived_at: string | null;
+          readonly relationship_to_parent: string | null;
+          readonly parent_thread_id: string | null;
+          readonly side_chat: number | null;
+          readonly tags: string | null;
+          readonly creation_source: string | null;
+          readonly settled_override: string | null;
+        }>`
           SELECT
             t.thread_id,
             t.title,
@@ -12415,54 +12417,54 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR ${indexedField("$.tags")} LIKE '%"parent:%'
             )
         `;
-      const threadsById = new Map<ThreadId, (typeof threadRows)[number]>();
-      const threadChildren = new Map<ThreadId, Array<(typeof threadRows)[number]>>();
-      for (const row of threadRows) {
-        const id = ThreadId.make(row.thread_id);
-        threadsById.set(id, row);
-        if (row.side_chat === 1) continue;
-        const parent = threadDrawnParentOf({
-          tags: row.tags === null ? undefined : decodeIndexTags(row.tags),
-          lineage: {
-            relationshipToParent: row.relationship_to_parent,
-            parentThreadId: row.parent_thread_id,
-          },
-        });
-        if (parent === null || parent === row.thread_id) continue;
-        const siblings = threadChildren.get(ThreadId.make(parent)) ?? [];
-        siblings.push(row);
-        threadChildren.set(ThreadId.make(parent), siblings);
-      }
+        const threadsById = new Map<ThreadId, (typeof threadRows)[number]>();
+        const threadChildren = new Map<ThreadId, Array<(typeof threadRows)[number]>>();
+        for (const row of threadRows) {
+          const id = ThreadId.make(row.thread_id);
+          threadsById.set(id, row);
+          if (row.side_chat === 1) continue;
+          const parent = threadDrawnParentOf({
+            tags: row.tags === null ? undefined : decodeIndexTags(row.tags),
+            lineage: {
+              relationshipToParent: row.relationship_to_parent,
+              parentThreadId: row.parent_thread_id,
+            },
+          });
+          if (parent === null || parent === row.thread_id) continue;
+          const siblings = threadChildren.get(ThreadId.make(parent)) ?? [];
+          siblings.push(row);
+          threadChildren.set(ThreadId.make(parent), siblings);
+        }
 
-      type Member = {
-        readonly entry: Omit<
-          OrchestrationV2ThreadFamilyEntry,
-          "state" | "unreadResult" | "children"
-        >;
-        readonly taskStatus: string | null;
-        readonly owed: boolean;
-        readonly createdAt: string;
-      };
-      const membersOf = new Map<ThreadId, Array<Member>>();
-      // Each level reads the task records of the threads on it, so the last one counts children.
-      let level: ReadonlyArray<ThreadId> = [threadId];
-      const seen = new Set<ThreadId>(level);
-      for (let current = 1; current <= depth + 1 && level.length > 0; current++) {
-        const taskRows = yield* sql<{
-          readonly subagent_id: string;
-          readonly thread_id: string;
-          readonly origin: string;
-          readonly child_thread_id: string | null;
-          readonly status: string;
-          readonly completion_delivery_state: string | null;
-          readonly started_at: string | null;
-          readonly updated_at: string;
-          readonly title: string | null;
-          readonly remote_environment_id: string | null;
-          readonly remote_thread_id: string | null;
-          readonly remote_title: string | null;
-          readonly rolled_back: number;
-        }>`
+        type Member = {
+          readonly entry: Omit<
+            OrchestrationV2ThreadFamilyEntry,
+            "state" | "unreadResult" | "children"
+          >;
+          readonly taskStatus: string | null;
+          readonly owed: boolean;
+          readonly createdAt: string;
+        };
+        const membersOf = new Map<ThreadId, Array<Member>>();
+        // Each level reads the task records of the threads on it, so the last one counts children.
+        let level: ReadonlyArray<ThreadId> = [threadId];
+        const seen = new Set<ThreadId>(level);
+        for (let current = 1; current <= depth + 1 && level.length > 0; current++) {
+          const taskRows = yield* sql<{
+            readonly subagent_id: string;
+            readonly thread_id: string;
+            readonly origin: string;
+            readonly child_thread_id: string | null;
+            readonly status: string;
+            readonly completion_delivery_state: string | null;
+            readonly started_at: string | null;
+            readonly updated_at: string;
+            readonly title: string | null;
+            readonly remote_environment_id: string | null;
+            readonly remote_thread_id: string | null;
+            readonly remote_title: string | null;
+            readonly rolled_back: number;
+          }>`
             SELECT
               task.subagent_id,
               task.thread_id,
@@ -12494,178 +12496,183 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE task.thread_id IN (SELECT value FROM json_each(${encodeIdList(level)}))
             ORDER BY COALESCE(task.started_at, task.updated_at) ASC, task.subagent_id ASC
           `;
-        // A thread's later task, or a linked thread's, replaces its earlier one. A thread only a
-        // rolled-back run started is gone from its parent's history.
-        const latestTask = new Map<string, (typeof taskRows)[number]>();
-        const rolledBackOnly = new Set<string>();
-        for (const task of taskRows) {
-          if (task.rolled_back === 1) {
-            if (task.child_thread_id !== null) rolledBackOnly.add(task.child_thread_id);
-            continue;
+          // A thread's later task, or a linked thread's, replaces its earlier one. A thread only a
+          // rolled-back run started is gone from its parent's history.
+          const latestTask = new Map<string, (typeof taskRows)[number]>();
+          const rolledBackOnly = new Set<string>();
+          for (const task of taskRows) {
+            if (task.rolled_back === 1) {
+              if (task.child_thread_id !== null) rolledBackOnly.add(task.child_thread_id);
+              continue;
+            }
+            const key =
+              task.child_thread_id !== null
+                ? `thread:${task.child_thread_id}`
+                : task.remote_thread_id !== null
+                  ? `remote:${task.thread_id}:${task.remote_environment_id}:${task.remote_thread_id}`
+                  : `task:${task.subagent_id}`;
+            latestTask.set(key, task);
           }
-          const key =
-            task.child_thread_id !== null
-              ? `thread:${task.child_thread_id}`
-              : task.remote_thread_id !== null
-                ? `remote:${task.thread_id}:${task.remote_environment_id}:${task.remote_thread_id}`
-                : `task:${task.subagent_id}`;
-          latestTask.set(key, task);
-        }
-        for (const task of latestTask.values()) {
-          if (task.child_thread_id !== null) rolledBackOnly.delete(task.child_thread_id);
-        }
-        const next: Array<ThreadId> = [];
-        for (const parentId of level) {
-          const members: Array<Member> = [];
-          const tasked = new Set<string>();
           for (const task of latestTask.values()) {
-            if (task.thread_id !== parentId) continue;
-            const child =
-              task.child_thread_id === null
-                ? undefined
-                : threadsById.get(ThreadId.make(task.child_thread_id));
-            // Its thread is deleted, or archived and not asked for.
-            if (task.child_thread_id !== null && child === undefined) continue;
-            if (task.child_thread_id !== null) tasked.add(task.child_thread_id);
-            const linked = task.remote_thread_id !== null && task.remote_environment_id !== null;
-            members.push({
-              entry: {
-                kind: linked
-                  ? "linked_task"
-                  : task.origin === "provider_native"
-                    ? "provider_subagent"
-                    : "delegated_task",
-                threadId:
-                  child !== undefined
-                    ? ThreadId.make(child.thread_id)
-                    : linked
-                      ? ThreadId.make(task.remote_thread_id!)
-                      : null,
-                taskId: NodeId.make(task.subagent_id),
-                ...(linked
-                  ? { environmentId: EnvironmentId.make(task.remote_environment_id!) }
-                  : {}),
-                parentThreadId: parentId,
-                depth: current,
-                title: child?.title ?? task.remote_title ?? task.title ?? "",
-                finished: false,
-                settled: child?.settled_override === "settled",
-                archived: child?.archived_at != null,
-              },
-              taskStatus: task.status,
-              owed:
-                task.origin === "app_owned" &&
-                (task.completion_delivery_state === "pending" ||
-                  task.completion_delivery_state === "claimed"),
-              createdAt: child?.created_at ?? task.started_at ?? task.updated_at,
-            });
+            if (task.child_thread_id !== null) rolledBackOnly.delete(task.child_thread_id);
           }
-          for (const child of threadChildren.get(parentId) ?? []) {
-            if (tasked.has(child.thread_id) || rolledBackOnly.has(child.thread_id)) continue;
-            members.push({
-              entry: {
-                kind:
-                  child.relationship_to_parent === "fork"
-                    ? "fork"
-                    : child.relationship_to_parent !== "subagent"
-                      ? "child_session"
-                      : child.creation_source === "provider"
-                        ? "provider_subagent"
-                        : "delegated_task",
-                threadId: ThreadId.make(child.thread_id),
-                taskId: null,
-                parentThreadId: parentId,
-                depth: current,
-                title: child.title,
-                finished: false,
-                settled: child.settled_override === "settled",
-                archived: child.archived_at !== null,
-              },
-              taskStatus: null,
-              owed: false,
-              createdAt: child.created_at,
-            });
+          const next: Array<ThreadId> = [];
+          for (const parentId of level) {
+            const members: Array<Member> = [];
+            const tasked = new Set<string>();
+            for (const task of latestTask.values()) {
+              if (task.thread_id !== parentId) continue;
+              const child =
+                task.child_thread_id === null
+                  ? undefined
+                  : threadsById.get(ThreadId.make(task.child_thread_id));
+              // Its thread is deleted, or archived and not asked for.
+              if (task.child_thread_id !== null && child === undefined) continue;
+              if (task.child_thread_id !== null) tasked.add(task.child_thread_id);
+              const linked = task.remote_thread_id !== null && task.remote_environment_id !== null;
+              members.push({
+                entry: {
+                  kind: linked
+                    ? "linked_task"
+                    : task.origin === "provider_native"
+                      ? "provider_subagent"
+                      : "delegated_task",
+                  threadId:
+                    child !== undefined
+                      ? ThreadId.make(child.thread_id)
+                      : linked
+                        ? ThreadId.make(task.remote_thread_id!)
+                        : null,
+                  taskId: NodeId.make(task.subagent_id),
+                  ...(linked
+                    ? { environmentId: EnvironmentId.make(task.remote_environment_id!) }
+                    : {}),
+                  parentThreadId: parentId,
+                  depth: current,
+                  title: child?.title ?? task.remote_title ?? task.title ?? "",
+                  finished: false,
+                  settled: child?.settled_override === "settled",
+                  archived: child?.archived_at != null,
+                },
+                taskStatus: task.status,
+                owed:
+                  task.origin === "app_owned" &&
+                  (task.completion_delivery_state === "pending" ||
+                    task.completion_delivery_state === "claimed"),
+                createdAt: child?.created_at ?? task.started_at ?? task.updated_at,
+              });
+            }
+            for (const child of threadChildren.get(parentId) ?? []) {
+              if (tasked.has(child.thread_id) || rolledBackOnly.has(child.thread_id)) continue;
+              members.push({
+                entry: {
+                  kind:
+                    child.relationship_to_parent === "fork"
+                      ? "fork"
+                      : child.relationship_to_parent !== "subagent"
+                        ? "child_session"
+                        : child.creation_source === "provider"
+                          ? "provider_subagent"
+                          : "delegated_task",
+                  threadId: ThreadId.make(child.thread_id),
+                  taskId: null,
+                  parentThreadId: parentId,
+                  depth: current,
+                  title: child.title,
+                  finished: false,
+                  settled: child.settled_override === "settled",
+                  archived: child.archived_at !== null,
+                },
+                taskStatus: null,
+                owed: false,
+                createdAt: child.created_at,
+              });
+            }
+            members.sort(
+              (left, right) =>
+                right.createdAt.localeCompare(left.createdAt) ||
+                String(right.entry.threadId ?? right.entry.taskId).localeCompare(
+                  String(left.entry.threadId ?? left.entry.taskId),
+                ),
+            );
+            // A thread already placed, by a cycle of parent tags or a second edge, is listed once.
+            membersOf.set(
+              parentId,
+              members.filter((member) => {
+                const id = member.entry.threadId;
+                if (member.entry.kind === "linked_task" || id === null) return true;
+                if (seen.has(id)) return false;
+                seen.add(id);
+                next.push(id);
+                return true;
+              }),
+            );
           }
-          members.sort(
-            (left, right) =>
-              right.createdAt.localeCompare(left.createdAt) ||
-              String(right.entry.threadId ?? right.entry.taskId).localeCompare(
-                String(left.entry.threadId ?? left.entry.taskId),
-              ),
-          );
-          // A thread already placed, by a cycle of parent tags or a second edge, is listed once.
-          membersOf.set(
-            parentId,
-            members.filter((member) => {
-              const id = member.entry.threadId;
-              if (member.entry.kind === "linked_task" || id === null) return true;
-              if (seen.has(id)) return false;
-              seen.add(id);
-              next.push(id);
-              return true;
-            }),
-          );
+          level = next;
         }
-        level = next;
-      }
 
-      const ordered: Array<Member> = [];
-      const visit = (parentId: ThreadId) => {
-        for (const member of membersOf.get(parentId) ?? []) {
-          if (member.entry.depth > depth) return;
-          ordered.push(member);
-          if (member.entry.threadId !== null && member.entry.kind !== "linked_task") {
-            visit(member.entry.threadId);
+        const ordered: Array<Member> = [];
+        const visit = (parentId: ThreadId) => {
+          for (const member of membersOf.get(parentId) ?? []) {
+            if (member.entry.depth > depth) return;
+            ordered.push(member);
+            if (member.entry.threadId !== null && member.entry.kind !== "linked_task") {
+              visit(member.entry.threadId);
+            }
           }
-        }
-      };
-      visit(threadId);
-
-      // A thread without a task record has its state in its runs and background work.
-      const shellIds = ordered.flatMap((member) =>
-        member.taskStatus === null && member.entry.threadId !== null ? [member.entry.threadId] : [],
-      );
-      const snapshot =
-        shellIds.length === 0 ? null : yield* getShellSnapshot({ threadIds: shellIds });
-      const shells = new Map(
-        [...(snapshot?.threads ?? []), ...(snapshot?.archivedThreads ?? [])].map(
-          (shell) => [shell.id, shell] as const,
-        ),
-      );
-      return ordered.map((member): OrchestrationV2ThreadFamilyEntry => {
-        const shell =
-          member.entry.threadId === null ? undefined : shells.get(member.entry.threadId);
-        const state =
-          member.taskStatus !== null
-            ? shellStatusFromTaskStatus(member.taskStatus)
-            : shell === undefined
-              ? "idle"
-              : threadListStatus(shell);
-        const finished = FINISHED_THREAD_STATUSES.has(state);
-        const completedAt = shell?.latestRunCompletedAt ?? null;
-        const lastVisitedAt = shell?.lastVisitedAt ?? null;
-        return {
-          ...member.entry,
-          state,
-          finished,
-          unreadResult:
-            finished &&
-            (member.owed ||
-              (shell !== undefined &&
-                state !== "interrupted" &&
-                state !== "cancelled" &&
-                completedAt !== null &&
-                lastVisitedAt !== null &&
-                DateTime.isGreaterThan(completedAt, lastVisitedAt))),
-          children:
-            member.entry.kind === "linked_task"
-              ? null
-              : member.entry.threadId === null
-                ? 0
-                : (membersOf.get(member.entry.threadId)?.length ?? 0),
         };
-      });
-    }, Effect.mapError(shellSnapshotReadError));
+        visit(threadId);
+
+        // A thread without a task record has its state in its runs and background work.
+        const shellIds = ordered.flatMap((member) =>
+          member.taskStatus === null && member.entry.threadId !== null
+            ? [member.entry.threadId]
+            : [],
+        );
+        const snapshot =
+          shellIds.length === 0 ? null : yield* getShellSnapshot({ threadIds: shellIds });
+        const shells = new Map(
+          [...(snapshot?.threads ?? []), ...(snapshot?.archivedThreads ?? [])].map(
+            (shell) => [shell.id, shell] as const,
+          ),
+        );
+        return ordered.map((member): OrchestrationV2ThreadFamilyEntry => {
+          const shell =
+            member.entry.threadId === null ? undefined : shells.get(member.entry.threadId);
+          const state =
+            member.taskStatus !== null
+              ? shellStatusFromTaskStatus(member.taskStatus)
+              : shell === undefined
+                ? "idle"
+                : threadListStatus(shell);
+          const finished = FINISHED_THREAD_STATUSES.has(state);
+          const completedAt = shell?.latestRunCompletedAt ?? null;
+          const lastVisitedAt = shell?.lastVisitedAt ?? null;
+          return {
+            ...member.entry,
+            state,
+            finished,
+            unreadResult:
+              finished &&
+              (member.owed ||
+                (shell !== undefined &&
+                  state !== "interrupted" &&
+                  state !== "cancelled" &&
+                  completedAt !== null &&
+                  lastVisitedAt !== null &&
+                  DateTime.isGreaterThan(completedAt, lastVisitedAt))),
+            children:
+              member.entry.kind === "linked_task"
+                ? null
+                : member.entry.threadId === null
+                  ? 0
+                  : (membersOf.get(member.entry.threadId)?.length ?? 0),
+          };
+        });
+      },
+      sql.withTransaction,
+      Effect.mapError(shellSnapshotReadError),
+    );
 
     const readOnReader =
       <Args extends ReadonlyArray<unknown>, A, E, R>(
