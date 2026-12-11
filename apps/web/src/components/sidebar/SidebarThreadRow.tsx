@@ -1153,12 +1153,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       attentionClass !== "failed" &&
       attentionClass !== "done"
     : shouldRecede;
-  const ask = resolveSidebarAsk({ ...thread, lastVisitedAt });
-  // What a child session or task below asks shows here too, said as theirs.
-  const askedBelow =
-    (ask === "approval" || ask === "question") &&
-    !thread.hasPendingApprovals &&
-    !thread.hasPendingUserInput;
+  // What a child session or task below asks shows here too, said as theirs; the thread's own
+  // ask comes first.
+  const askedBelow = thread.pendingSubagentRequest != null;
+  const ask = resolveSidebarAsk({
+    ...thread,
+    ...(askedBelow ? { pendingSubagentRequest: null } : {}),
+    lastVisitedAt,
+  });
   const askDescription =
     ask === "approval"
       ? gt`Waits for your approval`
@@ -1169,11 +1171,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : ask === "request"
             ? gt`Has a guest request`
             : null;
-  const childAsks = gt`A child session asks you`;
+  const childAsks = gt`A session below asks you`;
   // The counters keep a child's ask on this row: its mark is hollow, the ask said as theirs.
-  const hollowAsk = attentionClass === "needsYou" && askedBelow;
-  const limitResetAt =
-    status === "limited" ? (thread.runtime?.usageLimitResetAt ?? null) : undefined;
+  const hollowAsk = attentionClass === "needsYou" && askedBelow && ask === null;
+  const limitResetAt = ask === "limited" ? (thread.runtime?.usageLimitResetAt ?? null) : undefined;
   // The card's first line: the row's state in words, beside its mark.
   const stateText =
     limitResetAt !== undefined

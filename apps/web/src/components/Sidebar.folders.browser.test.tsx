@@ -1041,12 +1041,32 @@ describe("sidebar folders", () => {
     await using screen = await renderSidebar();
     await expect.element(screen.getByRole("button", { name: "Needs you2" })).toBeInTheDocument();
     for (const name of [
-      /^Lead, A child session asks you/,
+      /^Lead, A session below asks you/,
       /^Sub, Waits for your approval/,
-      /^Task lead, A child session asks you/,
+      /^Task lead, A session below asks you/,
     ]) {
       await expect.element(screen.getByRole("button", { name })).toBeInTheDocument();
     }
+  });
+
+  it("says a thread's own question first and a child session's approval as theirs", async () => {
+    const { stack } = setup({
+      threads: [
+        { ...thread(1, "Lead", { tags: ["in:Team"] }), hasPendingUserInput: true },
+        thread(2, "Sub", { tags: ["in:Team", "parent:thread-1"], hasPendingApprovals: true }),
+      ],
+      layout: [],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await expect
+      .element(
+        screen.getByRole("button", {
+          name: /^Lead, Asks you a question, A session below asks you/,
+        }),
+      )
+      .toBeInTheDocument();
   });
 
   it("counts the question of a task's task once, at the one that asks", async () => {
@@ -1599,7 +1619,7 @@ describe("sidebar folders", () => {
     expect(row(7)?.dataset.sidebarParent).toBe("local:thread-6");
   });
 
-  it("dims a read delegated task kept under its parent where no Settled list is drawn", async () => {
+  it("dims a read delegated task kept under its parent", async () => {
     const { stack } = setup({
       threads: [
         thread(1, "Unfiled lead"),
@@ -1628,7 +1648,7 @@ describe("sidebar folders", () => {
     expect(row()!.className).toContain("text-sidebar-muted-foreground");
   });
 
-  it("lists a settled parent in the Settled section and keeps its unread task with it, uncounted", async () => {
+  it("lists a settled parent in the Settled section and leaves its unread task to its Subagents tab, uncounted", async () => {
     const { stack } = setup({
       threads: [
         thread(1, "Old lead", { tags: ["in:Team"], settled: true }),
@@ -1937,12 +1957,29 @@ describe("sidebar folders", () => {
           hasPendingApprovals: true,
         }),
         thread(4, "Other lead", { tags: ["in:Team"] }),
+        // A read delegated task its usage limit stopped: muted under its parent, counted by no
+        // counter.
+        thread(5, "Task lead", { tags: ["in:Team"] }),
+        {
+          ...thread(6, "Limited task", { tags: ["in:Team"], childOf: { parent: 5, by: "mcp" } }),
+          runtime: {
+            status: "failed",
+            activeRunId: null,
+            providerInstanceId: "claudeAgent",
+            providerName: null,
+            lastError: "usage limit",
+            lastErrorClass: "usage_limit",
+            updatedAt: "2026-11-20T10:00:00.000Z",
+          },
+          lastVisitedAt: "2026-11-20T11:00:00.000Z",
+        } as never,
       ],
       layout: [],
       routeThread: 4,
     });
     using _stack = stack;
     await using screen = await renderSidebar();
+    await expect.element(screen.getByText("Limited task")).toBeInTheDocument();
     // The counter beside each mark shape, and the rows' marks of that shape.
     const counted = (shape: string) => {
       const buttons = screen.container.querySelectorAll(
@@ -1958,6 +1995,7 @@ describe("sidebar folders", () => {
     expect(drawn("diamond")).toBe(counted("diamond"));
     expect(counted("circle-dashed")).toBe(2);
     expect(drawn("circle-dashed")).toBe(counted("circle-dashed"));
+    expect(drawn("circle")).toBe(counted("circle"));
   });
 
   it("keeps a woke outline row's label clickable on hover", async () => {

@@ -714,8 +714,8 @@ function useSidebarThreads(input: {
             thread.source.creationSource === "mcp",
         );
   const liveDelegated = delegatedChildren.filter((thread) => isLiveSubagentShell(thread.source));
-  // A finished task stays under its parent until it is read, and while it is open; read, it goes
-  // with the settled. Under a settled parent it stays with its family in the Settled list.
+  // A finished task stays under its parent; read and not open, it is muted like a settled thread.
+  // Under a settled parent only the parent's Subagents tab lists it.
   const settledKeys = new Set(settledThreads.map(threadShellKey));
   const unreadDelegated = delegatedChildren.filter(
     (thread) =>
@@ -778,11 +778,10 @@ function useSidebarThreads(input: {
       return [key, classFor(thread, asksBelow)] as const;
     }),
   );
+  // A row's mark says what the counters count it as: a muted row they skip (settled with its live
+  // family, a read task) has none.
   const classOf = (thread: EnvironmentThreadShell) =>
     classByKey.get(threadShellKey(thread)) ?? "idle";
-  // A row's mark says what the counters count it as; a thread they skip has its own class.
-  const rowClassOf = (thread: EnvironmentThreadShell) =>
-    classByKey.get(threadShellKey(thread)) ?? classFor(thread, false);
   // The held order belongs to the layout it was taken under: a new sort or order applies at once.
   const [held, setHeld] = useState<{
     readonly layout: ReadonlyArray<SidebarFolderEntry>;
@@ -1036,7 +1035,7 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
-    rowClassOf,
+    rowClassOf: classOf,
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
