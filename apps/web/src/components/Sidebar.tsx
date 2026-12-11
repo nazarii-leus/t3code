@@ -614,7 +614,8 @@ function useSidebarThreads(input: {
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly routeRowThreadKey: string | null;
+  /** The row that stands in for the open thread when it has none of its own: its listed ancestor. */
+  readonly routeAncestorRowKey: string | null;
   /** The open thread itself, even one drawn only under its parent. */
   readonly routeThreadKey: string | null;
   readonly departingThreadKey: string | null;
@@ -637,7 +638,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     threads,
     delegatedUnderParent,
-    routeRowThreadKey,
+    routeAncestorRowKey,
     routeThreadKey,
     departingThreadKey,
     folderGroups,
@@ -646,7 +647,8 @@ function useSidebarThreads(input: {
     holdOrder,
     limitsResumeIn,
   } = input;
-  const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
+  const shelfRouteThreadKey =
+    routeAncestorRowKey === departingThreadKey ? null : routeAncestorRowKey;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
@@ -731,6 +733,12 @@ function useSidebarThreads(input: {
         })),
   );
   const unreadDelegatedSet = new Set(unreadDelegated);
+  // An open task drawn under its parent is the open row itself; one not drawn has its parent stand in.
+  const routeRowThreadKey = [...liveDelegated, ...unreadDelegated].some(
+    (thread) => threadShellKey(thread) === routeThreadKey,
+  )
+    ? routeThreadKey
+    : routeAncestorRowKey;
   // One question counts once: at the task that asks where its row is drawn, else at its parent.
   const taskByKey = new Map(liveDelegated.map((task) => [threadShellKey(task), task] as const));
   const asksBelowKeys = new Set<string>();
@@ -1035,6 +1043,7 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
+    routeRowThreadKey,
     rowClassOf: classOf,
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
@@ -1603,7 +1612,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const anyThreadByKey = new Map(
     listedThreads.map((thread) => [threadShellKey(thread), thread] as const),
   );
-  const routeRowThreadKey =
+  const routeAncestorRowKey =
     routeThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
@@ -1614,7 +1623,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // still a route, so returning to the previous thread counts as a new route;
   // null is left for Settings' gap.
   const routeRevealKey =
-    routeRowThreadKey ??
+    routeAncestorRowKey ??
     (routeTarget?.kind === "draft"
       ? `draft:${routeTarget.draftId}`
       : routeUtilityPathname === null
@@ -1634,7 +1643,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) =>
-      key === routeRowThreadKey
+      key === routeAncestorRowKey
         ? threads.find((candidate) => threadShellKey(candidate) === key)
         : undefined,
   });
@@ -1836,6 +1845,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: allOrderedThreadKeys,
+    routeRowThreadKey,
     threadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
@@ -1852,7 +1862,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     optimisticDrop,
     threads: listedThreads,
     delegatedUnderParent,
-    routeRowThreadKey,
+    routeAncestorRowKey,
     routeThreadKey: routeThreadRef === null ? null : scopedThreadKey(routeThreadRef),
     departingThreadKey,
     folderGroups: boringSidebarEnabled

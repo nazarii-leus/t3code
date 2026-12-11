@@ -112,7 +112,7 @@ function thread(
     id,
     projectId: PROJECT.id,
     title,
-    createdAt: `2026-11-19T10:0${index}:00.000Z`,
+    createdAt: `2026-11-19T10:${String(index).padStart(2, "0")}:00.000Z`,
     hasPendingApprovals: options.hasPendingApprovals ?? false,
     ...(options.settled
       ? { settledOverride: "settled" as const, settledAt: "2026-11-20T10:00:00.000Z" }
@@ -1718,6 +1718,29 @@ describe("sidebar folders", () => {
     await vi.waitFor(() =>
       expect(treeRows(screen.container)).toContain("local:thread-2 <local:thread-1>"),
     );
+  });
+
+  it("marks an open delegated task as the open row, not its parent", async () => {
+    const { stack } = setup({
+      threads: [
+        thread(1, "Lead", { tags: ["in:Team"] }),
+        thread(2, "Running task", {
+          tags: ["in:Team"],
+          childOf: { parent: 1, by: "mcp" },
+          live: true,
+        }),
+      ],
+      layout: [],
+      routeThread: 2,
+    });
+    using _stack = stack;
+    await using screen = await renderSidebar();
+    await vi.waitFor(() => {
+      const open = Array.from(screen.container.querySelectorAll("[aria-current]")).map(
+        (row) => row.closest<HTMLElement>("[data-sidebar-row]")?.dataset.sidebarRow,
+      );
+      expect(open).toEqual(["local:thread-2"]);
+    });
   });
 
   it("starts a parent's tree line in a project folder too", async () => {
