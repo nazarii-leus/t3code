@@ -11357,10 +11357,19 @@
   "ab3eb29c2afd79f9": "Precisa de resposta",
   "512c0fd8ae5f4b68": "Arquivado",
   "b27e930ba50ceb72": "Mostrar arquivados",
+  "42fe65fa88874584": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrada da família"],
+        "other": [["count"], " entradas da família"]
+      }
+    ]
+  ],
   "3b3e51dee900b0f5": "Ver no arquivo",
   "440a3b0754a320dd": "Não foi possível carregar as entradas da família.",
-  "46821d9496fa774b": "Todos os subagentes estão arquivados",
-  "56a3cb02e961194c": "Nenhum subagente ainda",
+  "ce79d0ab8498c404": "Nenhuma entrada exibida",
   "5696d32af81b6338": "Não foi possível carregar algumas entradas da família.",
   "98221e86b713e652": "Verificando…",
   "16a8dea865f34121": "Projeto de destino",

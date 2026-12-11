@@ -11402,10 +11402,19 @@
   "ab3eb29c2afd79f9": "Réponse requise",
   "512c0fd8ae5f4b68": "Archivé",
   "b27e930ba50ceb72": "Afficher les archivés",
+  "42fe65fa88874584": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entrée de la famille"],
+        "other": [["count"], " entrées de la famille"]
+      }
+    ]
+  ],
   "3b3e51dee900b0f5": "Voir dans les archives",
   "440a3b0754a320dd": "Impossible de charger les entrées de la famille.",
-  "46821d9496fa774b": "Tous les sous-agents sont archivés",
-  "56a3cb02e961194c": "Aucun sous-agent pour le moment",
+  "ce79d0ab8498c404": "Aucune entrée affichée",
   "5696d32af81b6338": "Certaines entrées de la famille n’ont pas pu être chargées.",
   "98221e86b713e652": "Vérification…",
   "16a8dea865f34121": "Projet de destination",

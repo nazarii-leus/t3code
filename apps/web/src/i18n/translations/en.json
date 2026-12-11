@@ -11150,10 +11150,19 @@
   "ab3eb29c2afd79f9": "Needs input",
   "512c0fd8ae5f4b68": "Archived",
   "b27e930ba50ceb72": "Show archived",
+  "42fe65fa88874584": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " family entry"],
+        "other": [["count"], " family entries"]
+      }
+    ]
+  ],
   "3b3e51dee900b0f5": "View in Archive",
   "440a3b0754a320dd": "Could not load family entries.",
-  "46821d9496fa774b": "All subagents are archived",
-  "56a3cb02e961194c": "No subagents yet",
+  "ce79d0ab8498c404": "No entries shown",
   "5696d32af81b6338": "Some family entries could not be loaded.",
   "98221e86b713e652": "Checking…",
   "16a8dea865f34121": "Destination project",
