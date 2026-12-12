@@ -108,6 +108,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
+import { makeReplyDeliveries } from "./ReplyDeliveries.ts";
 import { recordReplyRequest } from "./ReplyRequests.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
@@ -8978,6 +8979,55 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         children.find((child) => child.threadId === fixture.id("outgoing"))?.status,
         "skipped",
       );
+
+      const source = fixture.id("outgoing-peer");
+      const outgoing = fixture.id("outgoing");
+      const originalRun = (yield* fixture.projection(source)).runs[0]!;
+      yield* fixture.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${source}:continue`),
+        threadId: source,
+        messageId: MessageId.make(`${source}:continue`),
+        text: "Continue the original work.",
+        attachments: [],
+        notification: {
+          source: { kind: "subagent", childThreadId: outgoing },
+          sourceRunId: originalRun.id,
+          outcome: "completed",
+          summary: "Agent result",
+        },
+        createdBy: "agent",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const continuation = (yield* fixture.projection(source)).runs.at(-1)!;
+      assert.notEqual(continuation.id, originalRun.id);
+      const now = yield* DateTime.now;
+      yield* fixture.write([
+        {
+          id: EventId.make(`${continuation.id}:completed`),
+          type: "run.updated",
+          threadId: source,
+          runId: continuation.id,
+          occurredAt: now,
+          payload: { ...continuation, status: "completed", startedAt: now, completedAt: now },
+        },
+      ]);
+      const acknowledge = (requester: ThreadId) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          yield* makeReplyDeliveries(fs, path, stateDir).settle(
+            { source, runId: continuation.id, requester },
+            { state: "read" },
+          );
+        }).pipe(Effect.provide(layerPlatformTest));
+      yield* acknowledge(parent);
+      assert.equal(yield* fixture.orchestrator.countClosableChildren(parent), 0);
+      yield* acknowledge(outgoing);
+      const completed = yield* fixture.orchestrator.closeFinishedChildren(parent);
+      assert.equal(completed.children[0]?.status, "archived");
     }),
   );
 

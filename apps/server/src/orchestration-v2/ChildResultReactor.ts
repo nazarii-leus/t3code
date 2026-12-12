@@ -34,6 +34,7 @@ import {
   makeReplyAcknowledger,
   makeReplyDeliveries,
   type ReplyDelivery,
+  replyContinuationOf,
   replyMessageId,
 } from "./ReplyDeliveries.ts";
 import { makeReplyRequestReader } from "./ReplyRequests.ts";
@@ -231,15 +232,8 @@ const make = Effect.gen(function* () {
       requesters.set(requester, request?.senderRunId ?? requesters.get(requester));
     }
     const startingMessages = new Map(messages.map((message) => [message.id, message]));
-    const continuationOf = (run: OrchestrationV2Run) => {
-      const message = startingMessages.get(run.userMessageId);
-      return (
-        run.usageLimitContinuationOfRunId ??
-        run.restartContinuationOfRunId ??
-        message?.delegatedCompletion?.parentRunId ??
-        message?.notification?.sourceRunId
-      );
-    };
+    const continuationOf = (run: OrchestrationV2Run) =>
+      replyContinuationOf(run, startingMessages.get(run.userMessageId));
     // Older background wakes did not record their source run.
     const wokenByApp = (run: OrchestrationV2Run) => {
       const message = startingMessages.get(run.userMessageId);

@@ -105,6 +105,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import * as ServerConfig from "../config.ts";
 import { makeCloseReplyCheck } from "./CloseReplyCheck.ts";
+import { makeReplyDeliveries } from "./ReplyDeliveries.ts";
 import { makeReplyRequestReader } from "./ReplyRequests.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -1993,6 +1994,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Option.isSome(serverConfig)
       ? makeReplyRequestReader(fileSystem, path, serverConfig.value.stateDir)
       : Effect.succeed({ byMessage: new Map() }),
+    Option.isSome(serverConfig)
+      ? makeReplyDeliveries(fileSystem, path, serverConfig.value.stateDir)
+      : null,
   );
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -2461,9 +2465,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return blocked("has an unread result.");
       }
-      const replyIsOwed = yield* check.readsReplies;
       if (
-        yield* replyIsOwed(records.thread).pipe(
+        yield* check.readsReplies.pipe(
+          Effect.flatMap((replyIsOwed) => replyIsOwed(records.thread)),
           Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
         )
       )
