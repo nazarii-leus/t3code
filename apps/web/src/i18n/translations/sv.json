@@ -9220,10 +9220,10 @@
   "d1b05dce314d9c1e": "Lossa tråden ”den här tråden”?",
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
   "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
-  "432e0a6abc880184": [
-    "T3 Code kunde inte kontrollera vad mer som tas bort i ",
+  "27464c7301fd2f77": [
+    "T3 Code kunde inte kontrollera alla följder av raderingen på ",
     ["environment"],
-    "."
+    ". Raderingen kan även ta bort underagenters historik och sidokonversationer och avbryta oavslutat arbete."
   ],
   "7afed12dc03908c8": [
     [

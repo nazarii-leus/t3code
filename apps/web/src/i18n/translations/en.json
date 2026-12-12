@@ -9122,7 +9122,11 @@
   "d1b05dce314d9c1e": "Unpin thread \"this thread\"?",
   "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "This will move the thread out of your pinned section.",
-  "432e0a6abc880184": ["T3 Code could not check what else this deletes on ", ["environment"], "."],
+  "27464c7301fd2f77": [
+    "T3 Code could not check the full impact on ",
+    ["environment"],
+    ". This deletion may also clear subagent histories and side chats, and stop unfinished work."
+  ],
   "7afed12dc03908c8": [
     [
       "count",

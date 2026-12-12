@@ -24,6 +24,9 @@ const state = vi.hoisted(() => ({
   serverConfig: { shellThreadFamilies: false },
   familyLookupFails: false,
   deletionPreviews: new Map<string, { childSessions: number }>(),
+  waitForDeletionPreview: undefined as
+    | ((signal: AbortSignal | undefined) => Promise<void>)
+    | undefined,
   scopes: new Map<string, Set<string>>(),
   threads: [] as {
     environmentId: EnvironmentId;
@@ -92,25 +95,33 @@ vi.mock("../state/use-atom-command", () => ({
     },
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
-  useAtomQueryRunner: (family: unknown) => async (target: string | ScopedThreadRef) => {
-    const environmentId = typeof target === "string" ? target : target.environmentId;
-    const preview = state.deletionPreviews.get(environmentId);
-    return family === "threadDeletionPreview"
-      ? AsyncResult.success({ subagents: 0, sideChats: 0, working: 0, forks: 0, ...preview })
-      : family === "threadFamily"
-        ? state.familyLookupFails
-          ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
-          : AsyncResult.success({ threads: state.familyThreads })
-        : family === "worktreeThreadIds"
-          ? AsyncResult.success({ threadIds: state.worktreeThreadIds })
-          : state.sessionLookupFails
-            ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
-            : AsyncResult.success({
-                authenticated: true,
-                scopes: [...(state.scopes.get(environmentId) ?? [])],
-                auth: { serverUpdateScope: "environment:maintain" },
-              });
-  },
+  useAtomQueryRunner:
+    (family: unknown) =>
+    async (target: string | ScopedThreadRef, call?: { readonly signal: AbortSignal }) => {
+      const environmentId = typeof target === "string" ? target : target.environmentId;
+      if (family === "threadDeletionPreview") {
+        await state.waitForDeletionPreview?.(call?.signal);
+        if (call?.signal.aborted) {
+          return AsyncResult.failure(Cause.fail(new Error("Preview timed out")));
+        }
+      }
+      const preview = state.deletionPreviews.get(environmentId);
+      return family === "threadDeletionPreview"
+        ? AsyncResult.success({ subagents: 0, sideChats: 0, working: 0, forks: 0, ...preview })
+        : family === "threadFamily"
+          ? state.familyLookupFails
+            ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
+            : AsyncResult.success({ threads: state.familyThreads })
+          : family === "worktreeThreadIds"
+            ? AsyncResult.success({ threadIds: state.worktreeThreadIds })
+            : state.sessionLookupFails
+              ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
+              : AsyncResult.success({
+                  authenticated: true,
+                  scopes: [...(state.scopes.get(environmentId) ?? [])],
+                  auth: { serverUpdateScope: "environment:maintain" },
+                });
+    },
 }));
 vi.mock("../state/orchestration", () => ({
   orchestrationEnvironment: {
@@ -312,6 +323,7 @@ beforeEach(() => {
     },
   ];
   state.deletionPreviews.clear();
+  state.waitForDeletionPreview = undefined;
   state.requests = [];
   state.localEffects = [];
   state.confirm.mockReset().mockResolvedValue(true);
@@ -358,6 +370,38 @@ describe("thread action permissions", () => {
     expect(state.requests).toEqual([]);
   });
 
+  it("bounds a slow deletion preview and warns about the possible cascade", async () => {
+    vi.useFakeTimers();
+    const pending = Promise.withResolvers<void>();
+    using _timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    state.waitForDeletionPreview = (signal) => {
+      signal?.addEventListener("abort", () => pending.resolve(), { once: true });
+      return pending.promise;
+    };
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.deletionPreviews.set(secondary, { childSessions: 0 });
+    state.confirm.mockResolvedValue(false);
+    const deletion = useThreadActions().confirmAndDeleteThread(target);
+    try {
+      await vi.advanceTimersByTimeAsync(500);
+      expect(state.confirm).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "This deletion may also clear subagent histories and side chats, and stop unfinished work.",
+        ),
+        { variant: "destructive" },
+      );
+      expect(state.requests).toEqual([]);
+    } finally {
+      pending.resolve();
+      await deletion;
+      vi.useRealTimers();
+    }
+  });
+
   it("excludes selected local children and labels incomplete impact in a mixed-environment deletion", async () => {
     const old = state.threads[0]!;
     old.source = { tags: [] };
@@ -375,7 +419,7 @@ describe("thread action permissions", () => {
       ]),
     ).toEqual([
       "2 child sessions stay, as threads of their own.",
-      "T3 Code could not check what else this deletes on secondary.",
+      "T3 Code could not check the full impact on secondary. This deletion may also clear subagent histories and side chats, and stop unfinished work.",
       "This device found 1 child session that will stay on secondary.",
     ]);
   });

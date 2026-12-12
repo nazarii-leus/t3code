@@ -10211,10 +10211,10 @@
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
   "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
-  "432e0a6abc880184": [
-    "T3 Code nie mógł sprawdzić, co jeszcze zostanie usunięte w środowisku ",
+  "27464c7301fd2f77": [
+    "T3 Code nie mógł sprawdzić wszystkich skutków usunięcia na hoście ",
     ["environment"],
-    "."
+    ". Usunięcie może też wyczyścić historie podagentów i czaty poboczne oraz zatrzymać niedokończoną pracę."
   ],
   "7afed12dc03908c8": [
     [
