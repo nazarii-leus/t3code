@@ -16,6 +16,9 @@ const state = vi.hoisted(() => ({
   family: "settled" as "settled" | "failed",
   refreshChildren: vi.fn(),
   refreshFamily: vi.fn(),
+  count: 0,
+  close: vi.fn(),
+  unhide: vi.fn(),
 }));
 
 vi.mock(import("../../state/entities"), () => ({
@@ -35,6 +38,14 @@ vi.mock(import("../../state/environments"), () => ({
   useEnvironment: (() => null) as never,
   useEnvironmentIdentities: (() => []) as never,
   useEnvironmentProviders: (() => new Map()) as never,
+}));
+vi.mock(import("../../hooks/useCloseFinishedChildren"), () => ({
+  useCloseFinishedChildren: () => ({
+    count: state.count,
+    busy: false,
+    close: state.close,
+    unhide: state.unhide,
+  }),
 }));
 vi.mock(import("../../state/orchestration"), async (original) => ({
   ...(await original()),
@@ -237,4 +248,34 @@ it("shows a linked task under a child session as on its own environment", async 
   await expect
     .element(screen.getByRole("button", { name: "Show archived" }))
     .not.toBeInTheDocument();
+});
+
+it("closes the parent's finished children and can restore a hidden task", async () => {
+  state.shells = [];
+  state.count = 1;
+  state.children = () => [
+    entry("done", { title: "Completed child" }),
+    entry("task", {
+      title: "Hidden task",
+      kind: "provider_subagent",
+      threadId: null,
+      taskId: NodeId.make("hidden-task"),
+      dismissed: true,
+    }),
+  ];
+
+  await using screen = await render(
+    <ThreadSubagentsPanel threadRef={scopeThreadRef(environmentId, parentId)} />,
+  );
+  try {
+    await screen.getByRole("button", { name: "Close finished children (1)" }).click();
+    expect(state.close).toHaveBeenCalledOnce();
+    await expect.element(screen.getByText("Hidden task")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Show archived" }).click();
+    await expect.element(screen.getByText("Hidden task")).toBeVisible();
+    await screen.getByRole("button", { name: "Unhide task" }).click();
+    expect(state.unhide).toHaveBeenCalledWith(parentId, NodeId.make("hidden-task"));
+  } finally {
+    state.count = 0;
+  }
 });

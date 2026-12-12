@@ -408,17 +408,24 @@ export function applyOrchestrationV2ProjectionEvent(
     }
     case "node.updated":
       return { ...base, nodes: upsertEntity(base.nodes, event.payload) };
-    case "subagent.updated":
+    case "subagent.updated": {
+      const current = base.subagents.find((subagent) => subagent.id === event.payload.id);
+      const { dismissed, ...incoming } = event.payload;
+      const hidden =
+        incoming.childThreadId === null &&
+        (incoming.status === "completed" ||
+          incoming.status === "failed" ||
+          incoming.status === "cancelled" ||
+          incoming.status === "interrupted") &&
+        (dismissed ?? current?.dismissed) === true;
       return {
         ...base,
         subagents: upsertEntity(
           base.subagents,
-          restoreSubagentBodies(
-            event.payload,
-            base.subagents.find((subagent) => subagent.id === event.payload.id),
-          ),
+          restoreSubagentBodies({ ...incoming, ...(hidden ? { dismissed: true } : {}) }, current),
         ),
       };
+    }
     case "provider-session.attached":
     case "provider-session.updated":
       return {

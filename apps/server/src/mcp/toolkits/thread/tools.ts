@@ -15,6 +15,7 @@ import {
   IsoDateTime,
   OrchestratorMcpFailure,
   OrchestrationV2DispatchCommandResult,
+  OrchestrationV2CloseFinishedChildrenResult,
   ThreadGroup,
   ThreadId,
   RunId,
@@ -39,7 +40,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, mark unread, or file a thread in a sidebar folder. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `move` needs `folder` (`Top/Sub`, up to four levels) and takes the threads listed under it; `unfile` puts it back under its project; `detach` makes a sub-session or fork an ordinary thread; `move_project` moves an idle thread to `project` (an open project's id or title). Settling this thread applies at turn end. A failed turn or queued message leaves it active. `archive` is refused while the thread has work left: a running turn, a queued message, a pending question or approval, running delegated tasks or results it has not received, background agents or commands, or subagents or child sessions with work. Older linked servers may apply different archive rules. Use `settle` for the calling thread. Archiving also takes eligible local threads for finished delegated tasks and provider subagents, and side chats with no work left. `unarchive` restores only threads still archived by that action.",
+    "Pin, snooze, settle, archive, mark unread, file a thread, or close its finished children. `close_children` archives eligible direct child threads and hides eligible task entries on their parent. It reports what happened to each child and why any were skipped. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `move` needs `folder` (`Top/Sub`, up to four levels) and takes the threads listed under it; `unfile` puts it back under its project; `detach` makes a sub-session or fork an ordinary thread; `move_project` moves an idle thread to `project` (an open project's id or title). Settling this thread applies at turn end. A failed turn or queued message leaves it active. `archive` is refused while the thread has work left: a running turn, a queued message, a pending question or approval, running delegated tasks or results it has not received, background agents or commands, or subagents or child sessions with work. Older linked servers may apply different archive rules. Use `settle` for the calling thread. Archiving also takes eligible local threads for finished delegated tasks and provider subagents, and side chats with no work left. `unarchive` restores only threads still archived by that action.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -51,6 +52,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "settle",
       "unsettle",
       "archive",
+      "close_children",
       "unarchive",
       "mark_unread",
       "move",
@@ -64,6 +66,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,
+    OrchestrationV2CloseFinishedChildrenResult,
     Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
   ]),
   failure: OrchestratorMcpFailure,

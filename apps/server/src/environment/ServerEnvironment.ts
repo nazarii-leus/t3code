@@ -285,6 +285,7 @@ export const make = Effect.gen(function* () {
       threadArchiveGuard: true,
       threadDeletionPreview: true,
       threadFamilyPresence: true,
+      closeFinishedChildren: true,
       threadWorkspaceMoves: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
       previewTunnelSetting: true,

@@ -67,6 +67,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadFamilyEntry,
+  type OrchestrationV2CloseFinishedChildrenResult,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2StoredEvent,
@@ -102,6 +103,10 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import * as ServerConfig from "../config.ts";
+import { makeCloseReplyCheck } from "./CloseReplyCheck.ts";
+import { makeReplyDeliveries } from "./ReplyDeliveries.ts";
+import { makeReplyRequestReader } from "./ReplyRequests.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -499,8 +504,12 @@ const isOrchestratorV2Error = Schema.is(OrchestratorV2Error);
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+type CloseChildArchive = Extract<OrchestrationV2Command, { readonly type: "thread.archive" }> & {
+  readonly closeChild?: { readonly parentThreadId: ThreadId; readonly taskId: NodeId | null };
+};
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "thread.archive" }>
+  | CloseChildArchive
   | RunInterruptCommand;
 
 export interface OrchestratorV2DispatchResult {
@@ -656,6 +665,16 @@ export interface OrchestratorV2Shape {
   readonly hasThreadFamilyChildren: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorV2Error>;
+  readonly countClosableChildren: (
+    threadId: ThreadId,
+  ) => Effect.Effect<number, OrchestratorV2Error>;
+  readonly closeFinishedChildren: (
+    threadId: ThreadId,
+  ) => Effect.Effect<OrchestrationV2CloseFinishedChildrenResult, OrchestratorV2Error>;
+  readonly unhideChildTask: (
+    threadId: ThreadId,
+    taskId: NodeId,
+  ) => Effect.Effect<void, OrchestratorV2Error>;
   readonly getThreadChildren: (
     input: Parameters<ProjectionStoreV2Shape["getThreadChildren"]>[0],
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadFamilyEntry>, OrchestratorV2Error>;
@@ -808,6 +827,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
+    case "thread.child-task.set-dismissed":
     case "thread.metadata.update":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
@@ -1985,6 +2005,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const closeReplyCheck = makeCloseReplyCheck(
+    projectionStore,
+    Option.isSome(serverConfig)
+      ? makeReplyRequestReader(fileSystem, path, serverConfig.value.stateDir)
+      : Effect.succeed({ byMessage: new Map() }),
+    Option.isSome(serverConfig)
+      ? makeReplyDeliveries(fileSystem, path, serverConfig.value.stateDir)
+      : null,
+  );
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
@@ -2330,22 +2360,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       OrchestratorProjectionError
     >;
     readonly blockers: Map<ThreadId, ArchiveBlocker | null>;
+    readonly readsReplies: typeof closeReplyCheck | null;
     /** `liveNestedChildren` by root thread, read once for each family. */
     readonly families: Map<ThreadId, ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>>>;
   }
 
-  const makeArchiveCheck = (threadId: ThreadId) =>
-    Effect.cached(
+  const makeArchiveCheck = Effect.fnUntraced(function* (threadId: ThreadId, closing = false) {
+    const childSessions = yield* Effect.cached(
       projectionStore
-        .listChildSessionIds(threadId)
+        .listChildSessionIds(threadId, closing)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-    ).pipe(
-      Effect.map((childSessions): ArchiveCheck => ({
-        childSessions,
-        blockers: new Map(),
-        families: new Map(),
-      })),
     );
+    return {
+      childSessions,
+      readsReplies: closing ? yield* Effect.cached(closeReplyCheck) : null,
+      blockers: new Map(),
+      families: new Map(),
+    } satisfies ArchiveCheck;
+  });
 
   /** The records that say whether a thread works: open runs, the latest run, and its tasks. */
   const readWorkRecords = (threadId: ThreadId) =>
@@ -2394,6 +2426,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const recoveryBlocker = yield* pendingLimitRecoveryBlocker(records);
     if (recoveryBlocker !== null) return recoveryBlocker;
     const { lineage } = records.thread;
+    let ownerTask: OrchestrationV2Subagent | undefined;
     if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
       // A provider's own subagent works in its parent's session; its task there says whether it does.
       const owner = yield* projectionStore
@@ -2405,6 +2438,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
           Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
         );
+      if (check.readsReplies !== null && owner !== null) {
+        const rolledBack = new Set(owner.runs.map((run) => run.id));
+        ownerTask = owner.subagents.findLast(
+          (task) => task.runId === null || !rolledBack.has(task.runId),
+        );
+      }
       if (owner !== null && hasActiveNativeTask(owner)) {
         return blocked(
           "is a subagent still working for its parent thread. Wait for it to finish, or stop the parent thread, then archive.",
@@ -2431,6 +2470,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         "is still running background agents or commands, and archiving would end them. Wait for them to finish, or stop the thread, then archive.",
       );
     }
+    if (check.readsReplies !== null) {
+      const latest = records.runs.at(-1) ?? ownerTask;
+      const visitedAt = records.thread.lastVisitedAt;
+      if (
+        latest?.completedAt != null &&
+        latest.status !== "cancelled" &&
+        latest.status !== "interrupted" &&
+        visitedAt != null &&
+        DateTime.isGreaterThan(latest.completedAt, visitedAt)
+      ) {
+        return blocked("has an unread result.");
+      }
+      if (
+        yield* check.readsReplies.pipe(
+          Effect.flatMap((replyIsOwed) => replyIsOwed(records.thread)),
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        )
+      )
+        return blocked("has a reply still owed.");
+    }
     const rootId = lineage.rootThreadId;
     const family = check.families.get(rootId) ?? (yield* liveNestedChildren(threadId));
     check.families.set(rootId, family);
@@ -2445,6 +2504,126 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (blocker !== null) return blocker;
     }
     return null;
+  });
+
+  const childTask = Effect.fn("Orchestrator.childTask")(function* (
+    threadId: ThreadId,
+    taskId: NodeId,
+  ) {
+    const records = yield* projectionStore
+      .getThreadRecords(threadId, ["subagents", "runs"], {
+        subagentIds: [taskId],
+        runStatuses: ["rolled_back"],
+      })
+      .pipe(
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      );
+    const task = records?.subagents[0];
+    return records?.thread.deletedAt === null &&
+      task !== undefined &&
+      !records.runs.some((run) => run.id === task.runId)
+      ? task
+      : null;
+  });
+
+  const terminal = (status: string) =>
+    status === "completed" ||
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "interrupted" ||
+    status === "rolled_back";
+
+  const closeChildBlocker = Effect.fn("Orchestrator.closeChildBlocker")(function* (
+    parentThreadId: ThreadId,
+    threadId: ThreadId | null,
+    task: OrchestrationV2Subagent | null,
+    check: ArchiveCheck,
+  ) {
+    if (task?.workflow !== undefined) return "Workflow work stays in its own history.";
+    if (task?.dismissed === true) return "This task is already hidden.";
+    if (task?.remoteChild?.stoppedThere === false)
+      return "This task is still stopping on its environment.";
+    if (
+      task?.completionDelivery?.state === "pending" ||
+      task?.completionDelivery?.state === "claimed"
+    ) {
+      return "This task has an unread result.";
+    }
+    if (task !== null && !terminal(task.status))
+      return "This task is still running or has not finished.";
+    if (threadId === null) {
+      return task !== null && task.childThreadId === null
+        ? null
+        : "This task is no longer a child.";
+    }
+
+    const parent = yield* findThread(parentThreadId);
+    const thread = yield* findThread(threadId);
+    if (
+      parent?.deletedAt !== null ||
+      thread === null ||
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      thread.lineage.sideChat === true ||
+      (task?.childThreadId !== threadId && threadDrawnParentOf(thread) !== parentThreadId)
+    ) {
+      return "This thread is no longer an open child.";
+    }
+    const blocker = yield* archiveBlocker(threadId, check);
+    if (blocker !== null) {
+      return blocker.threadId === threadId
+        ? `Thread ${threadId} ${blocker.reason}`
+        : `Thread ${threadId} has unfinished work in a descendant. Thread ${blocker.threadId} ${blocker.reason}`;
+    }
+    const records = yield* readWorkRecords(threadId);
+    const latest = records.runs.at(-1);
+    return latest === undefined
+      ? task === null
+        ? "This thread has not finished a turn."
+        : null
+      : terminal(latest.status)
+        ? null
+        : "This thread has not finished its turn.";
+  });
+
+  const childActionCommandId = (threadId: ThreadId) =>
+    idAllocator.allocate.event({ threadId }).pipe(
+      Effect.map((id) => CommandId.make(`child-action:${id}`)),
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
+
+  const openChildren = (threadId: ThreadId) =>
+    projectionStore
+      .getThreadChildren({ threadId, depth: 1, includeArchived: false })
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+
+  const childEntryBlocker = Effect.fnUntraced(function* (
+    parentThreadId: ThreadId,
+    child: OrchestrationV2ThreadFamilyEntry,
+    check: ArchiveCheck,
+  ) {
+    const task = child.taskId === null ? null : yield* childTask(parentThreadId, child.taskId);
+    if (child.taskId !== null && task === null) return "This task is no longer a child.";
+    return yield* closeChildBlocker(
+      parentThreadId,
+      child.kind === "linked_task" ? null : child.threadId,
+      task,
+      check,
+    );
+  });
+
+  const countClosableChildren: OrchestratorV2Shape["countClosableChildren"] = Effect.fn(
+    "Orchestrator.countClosableChildren",
+  )(function* (threadId) {
+    const children = yield* openChildren(threadId);
+    const check = yield* makeArchiveCheck(threadId, true);
+    let count = 0;
+    for (const child of children) {
+      if (!child.finished || child.unreadResult) continue;
+      if ((yield* childEntryBlocker(threadId, child, check)) === null) count++;
+    }
+    return count;
   });
 
   /** The command whose commit archived the thread last; an archive's cascade commits with it. */
@@ -18195,8 +18374,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.archive":
       case "thread.unarchive": {
         const parent = yield* findThread(command.threadId);
-        const check = yield* makeArchiveCheck(command.threadId);
+        const close = command.type === "thread.archive" ? command.closeChild : undefined;
+        const check = yield* makeArchiveCheck(command.threadId, close !== undefined);
+        if (close !== undefined) {
+          const task =
+            close.taskId === null ? null : yield* childTask(close.parentThreadId, close.taskId);
+          const blocker =
+            close.taskId !== null && task === null
+              ? "This task is no longer a child."
+              : yield* closeChildBlocker(close.parentThreadId, command.threadId, task, check);
+          if (blocker !== null) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: blocker,
+            });
+          }
+        }
         if (
+          close === undefined &&
           command.type === "thread.archive" &&
           parent?.archivedAt === null &&
           parent.deletedAt === null
@@ -18251,6 +18447,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.commandId,
           );
         }
+        break;
+      }
+      case "thread.child-task.set-dismissed": {
+        const task = yield* childTask(command.threadId, command.taskId);
+        const reason = command.dismissed
+          ? yield* closeChildBlocker(
+              command.threadId,
+              null,
+              task,
+              yield* makeArchiveCheck(command.threadId, true),
+            )
+          : task === null || task.childThreadId !== null
+            ? "This task is no longer a child."
+            : null;
+        if (reason !== null || task === null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: reason ?? "This task is no longer a child.",
+          });
+        }
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "subagent.updated",
+          threadId: command.threadId,
+          nodeId: command.taskId,
+          occurredAt: yield* DateTime.now,
+          payload: { ...task, dismissed: command.dismissed },
+        });
         break;
       }
       case "thread.settle":
@@ -18757,6 +18984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
+          command.type === "thread.child-task.set-dismissed" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
@@ -18839,7 +19067,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* cause;
     });
     const plan =
-      command.type === "thread.archive" ? null : yield* prepare.pipe(Effect.catch(reject));
+      command.type === "thread.archive" || command.type === "thread.child-task.set-dismissed"
+        ? null
+        : yield* prepare.pipe(Effect.catch(reject));
 
     if (
       plan !== null &&
@@ -20019,6 +20249,68 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
+    countClosableChildren,
+    closeFinishedChildren: Effect.fn("Orchestrator.closeFinishedChildren")(
+      function* (parentThreadId) {
+        const entries = yield* openChildren(parentThreadId);
+        const check = yield* makeArchiveCheck(parentThreadId, true);
+        const children = yield* Effect.forEach(
+          entries,
+          Effect.fnUntraced(function* (entry) {
+            const { taskId, threadId, environmentId } = entry;
+            const child = {
+              threadId,
+              taskId,
+              ...(environmentId === undefined ? {} : { environmentId }),
+            };
+            const skipped = (reason: string) => ({ ...child, status: "skipped" as const, reason });
+            return yield* Effect.gen(function* () {
+              const blocker = yield* childEntryBlocker(parentThreadId, entry, check);
+              if (blocker !== null) return skipped(blocker);
+              const commandId = yield* childActionCommandId(parentThreadId);
+              if (entry.kind !== "linked_task" && threadId !== null) {
+                yield* dispatchWithReceipt({
+                  type: "thread.archive",
+                  commandId,
+                  threadId,
+                  closeChild: { parentThreadId, taskId },
+                });
+                return { ...child, status: "archived" as const };
+              }
+              if (taskId === null) return skipped("This task is no longer a child.");
+              yield* dispatchWithReceipt({
+                type: "thread.child-task.set-dismissed",
+                commandId,
+                threadId: parentThreadId,
+                taskId,
+                dismissed: true,
+              });
+              return { ...child, status: "hidden" as const };
+            }).pipe(
+              Effect.catch((error) =>
+                error._tag === "OrchestratorDispatchError" && typeof error.cause === "string"
+                  ? Effect.succeed(skipped(error.cause))
+                  : Effect.logWarning("Closing a finished child failed", {
+                      parentThreadId,
+                      ...child,
+                      error,
+                    }).pipe(Effect.as(skipped("The server could not close this child."))),
+              ),
+            );
+          }),
+        );
+        return { children };
+      },
+    ),
+    unhideChildTask: Effect.fn("Orchestrator.unhideChildTask")(function* (threadId, taskId) {
+      yield* dispatchWithReceipt({
+        type: "thread.child-task.set-dismissed",
+        commandId: yield* childActionCommandId(threadId),
+        threadId,
+        taskId,
+        dismissed: false,
+      });
+    }),
     getThreadChildren: Effect.fn("OrchestratorV2.getThreadChildren")(function (input) {
       return projectionStore.getThreadChildren(input).pipe(Effect.mapError(shellProjectionError));
     }),

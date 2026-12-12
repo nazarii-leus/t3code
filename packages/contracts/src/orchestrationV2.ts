@@ -1171,6 +1171,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   providerThreadId: Schema.NullOr(ProviderThreadId),
   childThreadId: Schema.NullOr(ThreadId),
   remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+  dismissed: Schema.optionalKey(Schema.Boolean),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -2894,6 +2895,8 @@ export const OrchestrationV2ThreadFamilyEntry = Schema.Struct({
   archived: Schema.NullOr(Schema.Boolean),
   /** False for linked tasks, where archived and settled are unknown. */
   archiveAndSettlementKnown: Schema.optionalKey(Schema.Literal(false)),
+  /** Hidden on its parent; only task entries without a local thread can be dismissed. */
+  dismissed: Schema.optionalKey(Schema.Literal(true)),
   /** Its own children, archived ones only when asked for; null where unknown (a linked task). */
   children: Schema.NullOr(NonNegativeInt),
 });
@@ -4322,6 +4325,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.child-task.set-dismissed"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    taskId: NodeId,
+    dismissed: Schema.Boolean,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),
@@ -4646,6 +4656,9 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadFamily: "orchestration.getThreadFamily",
   getThreadFamilyPresence: "orchestration.getThreadFamilyPresence",
   getThreadChildren: "orchestration.getThreadChildren",
+  getClosableChildrenCount: "orchestration.getClosableChildrenCount",
+  closeFinishedChildren: "orchestration.closeFinishedChildren",
+  unhideChildTask: "orchestration.unhideChildTask",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getThreadDeletionPreview: "orchestration.getThreadDeletionPreview",
@@ -4866,6 +4879,20 @@ export const OrchestrationV2GetThreadChildrenInput = Schema.Struct({
   ),
   includeArchived: Schema.Boolean,
 });
+
+export const OrchestrationV2CloseFinishedChildrenResult = Schema.Struct({
+  children: Schema.Array(
+    Schema.Struct({
+      threadId: Schema.NullOr(ThreadId),
+      taskId: Schema.NullOr(NodeId),
+      environmentId: Schema.optionalKey(EnvironmentId),
+      status: Schema.Literals(["archived", "hidden", "skipped"]),
+      reason: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+export type OrchestrationV2CloseFinishedChildrenResult =
+  typeof OrchestrationV2CloseFinishedChildrenResult.Type;
 
 export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
@@ -5491,6 +5518,18 @@ export const OrchestrationV2RpcSchemas = {
   getThreadChildren: {
     input: OrchestrationV2GetThreadChildrenInput,
     output: Schema.Array(OrchestrationV2ThreadFamilyEntry),
+  },
+  getClosableChildrenCount: {
+    input: Schema.Struct({ threadId: ThreadId }),
+    output: Schema.Struct({ count: NonNegativeInt }),
+  },
+  closeFinishedChildren: {
+    input: Schema.Struct({ threadId: ThreadId }),
+    output: OrchestrationV2CloseFinishedChildrenResult,
+  },
+  unhideChildTask: {
+    input: Schema.Struct({ threadId: ThreadId, taskId: NodeId }),
+    output: Schema.Void,
   },
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,

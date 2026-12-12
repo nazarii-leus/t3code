@@ -35,6 +35,7 @@ import {
   makeReplyDeliveries,
   queuedReplyRun,
   type ReplyDelivery,
+  replyContinuationOf,
   replyMessageId,
   withdrawQueuedReply,
 } from "./ReplyDeliveries.ts";
@@ -121,15 +122,8 @@ const make = Effect.gen(function* () {
       requesters.set(requester, request?.senderRunId ?? requesters.get(requester));
     }
     const startingMessages = new Map(messages.map((message) => [message.id, message]));
-    const continuationOf = (run: OrchestrationV2Run) => {
-      const message = startingMessages.get(run.userMessageId);
-      return (
-        run.usageLimitContinuationOfRunId ??
-        run.restartContinuationOfRunId ??
-        message?.delegatedCompletion?.parentRunId ??
-        message?.notification?.sourceRunId
-      );
-    };
+    const continuationOf = (run: OrchestrationV2Run) =>
+      replyContinuationOf(run, startingMessages.get(run.userMessageId));
     // Older background wakes did not record their source run.
     const wokenByApp = (run: OrchestrationV2Run) => {
       const message = startingMessages.get(run.userMessageId);
@@ -575,12 +569,14 @@ const make = Effect.gen(function* () {
                   yield* deliveries.forget(reply);
                   return;
                 }
-                if (settled.state === "read" && settled.key !== undefined) {
-                  yield* withdrawQueuedReply(engineAccess, reply.requester, settled.key);
-                }
-                if (settled.hasReceipt === true && settled.key !== undefined) {
-                  // The dispatch receipt deduplicates replay. The marker is only
-                  // needed while a page read can still withdraw this queued run.
+                if (settled.state === "read") {
+                  if (settled.key !== undefined) {
+                    yield* withdrawQueuedReply(engineAccess, reply.requester, settled.key);
+                  }
+                  // Close needs the explicit read even if the card never reached a running turn.
+                  if ((yield* projections.findThread(reply.source)) !== null) return;
+                } else if (settled.hasReceipt === true && settled.key !== undefined) {
+                  // The receipt deduplicates replay. The marker lets a page read withdraw the queued run.
                   if (
                     (yield* queuedReplyRun(
                       projections.getThreadRecords,
@@ -590,8 +586,6 @@ const make = Effect.gen(function* () {
                   )
                     return;
                 } else if ((yield* projections.findThread(reply.source)) !== null) {
-                  // A read before admission has no command receipt. Future source
-                  // updates can still discover that reply, even after cursor advance.
                   return;
                 }
                 yield* deliveries.forget(reply);

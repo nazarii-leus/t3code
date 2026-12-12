@@ -44,7 +44,8 @@ export function agentsFamilyEntries(
     unsupported,
     failed: AsyncResult.isFailure(read) && !read.waiting,
     loading: read.waiting && data === null,
-    hasArchived: children?.some((entry) => entry.archived === true) === true,
+    hasArchived:
+      children?.some((entry) => entry.archived === true || entry.dismissed === true) === true,
   };
 }
 

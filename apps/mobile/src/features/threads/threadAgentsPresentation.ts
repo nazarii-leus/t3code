@@ -40,7 +40,8 @@ export function agentsFamilyEntries(read: {
     unsupported,
     failed: read.error !== null && !read.isPending,
     loading: read.isPending && read.data === null,
-    hasArchived: children?.some((entry) => entry.archived === true) === true,
+    hasArchived:
+      children?.some((entry) => entry.archived === true || entry.dismissed === true) === true,
   };
 }
 

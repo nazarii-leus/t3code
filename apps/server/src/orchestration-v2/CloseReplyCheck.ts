@@ -1,0 +1,178 @@
+import {
+  MessageId,
+  type RunId,
+  ThreadId,
+  subSessionParentOf,
+  type OrchestrationV2AppThread,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import {
+  type makeReplyDeliveries,
+  type ReplyDelivery,
+  replyContinuationOf,
+  replyMessageId,
+} from "./ReplyDeliveries.ts";
+import type { ReplyRequest, ReplyRequests } from "./ReplyRequests.ts";
+
+type ReplyPreferences = Pick<ReplyRequests, "byMessage">;
+
+export const makeCloseReplyCheck = (
+  projections: Pick<ProjectionStoreV2Shape, "findThread" | "getMessagesById" | "getThreadRecords">,
+  read: Effect.Effect<ReplyPreferences>,
+  deliveries: Pick<
+    ReturnType<typeof makeReplyDeliveries>,
+    "pendingNames" | "pending" | "settled"
+  > | null,
+) => {
+  const indexes = new WeakMap<ReplyPreferences, ReadonlyMap<string, ReplyRequest[]>>();
+  const requestsByThread = (requests: ReplyPreferences) => {
+    const cached = indexes.get(requests);
+    if (cached !== undefined) return cached;
+    const byThread = new Map<string, ReplyRequest[]>();
+    for (const request of requests.byMessage.values()) {
+      if (!request.reply || request.sender === request.receiver) continue;
+      for (const id of [request.sender, request.receiver]) {
+        const entries = byThread.get(id);
+        if (entries === undefined) byThread.set(id, [request]);
+        else entries.push(request);
+      }
+    }
+    indexes.set(requests, byThread);
+    return byThread;
+  };
+
+  const cardWasRead = Effect.fnUntraced(function* (
+    source: ThreadId,
+    requester: ThreadId,
+    keys: ReadonlyArray<string>,
+  ) {
+    const cards = yield* projections.getMessagesById(requester, keys.map(replyMessageId));
+    const runIds = new Set<RunId>();
+    for (const card of cards.values()) {
+      if (
+        card.runId !== null &&
+        card.notification?.source.kind === "subagent" &&
+        card.notification.source.childThreadId === source
+      ) {
+        runIds.add(card.runId);
+      }
+    }
+    if (runIds.size === 0) return false;
+    const { runs } = yield* projections.getThreadRecords(requester, ["runs"], {
+      runIds: [...runIds],
+    });
+    // Admission can leave a card queued, or its run can be cancelled before it starts.
+    return runs.some((run) => run.startedAt !== null);
+  });
+
+  const replyWasRead = Effect.fnUntraced(function* (
+    source: ThreadId,
+    requestedRunId: RunId,
+    requester: ThreadId,
+  ) {
+    const explicitlyRead = (runId: RunId) =>
+      deliveries === null
+        ? Effect.succeed(false)
+        : deliveries
+            .settled({ source, runId, requester })
+            .pipe(Effect.map((settled) => settled?.state === "read"));
+    if (yield* explicitlyRead(requestedRunId)) return true;
+    const key = `${source}:${requestedRunId}`;
+    const canonicalKey = [source, requestedRunId, requester].map(encodeURIComponent).join(":");
+    if (yield* cardWasRead(source, requester, [canonicalKey, key, `${key}:${requester}`])) {
+      return true;
+    }
+
+    const { runs } = yield* projections.getThreadRecords(source, ["runs"]);
+    const request = runs.find((run) => run.id === requestedRunId);
+    if (request === undefined) return false;
+    const later = runs
+      .filter((run) => run.ordinal > request.ordinal)
+      .toSorted((left, right) => left.ordinal - right.ordinal);
+    if (later.length === 0) return false;
+    const starts = yield* projections.getMessagesById(
+      source,
+      later.map((run) => run.userMessageId),
+    );
+    const continuations = new Set([requestedRunId]);
+    const oldKeys: Array<string> = [];
+    for (const run of later) {
+      const earlier = replyContinuationOf(run, starts.get(run.userMessageId));
+      if (earlier === undefined || !continuations.has(earlier)) continue;
+      continuations.add(run.id);
+      if (yield* explicitlyRead(run.id)) return true;
+      const legacy = `${source}:${run.id}`;
+      oldKeys.push(legacy, `${legacy}:${requester}`);
+    }
+    return oldKeys.length > 0 && (yield* cardWasRead(source, requester, oldKeys));
+  });
+
+  return Effect.gen(function* () {
+    const requests = yield* read;
+    const byThread = requestsByThread(requests);
+    const pending = new Map<ThreadId, ReplyDelivery[]>();
+    if (deliveries !== null) {
+      const staged = yield* Effect.forEach(yield* deliveries.pendingNames, deliveries.pending, {
+        concurrency: 8,
+      });
+      for (const reply of staged) {
+        if (reply === undefined) continue;
+        for (const id of [reply.source, reply.requester]) {
+          const entries = pending.get(id);
+          if (entries === undefined) pending.set(id, [reply]);
+          else entries.push(reply);
+        }
+      }
+    }
+    const replyIsOwed = Effect.fnUntraced(function* (request: ReplyRequest) {
+      const sender = ThreadId.make(request.sender);
+      const receiver = ThreadId.make(request.receiver);
+      const messageId = MessageId.make(request.messageId);
+      const message = (yield* projections.getMessagesById(receiver, [messageId])).get(messageId);
+      // The preference is recorded before intake. A refused send owes nothing.
+      if (message === undefined || message.runId === null) return false;
+      const requester = yield* projections.findThread(sender);
+      if (requester === null || requester.deletedAt !== null) return false;
+      const answering = yield* projections.findThread(receiver);
+      if (answering === null || answering.deletedAt !== null) return false;
+      return !(yield* replyWasRead(receiver, message.runId, sender));
+    });
+
+    return Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+      if (deliveries !== null) {
+        for (const reply of pending.get(thread.id) ?? []) {
+          const settled = yield* deliveries.settled(reply);
+          if (settled?.state === "read" || settled?.state === "unavailable") continue;
+          if (!(yield* cardWasRead(reply.source, reply.requester, [settled?.key ?? reply.key]))) {
+            return true;
+          }
+        }
+      }
+      for (const request of byThread.get(thread.id) ?? []) {
+        if (yield* replyIsOwed(request)) return true;
+      }
+      const parent = subSessionParentOf(thread);
+      if (parent === null) return false;
+      const { messages } = yield* projections.getThreadRecords(thread.id, ["messages"], {
+        messageRoles: ["user"],
+        messageSenderThreadId: ThreadId.make(parent),
+      });
+      for (const message of messages) {
+        if (requests.byMessage.has(message.id)) continue;
+        if (
+          yield* replyIsOwed({
+            messageId: message.id,
+            sender: parent,
+            receiver: thread.id,
+            reply: true,
+          })
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+  });
+};

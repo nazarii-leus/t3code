@@ -577,6 +577,11 @@ export function deriveThreadSubagentsOverview(input: {
 }): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mFallback;
   // The family read's entry for each thread here, which says whether it is archived.
+  const dismissedTaskIds = new Set(
+    (input.children ?? []).flatMap((entry) =>
+      entry.dismissed === true && entry.taskId !== null ? [entry.taskId] : [],
+    ),
+  );
   const entriesByThreadId = new Map<ThreadId, OrchestrationV2ThreadFamilyEntry>();
   const rootEntriesByTaskId = new Map<NodeId, OrchestrationV2ThreadFamilyEntry>();
   for (const entry of input.children ?? []) {
@@ -636,6 +641,7 @@ export function deriveThreadSubagentsOverview(input: {
     else childSubagentsByParentId.set(parentId, [shell]);
   }
   for (const entry of input.children ?? []) {
+    if (entry.dismissed === true) continue;
     // A linked task's thread is in its own environment, never one of the threads here.
     if (entry.environmentId !== undefined) {
       addFamilyChild(entry.parentThreadId, {
@@ -681,7 +687,17 @@ export function deriveThreadSubagentsOverview(input: {
       }
       continue;
     }
-    threadlessNative.push(subagent);
+    if (subagent.dismissed !== true && !dismissedTaskIds.has(subagent.id))
+      threadlessNative.push(subagent);
+  }
+
+  for (const [key, task] of latestByRemoteKey) {
+    if (
+      (task.dismissed === true || dismissedTaskIds.has(task.id)) &&
+      input.reopenedRemoteTaskIds?.has(task.id) !== true
+    ) {
+      latestByRemoteKey.delete(key);
+    }
   }
 
   const renderedProjected: Subagent[] = [

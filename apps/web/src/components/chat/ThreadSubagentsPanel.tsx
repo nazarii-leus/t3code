@@ -69,6 +69,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
+import { useCloseFinishedChildren } from "../../hooks/useCloseFinishedChildren";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -856,6 +857,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const familyShells = useFamilyDescendantShells(threadRef);
   const [showArchived, setShowArchived] = useState(false);
   const childrenRead = useEnvironmentQuery(threadChildrenRead(threadRef));
+  const { count, busy, close, unhide } = useCloseFinishedChildren(threadRef, childrenRead.refresh);
   const children = childrenRead.data === "unsupported" ? null : childrenRead.data;
   const childrenUnsupported = childrenRead.data === "unsupported";
   const childrenFailed = childrenRead.error !== null && !childrenRead.isPending;
@@ -919,8 +921,17 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     }
   };
 
-  // Offered only when the family read lists an archived child, which an older server never does.
-  const hasArchived = children?.some((entry) => entry.archived === true) === true;
+  const hasArchived =
+    children?.some((entry) => entry.archived === true || entry.dismissed === true) === true;
+  const hiddenTasks = showArchived
+    ? (children?.filter((entry) => entry.dismissed === true) ?? [])
+    : [];
+  const closeButton =
+    count > 0 ? (
+      <Button size="xs" variant="outline" disabled={busy} onClick={close}>
+        {gt`Close finished children (${{ count }})`}
+      </Button>
+    ) : null;
   const archivedToggle = hasArchived ? (
     <Toggle
       size="segmented"
@@ -932,7 +943,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     </Toggle>
   ) : null;
 
-  if (overview.rows.length === 0) {
+  if (overview.rows.length === 0 && hiddenTasks.length === 0) {
     const loadingEmpty =
       !familyFailed &&
       (loadingChildren ||
@@ -966,6 +977,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
               </Button>
             ) : null}
             {archivedToggle}
+            {closeButton}
           </>
         )}
       </div>
@@ -1002,6 +1014,27 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 {overview.rows.map((row) => (
                   <SubagentRowItem key={row.key} row={row} />
                 ))}
+                {hiddenTasks.map((task) => {
+                  const { taskId } = task;
+                  return (
+                    <li
+                      key={taskId}
+                      className="flex items-center justify-between gap-2 px-2 py-1 text-xs"
+                    >
+                      <span className="truncate">{task.title}</span>
+                      {taskId !== null && unhide !== null ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => unhide(task.parentThreadId, taskId)}
+                        >
+                          <T>Unhide task</T>
+                        </Button>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
               {familyFailed || loadingChildren || childrenUnsupported ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
@@ -1036,7 +1069,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 },
               )}`}
             </span>
-            {archivedToggle}
+            <div className="flex shrink-0 items-center gap-1">
+              {closeButton}
+              {archivedToggle}
+            </div>
           </footer>
         </div>
       </PanelCtx>

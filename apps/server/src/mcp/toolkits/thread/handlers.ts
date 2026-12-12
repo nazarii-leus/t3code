@@ -532,6 +532,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   t3_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
+      if (input.action === "close_children") {
+        return yield* threads
+          .closeFinishedChildren(projection.thread.id)
+          .pipe(Effect.mapError(dispatchFailure));
+      }
       if (input.action === "move" || input.action === "unfile") {
         const { known, shells, folderOf } = yield* readThreadFolders(threads);
         const current = folderOf(projection.thread);

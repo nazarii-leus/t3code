@@ -1,6 +1,8 @@
 import {
   CommandId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
   type OrchestrationV2Command,
   MessageId,
   RunId,
@@ -60,6 +62,18 @@ type ReplyIdentity = typeof identity.Type;
 
 const locks = Effect.runSync(KeyedLock.make<string>());
 export const replyMessageId = (key: string) => MessageId.make(`message:child-result:${key}`);
+
+export function replyContinuationOf(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
+): RunId | undefined {
+  return (
+    run.usageLimitContinuationOfRunId ??
+    run.restartContinuationOfRunId ??
+    message?.delegatedCompletion?.parentRunId ??
+    message?.notification?.sourceRunId
+  );
+}
 
 export function makeReplyDeliveries(fs: FileSystem.FileSystem, path: Path.Path, stateDir: string) {
   const root = path.join(stateDir, "child-replies");
