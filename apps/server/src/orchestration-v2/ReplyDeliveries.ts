@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - stable filenames for a small identity tuple.
 import * as NodeCrypto from "node:crypto";
@@ -32,6 +33,10 @@ const identity = Schema.Struct({
   runId: RunId,
   requester: ThreadId,
 });
+const Discovery = Schema.fromJsonString(Schema.Struct({ threadId: ThreadId, runId: RunId }));
+export type ReplyDiscovery = typeof Discovery.Type;
+const encodeDiscovery = Schema.encodeEffect(Discovery);
+const decodeDiscovery = Schema.decodeEffect(Discovery);
 const Pending = Schema.fromJsonString(
   Schema.Struct({
     ...identity.fields,
@@ -62,6 +67,8 @@ type ReplyIdentity = typeof identity.Type;
 
 const locks = Effect.runSync(KeyedLock.make<string>());
 export const replyMessageId = (key: string) => MessageId.make(`message:child-result:${key}`);
+export const replyReadCommandId = (key: string) =>
+  CommandId.make(`server:child-result-read:${key}`);
 
 export function replyContinuationOf(
   run: OrchestrationV2Run,
@@ -78,11 +85,14 @@ export function replyContinuationOf(
 export function makeReplyDeliveries(fs: FileSystem.FileSystem, path: Path.Path, stateDir: string) {
   const root = path.join(stateDir, "child-replies");
   const pendingDir = path.join(root, "pending");
+  const discoveryDir = path.join(root, "discovery");
   const settledDir = path.join(root, "settled");
-  const name = ({ source, runId, requester }: ReplyIdentity) =>
-    NodeCrypto.createHash("sha256")
-      .update(JSON.stringify([source, runId, requester]))
-      .digest("hex");
+  const hash = (parts: string[]) =>
+    NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  const name = ({ source, runId, requester }: ReplyIdentity) => hash([source, runId, requester]);
+  const discoveryName = ({ threadId, runId }: ReplyDiscovery) => hash([threadId, runId]);
+  const lockName = <A, E, R>(file: string, effect: Effect.Effect<A, E, R>) =>
+    locks.withLock(path.join(root, file), effect);
   const read = <A, E>(file: string, decode: (text: string) => Effect.Effect<A, E>) =>
     fs.readFileString(file).pipe(
       Effect.catchTags({
@@ -104,10 +114,45 @@ export function makeReplyDeliveries(fs: FileSystem.FileSystem, path: Path.Path, 
           error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(error),
       }),
     );
+  const quarantine = Effect.fn("ReplyDeliveries.quarantine")(function* (
+    kind: "pending" | "settled" | "discovery",
+    name: string,
+    file: string,
+    cause: Schema.SchemaError,
+  ) {
+    const dir = path.join(root, "unreadable", kind);
+    yield* fs.makeDirectory(dir, { recursive: true });
+    const quarantined = path.join(dir, name);
+    yield* fs.rename(file, quarantined);
+    yield* Effect.logWarning("quarantined an unreadable child reply file", {
+      file,
+      quarantined,
+      cause,
+    });
+  });
+  const readForSweep = <A>(
+    kind: "pending" | "settled" | "discovery",
+    name: string,
+    decode: (text: string) => Effect.Effect<A, Schema.SchemaError>,
+  ): Effect.Effect<A | undefined, PlatformError> => {
+    const file = path.join(root, kind, name);
+    return read(file, decode).pipe(
+      Effect.catchIf(Schema.isSchemaError, () =>
+        lockName(
+          name,
+          read(file, decode).pipe(
+            Effect.catchIf(Schema.isSchemaError, (cause) =>
+              quarantine(kind, name, file, cause).pipe(Effect.as(undefined)),
+            ),
+          ),
+        ),
+      ),
+    );
+  };
   return {
     name,
     lock: <A, E, R>(reply: ReplyIdentity, effect: Effect.Effect<A, E, R>) =>
-      locks.withLock(path.join(root, name(reply)), effect),
+      lockName(name(reply), effect),
     settled: (reply: ReplyIdentity) => read(path.join(settledDir, name(reply)), decodeSettled),
     settle: ({ source, runId, requester }: ReplyIdentity, value: typeof Settled.Type) =>
       encodeSettled({ ...value, reply: { source, runId, requester } }).pipe(
@@ -122,12 +167,21 @@ export function makeReplyDeliveries(fs: FileSystem.FileSystem, path: Path.Path, 
     remove: (reply: ReplyIdentity) =>
       fs.remove(path.join(pendingDir, name(reply)), { force: true }),
     settledNames: names(settledDir),
-    settledByName: (file: string) => read(path.join(settledDir, file), decodeSettled),
+    settledByName: (file: string) => readForSweep("settled", file, decodeSettled),
     forget: (reply: ReplyIdentity) =>
       fs.remove(path.join(settledDir, name(reply)), { force: true }),
     pendingNames: names(pendingDir),
     pending: (file: string) => read(path.join(pendingDir, file), decodePending),
+    pendingForSweep: (file: string) => readForSweep("pending", file, decodePending),
     pendingFor: (reply: ReplyIdentity) => read(path.join(pendingDir, name(reply)), decodePending),
+    discoveryNames: names(discoveryDir),
+    discovery: (file: string) => readForSweep("discovery", file, decodeDiscovery),
+    deferDiscovery: (discovery: ReplyDiscovery) =>
+      encodeDiscovery(discovery).pipe(
+        Effect.flatMap((contents) => write(discoveryDir, discoveryName(discovery), contents)),
+      ),
+    finishDiscovery: (file: string) => fs.remove(path.join(discoveryDir, file), { force: true }),
+    discoveryName,
   };
 }
 
@@ -162,7 +216,7 @@ export const withdrawQueuedReply = Effect.fn("ReplyDeliveries.withdrawQueuedRepl
   if (queued === undefined) return;
   yield* access.dispatch({
     type: "queued-run.cancel",
-    commandId: CommandId.make(`server:child-result-read:${key}`),
+    commandId: replyReadCommandId(key),
     threadId: requester,
     runId: queued.id,
   });
@@ -211,27 +265,39 @@ export const makeReplyAcknowledger = Effect.gen(function* () {
         )
           continue;
         const reply = { source: source.id, runId, requester };
-        yield* store.lock(
-          reply,
-          Effect.gen(function* () {
-            const previous = yield* store.settled(reply);
-            const key = previous?.key ?? (yield* store.pendingFor(reply))?.key;
-            yield* store.settle(reply, {
-              state: "read",
-              ...(key === undefined ? {} : { key }),
-              ...(previous?.hasReceipt === true ? { hasReceipt: true } : {}),
-            });
-            if (key !== undefined) yield* withdrawQueuedReply(access, requester, key);
-          }),
-        );
+        yield* store
+          .lock(
+            reply,
+            Effect.gen(function* () {
+              const previous = yield* store.settled(reply);
+              const key = previous?.key ?? (yield* store.pendingFor(reply))?.key;
+              yield* store.settle(reply, {
+                state: "read",
+                ...(key === undefined ? {} : { key }),
+                ...(previous?.hasReceipt === true ? { hasReceipt: true } : {}),
+              });
+              if (key !== undefined) yield* withdrawQueuedReply(access, requester, key);
+            }),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("acknowledging a child session reply failed", {
+                source: source.id,
+                requester,
+                runId,
+                cause,
+              }),
+            ),
+          );
       }
     },
-    (effect, _access, requester, source) =>
+    (effect, _access, requester, source, page) =>
       effect.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("acknowledging a child session reply failed", {
             source: source.id,
             requester,
+            runIds: [...new Set(page.map(({ runId }) => runId))],
             cause,
           }),
         ),

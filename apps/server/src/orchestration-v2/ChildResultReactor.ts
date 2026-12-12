@@ -1,13 +1,14 @@
 import {
   CommandId,
-  type MessageId,
-  type OrchestrationV2AppThread,
+  MessageId,
   type RunId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   subSessionParentOf,
   ThreadId,
 } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import { usageLimitResetMessage } from "@t3tools/provider-core/server/failure";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -27,19 +28,21 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import { nextAgentHop } from "./AgentMessagePolicy.ts";
+import { replyCardWasRead } from "./CloseReplyCheck.ts";
+import { CommandReceiptStoreV2 } from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
-  makeReplyAcknowledger,
   makeReplyDeliveries,
   queuedReplyRun,
   type ReplyDelivery,
+  type ReplyDiscovery,
   replyContinuationOf,
   replyMessageId,
   withdrawQueuedReply,
 } from "./ReplyDeliveries.ts";
-import { makeReplyRequestReader } from "./ReplyRequests.ts";
+import { compactReplyRequests, makeReplyRequestReader } from "./ReplyRequests.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
 const RESULT_MAX_CHARS = 4_000;
@@ -62,11 +65,6 @@ export class ChildResultReactor extends Context.Service<
   ChildResultReactor,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
-    readonly acknowledge: (
-      requester: ThreadId,
-      source: Pick<OrchestrationV2AppThread, "id" | "tags" | "lineage">,
-      page: ReadonlyArray<{ readonly messageId: MessageId; readonly runId: RunId }>,
-    ) => Effect.Effect<void>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/ChildResultReactor") {}
@@ -81,7 +79,7 @@ const make = Effect.gen(function* () {
   const readReplyRequests = makeReplyRequestReader(fs, path, config.stateDir);
 
   const deliveries = makeReplyDeliveries(fs, path, config.stateDir);
-  const acknowledgePage = yield* makeReplyAcknowledger;
+  const receipts = Option.getOrUndefined(yield* Effect.serviceOption(CommandReceiptStoreV2));
   // The pending files are the queue of record. A dropped in-memory wake is picked up by the sweep.
   const ready = yield* Queue.dropping<ReplyDelivery>(WORKERS);
 
@@ -232,17 +230,27 @@ const make = Effect.gen(function* () {
     const legacyResultRunId = work.find(
       (run, index) => work[index + 1]?.usageLimitContinuationOfRunId === run.id,
     )?.id;
-    const stopReason =
+    const recoveryNoticeId = derive.runSignalTurnItem({
+      runId: result.id,
+      signal: "server-recovery",
+    });
+    const stopReasons =
       stopped && !cancelledBeforeStart(result)
         ? (yield* projections.getThreadRecords(thread.id, ["turnItems"], {
             turnItemRunIds: [result.id],
-            turnItemTypes: ["run_interrupt_request"],
-          })).turnItems.findLast(
-            (item) => item.type === "run_interrupt_request" && item.runId === result.id,
-          )
-        : undefined;
+            turnItemTypes: ["run_interrupt_request", "system_notice"],
+          })).turnItems
+        : [];
+    const interrupt = stopReasons.findLast(
+      (item) => item.type === "run_interrupt_request" && item.runId === result.id,
+    );
+    const recovery = stopReasons.findLast(
+      (item) => item.type === "system_notice" && item.id === recoveryNoticeId,
+    );
     const reason =
-      stopReason?.type === "run_interrupt_request" ? stopReason.message : failure?.message;
+      (recovery?.type === "system_notice" ? recovery.message : undefined) ??
+      (interrupt?.type === "run_interrupt_request" ? interrupt.message : undefined) ??
+      failure?.message;
     const repliesToStage: Array<ReplyDelivery> = [];
     for (const [requester, requesterRunId] of requesters) {
       const kind = requester === parentId ? "child session" : "thread";
@@ -290,34 +298,19 @@ const make = Effect.gen(function* () {
     return { result, continuationPending, replies: repliesToStage };
   });
 
-  const withDiscoveryRetries = <A, E>(
-    effect: Effect.Effect<A, E>,
-    threadId: ThreadId,
-    runId: RunId,
-    message: string,
-  ) =>
-    effect.pipe(
-      Effect.sandbox,
-      Effect.tapError((cause) => Effect.logWarning(message, { threadId, runId, cause })),
-      Effect.retry(discoveryRetries),
-      Effect.option,
-    );
-
-  const stageEvent = Effect.fn("ChildResultReactor.stageEvent")(function* (
-    event: OrchestrationV2DomainEvent,
+  const stageResult = Effect.fn("ChildResultReactor.stageResult")(function* (
+    { threadId, runId }: ReplyDiscovery,
+    retry: boolean,
   ) {
-    if (event.type !== "run.updated" || !ENDED.has(event.payload.status)) return [];
-    const {
-      threadId,
-      payload: { id: runId },
-    } = event;
+    const attempt = <A, E>(effect: Effect.Effect<A, E>, message: string) => {
+      const logged = effect.pipe(
+        Effect.sandbox,
+        Effect.tapError((cause) => Effect.logWarning(message, { threadId, runId, cause })),
+      );
+      return retry ? logged.pipe(Effect.retry(discoveryRetries)) : logged;
+    };
     const find = (decided: boolean) =>
-      withDiscoveryRetries(
-        discover(threadId, runId, decided),
-        threadId,
-        runId,
-        "reading a child session's result failed",
-      ).pipe(Effect.map(Option.getOrNull));
+      attempt(discover(threadId, runId, decided), "reading a child session's result failed");
     let found = yield* find(false);
     if (found === null) return [];
     let deferred = false;
@@ -329,13 +322,11 @@ const make = Effect.gen(function* () {
       ) {
         yield* Effect.sleep(CONTINUATION_RETRY_GRACE);
       }
-      const decision = yield* withDiscoveryRetries(
+      const decision = yield* attempt(
         engine.awaitRunContinuation(found.result),
-        threadId,
-        runId,
         "waiting for a child session's continuation failed",
       ).pipe(Effect.timeoutOption("30 seconds"));
-      if (Option.isSome(decision) && Option.isSome(decision.value)) {
+      if (Option.isSome(decision)) {
         // The continuation may have committed while the decision was pending.
         found = yield* find(true);
         if (found === null) return [];
@@ -349,7 +340,7 @@ const make = Effect.gen(function* () {
       deferred ? { ...reply, continuationEventRunId: runId } : reply,
     );
     return yield* Effect.filter(replies, (reply) =>
-      withDiscoveryRetries(
+      attempt(
         Effect.gen(function* () {
           // A replay of already-durable work must not wait on delivery or withdrawal.
           if ((yield* deliveries.settled(reply)) !== undefined) return false;
@@ -376,10 +367,24 @@ const make = Effect.gen(function* () {
             }),
           );
         }),
-        threadId,
-        runId,
         "staging a child session's reply failed",
-      ).pipe(Effect.map(Option.getOrElse(() => false))),
+      ),
+    );
+  });
+
+  const discoveryRetryAt = new Map<string, { readonly at: number; readonly delay: number }>();
+  const stageEvent = Effect.fn("ChildResultReactor.stageEvent")(function* (
+    event: OrchestrationV2DomainEvent,
+  ) {
+    if (event.type !== "run.updated" || !ENDED.has(event.payload.status)) return [];
+    const discovery = { threadId: event.threadId, runId: event.payload.id };
+    return yield* stageResult(discovery, true).pipe(
+      Effect.catch(() =>
+        deliveries.deferDiscovery(discovery).pipe(
+          Effect.tap(() => setRetry(discoveryRetryAt, deliveries.discoveryName(discovery))),
+          Effect.as([]),
+        ),
+      ),
     );
   });
 
@@ -482,6 +487,18 @@ const make = Effect.gen(function* () {
     return "done" as const;
   });
 
+  const setRetry = Effect.fnUntraced(function* (
+    retries: Map<string, { readonly at: number; readonly delay: number }>,
+    name: string,
+    parked = false,
+  ) {
+    const last = retries.get(name);
+    const delay = parked
+      ? MAX_DELIVERY_DELAY
+      : Math.min(last === undefined ? RETRY_DELAY : last.delay * 2, MAX_DELIVERY_DELAY);
+    retries.set(name, { at: (yield* Clock.currentTimeMillis) + delay, delay });
+  });
+
   const retryAt = new Map<string, { readonly at: number; readonly delay: number }>();
   const offerDelivery = Effect.fnUntraced(function* (reply: ReplyDelivery, wake = false) {
     yield* deliveries.lock(
@@ -508,11 +525,7 @@ const make = Effect.gen(function* () {
         if (result === "done") {
           retryAt.delete(name);
         } else {
-          const delay =
-            result === "parked"
-              ? MAX_DELIVERY_DELAY
-              : Math.min(retry === undefined ? RETRY_DELAY : retry.delay * 2, MAX_DELIVERY_DELAY);
-          retryAt.set(name, { at: (yield* Clock.currentTimeMillis) + delay, delay });
+          yield* setRetry(retryAt, name, result === "parked");
         }
       }),
     );
@@ -525,7 +538,7 @@ const make = Effect.gen(function* () {
         yield* deliveries.pendingNames,
         (name) => {
           if (requester === undefined && (retryAt.get(name)?.at ?? 0) > now) return Effect.void;
-          return deliveries.pending(name).pipe(
+          return deliveries.pendingForSweep(name).pipe(
             Effect.flatMap((reply) =>
               reply === undefined || (requester !== undefined && reply.requester !== requester)
                 ? Effect.void
@@ -547,12 +560,47 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const resumeDiscovery = Effect.fn("ChildResultReactor.resumeDiscovery")(
+    function* () {
+      const now = yield* Clock.currentTimeMillis;
+      yield* Effect.forEach(
+        yield* deliveries.discoveryNames,
+        (name) =>
+          Effect.gen(function* () {
+            if ((discoveryRetryAt.get(name)?.at ?? 0) > now) return;
+            const discovery = yield* deliveries.discovery(name);
+            if (discovery !== undefined) {
+              const replies = yield* stageResult(discovery, false);
+              yield* deliveries.finishDiscovery(name);
+              yield* Queue.offerAll(ready, replies);
+            }
+            discoveryRetryAt.delete(name);
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("retrying a child session's result failed", { name, cause }).pipe(
+                Effect.andThen(setRetry(discoveryRetryAt, name)),
+              ),
+            ),
+          ),
+        { concurrency: WORKERS, discard: true },
+      );
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("loading child result retries failed", { cause }),
+        ),
+      ),
+  );
+
+  const readBeforeAdmission = new Set<string>();
   const pruneSettled = Effect.fn("ChildResultReactor.pruneSettled")(
     function* () {
       yield* Effect.forEach(
         yield* deliveries.settledNames,
         (name) =>
           Effect.gen(function* () {
+            if (readBeforeAdmission.has(name)) return;
             const reply = (yield* deliveries.settledByName(name))?.reply;
             if (reply === undefined) return;
             yield* deliveries.lock(
@@ -573,16 +621,41 @@ const make = Effect.gen(function* () {
                   if (settled.key !== undefined) {
                     yield* withdrawQueuedReply(engineAccess, reply.requester, settled.key);
                   }
-                  // Close needs the explicit read even if the card never reached a running turn.
-                  if ((yield* projections.findThread(reply.source)) !== null) return;
-                } else if (settled.hasReceipt === true && settled.key !== undefined) {
-                  // The receipt deduplicates replay. The marker lets a page read withdraw the queued run.
+                  // Close and replay still need a read made before any card was admitted.
+                  if (settled.key === undefined) {
+                    if ((yield* projections.findThread(reply.source)) !== null) {
+                      readBeforeAdmission.add(name);
+                      return;
+                    }
+                  } else if (
+                    !(yield* replyCardWasRead(
+                      projections,
+                      reply.source,
+                      reply.requester,
+                      [settled.key],
+                      receipts,
+                    )) &&
+                    (yield* projections.findThread(reply.source)) !== null
+                  ) {
+                    return;
+                  }
+                } else if (settled.key !== undefined) {
+                  // Keep the key while an MCP read can withdraw the queued card.
                   if (
                     (yield* queuedReplyRun(
                       projections.getThreadRecords,
                       reply.requester,
                       settled.key,
                     )) !== undefined
+                  )
+                    return;
+                  // A projected legacy card also deduplicates replay, without a command receipt.
+                  if (
+                    settled.hasReceipt !== true &&
+                    (yield* projections.getMessagesById(reply.requester, [
+                      replyMessageId(settled.key),
+                    ])).size === 0 &&
+                    (yield* projections.findThread(reply.source)) !== null
                   )
                     return;
                 } else if ((yield* projections.findThread(reply.source)) !== null) {
@@ -607,9 +680,91 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const compactPreferences = compactReplyRequests(fs, path, config.stateDir, (requests) =>
+    Effect.gen(function* () {
+      const obsolete = new Set<string>();
+      const threads = new Map<string, OrchestrationV2AppThread | null>();
+      const find = Effect.fnUntraced(function* (id: string) {
+        const cached = threads.get(id);
+        if (cached !== undefined) return cached;
+        const thread = yield* projections.findThread(ThreadId.make(id));
+        threads.set(id, thread);
+        return thread;
+      });
+      for (const [receiver, entries] of Map.groupBy(requests, (request) => request.receiver)) {
+        const source = ThreadId.make(receiver);
+        const answering = yield* find(receiver);
+        if (answering === null) {
+          for (const request of entries) obsolete.add(request.messageId);
+          continue;
+        }
+        const parent = subSessionParentOf(answering);
+        const messages = yield* projections.getMessagesById(
+          source,
+          entries.map((request) => MessageId.make(request.messageId)),
+        );
+        const testedRuns = new Map<string, boolean>();
+        for (const request of entries) {
+          const sender = yield* find(request.sender);
+          if (sender === null || sender.deletedAt !== null) {
+            obsolete.add(request.messageId);
+            continue;
+          }
+          const message = messages.get(MessageId.make(request.messageId));
+          const requester = ThreadId.make(request.sender);
+          if (message === undefined) {
+            // The request can be between the preference write and intake.
+            const operation = request.messageId.split(":")[3];
+            if (
+              receipts !== undefined &&
+              operation === "thread-send" &&
+              request.messageId.startsWith("message:mcp:")
+            ) {
+              const receipt = yield* receipts.getByCommandId(
+                CommandId.make(`command:${request.messageId.slice("message:".length)}`),
+              );
+              if (Option.isSome(receipt) && receipt.value.status === "rejected") {
+                obsolete.add(request.messageId);
+              }
+            }
+            continue;
+          }
+          if (!request.reply && requester !== parent) {
+            // A thread can detach, but it cannot gain a new parent through a tag edit.
+            obsolete.add(request.messageId);
+            continue;
+          }
+          const runId = message.runId;
+          if (runId === null) continue;
+          const key = [source, runId, requester].map(encodeURIComponent).join(":");
+          if (!testedRuns.has(key)) {
+            const read = yield* replyCardWasRead(
+              projections,
+              source,
+              requester,
+              [key, `${source}:${runId}`, `${source}:${runId}:${requester}`],
+              receipts,
+            );
+            testedRuns.set(key, read);
+          }
+          if (testedRuns.get(key) === true) obsolete.add(request.messageId);
+        }
+      }
+      return obsolete;
+    }),
+  ).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("compacting reply preferences failed", { cause }),
+    ),
+  );
+
   const handle: ChildResultReactor["Service"]["handle"] = Effect.fn("ChildResultReactor.handle")(
     function* (event) {
-      const replies = yield* stageEvent(event);
+      const replies = yield* stageEvent(event).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("saving a child result retry failed", { cause }).pipe(Effect.as([])),
+        ),
+      );
       yield* Effect.forEach(replies, (reply) => offerDelivery(reply), { discard: true });
     },
   );
@@ -679,7 +834,10 @@ const make = Effect.gen(function* () {
           afterSequence ??= yield* eventSink.latestSequence();
           yield* eventSink.stream({ afterSequence, eventType }).pipe(
             Stream.runForEach(({ event, sequence }) =>
-              resumeDeliveries(event.threadId).pipe(
+              Effect.sync(() => {
+                if (eventType === "thread.deleted") readBeforeAdmission.clear();
+              }).pipe(
+                Effect.andThen(resumeDeliveries(event.threadId)),
                 Effect.andThen(
                   Effect.sync(() => {
                     afterSequence = sequence;
@@ -690,8 +848,18 @@ const make = Effect.gen(function* () {
           );
         });
       };
-      yield* forkParked(resumeDeliveries(undefined).pipe(Effect.repeat(retrySchedule)));
-      yield* forkParked(pruneSettled().pipe(Effect.repeat(Schedule.spaced("5 minutes"))));
+      yield* forkParked(
+        Effect.all([resumeDiscovery(), resumeDeliveries(undefined)], {
+          concurrency: 2,
+          discard: true,
+        }).pipe(Effect.repeat(retrySchedule)),
+      );
+      yield* forkParked(
+        pruneSettled().pipe(
+          Effect.andThen(compactPreferences),
+          Effect.repeat(Schedule.spaced("5 minutes")),
+        ),
+      );
       yield* forkParked(
         Stream.fromQueue(ready).pipe(
           Stream.mapEffect((reply) => offerDelivery(reply), { concurrency: WORKERS }),
@@ -715,9 +883,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const acknowledge: ChildResultReactor["Service"]["acknowledge"] = (requester, source, page) =>
-    acknowledgePage?.(engineAccess, requester, source, page) ?? Effect.void;
-  return { start, handle, acknowledge } satisfies ChildResultReactor["Service"];
+  return { start, handle } satisfies ChildResultReactor["Service"];
 });
 
 export const layer = Layer.effect(ChildResultReactor, make);

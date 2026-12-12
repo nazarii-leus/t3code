@@ -5,6 +5,7 @@ import {
   ChatAttachmentId,
   CommandId,
   ContextTransferId,
+  EventId,
   EnvironmentId,
   GitCommandError,
   isLiveSubagentShell,
@@ -26,6 +27,8 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  threadParentTag,
+  TurnItemId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -41,6 +44,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -55,6 +59,8 @@ import { recordReplyRequest } from "../orchestration-v2/ReplyRequests.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { makeReplyDeliveries, replyMessageId } from "../orchestration-v2/ReplyDeliveries.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -4827,6 +4833,181 @@ describe("OrchestratorMcpService thread stop", () => {
       ),
     );
   };
+
+  it.effect("reading a child's final answer over MCP withdraws the parent's queued card", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-read-reply");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const parent = ThreadId.make("requester");
+        const child = ThreadId.make("child");
+        for (const id of [parent, child]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${id}`),
+            threadId: id,
+            projectId: ProjectId.make("project:mcp-read-reply"),
+            title: id,
+            ...(id === child ? { tags: [threadParentTag(parent)] } : {}),
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`start:${id}`),
+            threadId: id,
+            messageId: MessageId.make(`start:${id}`),
+            text: "Work on the request.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            ...(id === child ? { senderThreadId: parent } : {}),
+            createdBy: id === child ? "agent" : "user",
+            creationSource: id === child ? "mcp" : "web",
+          });
+        }
+        const running = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.threadId === parent &&
+              event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* worker.drain();
+        yield* Fiber.join(running);
+
+        const { runs } = yield* orchestrator.getThreadProjection(child);
+        const run = runs[0]!;
+        const now = yield* DateTime.now;
+        const finalAnswer = "The investigation is complete.";
+        const answerId = MessageId.make("child:answer");
+        yield* sink.write({
+          commandId: CommandId.make("child:completed"),
+          events: [
+            {
+              id: EventId.make("child:answer"),
+              type: "message.updated",
+              threadId: child,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: answerId,
+                threadId: child,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                role: "assistant",
+                text: finalAnswer,
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make("child:answer-item"),
+              type: "turn-item.updated",
+              threadId: child,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("child:answer-item"),
+                threadId: child,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: run.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "assistant_message",
+                messageId: answerId,
+                text: finalAnswer,
+                streaming: false,
+              },
+            },
+            {
+              id: EventId.make("child:completed"),
+              type: "run.updated",
+              threadId: child,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+        });
+
+        const key = [child, run.id, parent].map(encodeURIComponent).join(":");
+        const cardId = replyMessageId(key);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:child-result:${key}`),
+          threadId: parent,
+          messageId: cardId,
+          text: finalAnswer,
+          notification: {
+            source: { kind: "subagent", childThreadId: child },
+            outcome: "completed",
+            summary: "Child result",
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        const deliveries = makeReplyDeliveries(fs, path, stateDir);
+        const reply = { source: child, runId: run.id, requester: parent };
+        yield* deliveries.settle(reply, { state: "admitted", key, hasReceipt: true });
+        const cardStatus = () =>
+          orchestrator
+            .getThreadProjection(parent)
+            .pipe(
+              Effect.map(
+                ({ runs }) => runs.find((candidate) => candidate.userMessageId === cardId)?.status,
+              ),
+            );
+        expect(yield* cardStatus()).toBe("queued");
+        const page = yield* service.readThread(
+          {
+            ...client,
+            client: undefined,
+            requestNamespace: `provider:${parent}`,
+            thread: {
+              threadId: parent,
+              providerSessionId: `session:${parent}`,
+              providerInstanceId: instanceId,
+            },
+          },
+          { threadId: child, limit: 10 },
+        );
+        expect(page.items).toContainEqual(
+          expect.objectContaining({ messageId: answerId, text: finalAnswer }),
+        );
+        expect(yield* cardStatus()).toBe("cancelled");
+        expect(yield* deliveries.settled(reply)).toMatchObject({ state: "read" });
+      }).pipe(Effect.provide(layerLiveAdapter(cwd)));
+    }),
+  );
 
   it.effect("holds a three-thread message cycle and starts a new chain with a user turn", () =>
     Effect.gen(function* () {

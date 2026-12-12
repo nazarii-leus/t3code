@@ -93,6 +93,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -1523,6 +1524,7 @@ function timelineItemsWithinBudget(
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
+  const threadSends = yield* KeyedLock.make<MessageId>();
   const acknowledgeReply = yield* makeReplyAcknowledger;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -4216,94 +4218,114 @@ const make = Effect.gen(function* () {
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       } satisfies OrchestratorMcpThreadReadResult;
     }),
-    sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
-      yield* assertLiveCallerForOtherThread(scope, parent, target);
-      yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+    sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(
+      function* (scope, input) {
+        const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+        yield* assertLiveCallerForOtherThread(scope, parent, target);
+        yield* assertTargetWithinLimits(limits, target.thread, scope.client);
 
-      const mode = input.mode ?? "auto";
-      const refusal = agentCommandRefusal(input.message);
-      if (refusal !== undefined) return yield* failure("invalid_request", refusal);
-      if (
-        parent !== undefined &&
-        (mode === "restart" || input.freshContext === true) &&
-        threadDrawnParentOf(parent.thread) === target.thread.id
-      ) {
-        return yield* failure("invalid_request", childRestartRefusal);
-      }
-      const key = yield* requestKey(input.clientRequestId);
-      const messageId = stableOperationMessageId({
-        scope,
-        requestKey: key,
-        operation: "thread-send",
-      });
-      const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
-      const senderRunId =
-        parent === undefined ? undefined : ThreadManagementService.latestActiveRun(parent)?.id;
-      // Kept before the send: the answer can come before this call returns.
-      if (
-        parent !== undefined &&
-        parent.thread.id !== target.thread.id &&
-        !(yield* threadManagement.hasReceipt(commandId)) &&
-        !(yield* recordReplyRequest({
-          messageId,
-          receiver: target.thread.id,
-          sender: parent.thread.id,
-          ...(senderRunId === undefined ? {} : { senderRunId }),
-          reply: input.reply ?? subSessionParentOf(target.thread) === parent.thread.id,
-        }))
-      ) {
-        return yield* failure(
-          "orchestration_error",
-          "T3 Code could not keep the reply setting, so nothing was sent. Send again, or without reply.",
-        );
-      }
-      const result = yield* threadManagement
-        .sendToThread({
-          projectId: target.thread.projectId,
-          commandId,
+        const mode = input.mode ?? "auto";
+        const refusal = agentCommandRefusal(input.message);
+        if (refusal !== undefined) return yield* failure("invalid_request", refusal);
+        if (
+          parent !== undefined &&
+          (mode === "restart" || input.freshContext === true) &&
+          threadDrawnParentOf(parent.thread) === target.thread.id
+        ) {
+          return yield* failure("invalid_request", childRestartRefusal);
+        }
+        const key = yield* requestKey(input.clientRequestId);
+        const messageId = stableOperationMessageId({
+          scope,
+          requestKey: key,
+          operation: "thread-send",
+        });
+        const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
+        const senderRunId =
+          parent === undefined ? undefined : ThreadManagementService.latestActiveRun(parent)?.id;
+        const defaultReply =
+          parent !== undefined && subSessionParentOf(target.thread) === parent.thread.id;
+        // Kept before the send: the answer can come before this call returns.
+        if (
+          parent !== undefined &&
+          parent.thread.id !== target.thread.id &&
+          (input.reply === true || defaultReply) &&
+          !(yield* threadManagement.hasReceipt(commandId)) &&
+          !(yield* recordReplyRequest({
+            messageId,
+            receiver: target.thread.id,
+            sender: parent.thread.id,
+            ...(senderRunId === undefined ? {} : { senderRunId }),
+            reply: input.reply ?? defaultReply,
+          }))
+        ) {
+          return yield* failure(
+            "orchestration_error",
+            "T3 Code could not keep the reply setting, so nothing was sent. Send again, or without reply.",
+          );
+        }
+        const result = yield* threadManagement
+          .sendToThread({
+            projectId: target.thread.projectId,
+            commandId,
+            threadId: input.threadId,
+            ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
+            // A linked environment's agent has no thread here; the link names it.
+            ...(parent === undefined && scope.client?.senderThread !== undefined
+              ? { linkedSender: scope.client.senderThread }
+              : {}),
+            ...(scope.client?.senderAgentHop === undefined
+              ? {}
+              : { agentHop: scope.client.senderAgentHop }),
+            messageId,
+            text: input.message,
+            attachments: [],
+            mode,
+            ...(input.freshContext ? { freshContext: true } : {}),
+            ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
+            createdBy: "agent",
+            creationSource: "mcp",
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              isThreadManagementError(error)
+                ? threadManagementFailure(error)
+                : failure(
+                    "orchestration_error",
+                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  ),
+            ),
+          );
+        return {
           threadId: input.threadId,
-          ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
-          // A linked environment's agent has no thread here; the link names it.
-          ...(parent === undefined && scope.client?.senderThread !== undefined
-            ? { linkedSender: scope.client.senderThread }
-            : {}),
-          ...(scope.client?.senderAgentHop === undefined
-            ? {}
-            : { agentHop: scope.client.senderAgentHop }),
+          link: threadLinkFor(scope, input.threadId, target.thread.title),
           messageId,
-          text: input.message,
-          attachments: [],
-          mode,
-          ...(input.freshContext ? { freshContext: true } : {}),
-          ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
-          createdBy: "agent",
-          creationSource: "mcp",
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : failure(
-                  "orchestration_error",
-                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                ),
-          ),
-        );
-      return {
-        threadId: input.threadId,
-        link: threadLinkFor(scope, input.threadId, target.thread.title),
-        messageId,
-        runId: result.run.id,
-        ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
-        status: result.run.status,
-        delivery: result.delivery,
-        ...(result.run.status === "queued" && result.run.queueHeld === true
-          ? { held: { reason: result.run.queueHoldReason ?? "held" } }
-          : {}),
-        ...((yield* receiverWaitsForUser(target.thread.id)) ? { receiverWaitsForUser: true } : {}),
-      } satisfies OrchestratorMcpThreadSendResult;
-    }),
+          runId: result.run.id,
+          ...(result.run.delegatedTaskId === undefined
+            ? {}
+            : { taskId: result.run.delegatedTaskId }),
+          status: result.run.status,
+          delivery: result.delivery,
+          ...(result.run.status === "queued" && result.run.queueHeld === true
+            ? { held: { reason: result.run.queueHoldReason ?? "held" } }
+            : {}),
+          ...((yield* receiverWaitsForUser(target.thread.id))
+            ? { receiverWaitsForUser: true }
+            : {}),
+        } satisfies OrchestratorMcpThreadSendResult;
+      },
+      (effect, scope, input) =>
+        scope.thread === undefined || input.clientRequestId === undefined
+          ? effect
+          : threadSends.withLock(
+              stableOperationMessageId({
+                scope,
+                requestKey: input.clientRequestId,
+                operation: "thread-send",
+              }),
+              effect,
+            ),
+    ),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
       const result = yield* threadManagement

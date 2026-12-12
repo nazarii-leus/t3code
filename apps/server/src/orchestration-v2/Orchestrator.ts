@@ -2014,6 +2014,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Option.isSome(serverConfig)
       ? makeReplyDeliveries(fileSystem, path, serverConfig.value.stateDir)
       : null,
+    commandReceipts,
   );
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;

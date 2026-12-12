@@ -2,10 +2,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { RunId, subSessionParentOf } from "@t3tools/contracts";
+
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 
 import * as ServerConfig from "../config.ts";
 
@@ -24,6 +27,14 @@ const encodeLine = Schema.encodeEffect(ReplyRequestLine);
 const decodeLine = Schema.decodeUnknownOption(ReplyRequestLine);
 
 const FILE = "reply-requests.jsonl";
+const COMPACT_AT_BYTES = 512 * 1024;
+const absentFile = <A>(effect: Effect.Effect<A, PlatformError>) =>
+  effect.pipe(
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(error),
+    }),
+  );
 const writing = Semaphore.makeUnsafe(1);
 const writers = new WeakMap<FileSystem.FileSystem, Map<string, Set<string>>>();
 
@@ -88,13 +99,13 @@ export const makeReplyRequestReader = (
   const file = path.join(stateDir, FILE);
   let cached: { readonly key: string; readonly requests: ReplyRequests } | null = null;
   return Effect.gen(function* () {
-    const info = yield* fs.stat(file).pipe(Effect.option);
-    if (Option.isNone(info)) return NONE;
-    const modified = Option.match(info.value.mtime, {
+    const info = yield* absentFile(fs.stat(file));
+    if (info === undefined) return NONE;
+    const modified = Option.match(info.mtime, {
       onNone: () => 0,
       onSome: (at) => at.getTime(),
     });
-    const key = `${modified}:${info.value.size}`;
+    const key = `${modified}:${info.size}:${Option.getOrUndefined(info.ino)}`;
     if (cached?.key === key) return cached.requests;
     const byMessage = new Map<string, ReplyRequest>();
     // A line cut short by a crash, or an empty one, is skipped.
@@ -116,8 +127,43 @@ export const makeReplyRequestReader = (
     }
     cached = { key, requests: { byMessage, sendersByReceiver } };
     return cached.requests;
-  }).pipe(Effect.orElseSucceed(() => NONE));
+  });
 };
+
+export const compactReplyRequests = Effect.fn("ReplyRequests.compact")(function* <E>(
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  stateDir: string,
+  obsolete: (requests: Iterable<ReplyRequest>) => Effect.Effect<ReadonlySet<string>, E>,
+) {
+  const file = path.join(stateDir, FILE);
+  const info = yield* absentFile(fs.stat(file));
+  if (info === undefined || info.size < COMPACT_AT_BYTES) return;
+  const read = makeReplyRequestReader(fs, path, stateDir);
+  const snapshot = yield* read;
+  const remove = yield* obsolete(snapshot.byMessage.values());
+  if (remove.size === 0) return;
+  // Projection reads run outside the writer lock. Merge sends recorded while they ran.
+  yield* Effect.gen(function* () {
+    const current = yield* read;
+    const keep = [...current.byMessage.values()].filter((request) => {
+      if (!remove.has(request.messageId)) return true;
+      const previous = snapshot.byMessage.get(request.messageId);
+      return (
+        previous?.sender !== request.sender ||
+        previous.receiver !== request.receiver ||
+        previous.reply !== request.reply ||
+        previous.senderRunId !== request.senderRunId
+      );
+    });
+    const lines = yield* Effect.forEach(keep, (request) => encodeLine(request));
+    yield* writeFileStringAtomically({ filePath: file, contents: lines.join("\n") + "\n" }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+    writers.get(fs)?.delete(file);
+  }).pipe(writing.withPermit);
+});
 
 /**
  * Whether the answer to a message from another thread goes back to its sender, by the reactor's rule:

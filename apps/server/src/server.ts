@@ -811,7 +811,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(
     Layer.provide(ChildResultReactor.layer),
     // The runtime's own sink, memoized, so this hears its live events.
-    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStoreV2.layer,
+        RuntimeLayer.layerEventSink,
+        RuntimeLayer.layerCommandReceiptStoreProvided,
+      ),
+    ),
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {

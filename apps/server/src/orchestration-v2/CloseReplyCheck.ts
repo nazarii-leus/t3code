@@ -6,6 +6,9 @@ import {
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+
+import type { CommandReceiptStoreV2Shape } from "./CommandReceiptStore.ts";
 
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import {
@@ -13,18 +16,56 @@ import {
   type ReplyDelivery,
   replyContinuationOf,
   replyMessageId,
+  replyReadCommandId,
 } from "./ReplyDeliveries.ts";
 import type { ReplyRequest, ReplyRequests } from "./ReplyRequests.ts";
 
+export const replyCardWasRead = Effect.fnUntraced(function* (
+  projections: Pick<ProjectionStoreV2Shape, "getMessagesById" | "getThreadRecords">,
+  source: ThreadId,
+  requester: ThreadId,
+  keys: ReadonlyArray<string>,
+  receipts?: Pick<CommandReceiptStoreV2Shape, "getByCommandId">,
+) {
+  const cards = yield* projections.getMessagesById(requester, keys.map(replyMessageId));
+  const runIds = new Set<RunId>();
+  for (const key of keys) {
+    const card = cards.get(replyMessageId(key));
+    if (
+      card?.runId == null ||
+      card.notification?.source.kind !== "subagent" ||
+      card.notification.source.childThreadId !== source
+    )
+      continue;
+    runIds.add(card.runId);
+    if (receipts !== undefined) {
+      const receipt = yield* receipts.getByCommandId(replyReadCommandId(key));
+      if (
+        Option.isSome(receipt) &&
+        receipt.value.status === "accepted" &&
+        receipt.value.threadId === requester
+      )
+        return true;
+    }
+  }
+  if (runIds.size === 0) return false;
+  const { runs } = yield* projections.getThreadRecords(requester, ["runs"], {
+    runIds: [...runIds],
+  });
+  // Admission can leave a card queued, or its run can be cancelled before it starts.
+  return runs.some((run) => run.startedAt !== null);
+});
+
 type ReplyPreferences = Pick<ReplyRequests, "byMessage">;
 
-export const makeCloseReplyCheck = (
+export const makeCloseReplyCheck = <E>(
   projections: Pick<ProjectionStoreV2Shape, "findThread" | "getMessagesById" | "getThreadRecords">,
-  read: Effect.Effect<ReplyPreferences>,
+  read: Effect.Effect<ReplyPreferences, E>,
   deliveries: Pick<
     ReturnType<typeof makeReplyDeliveries>,
     "pendingNames" | "pending" | "settled"
   > | null,
+  receipts?: Pick<CommandReceiptStoreV2Shape, "getByCommandId">,
 ) => {
   const indexes = new WeakMap<ReplyPreferences, ReadonlyMap<string, ReplyRequest[]>>();
   const requestsByThread = (requests: ReplyPreferences) => {
@@ -43,29 +84,8 @@ export const makeCloseReplyCheck = (
     return byThread;
   };
 
-  const cardWasRead = Effect.fnUntraced(function* (
-    source: ThreadId,
-    requester: ThreadId,
-    keys: ReadonlyArray<string>,
-  ) {
-    const cards = yield* projections.getMessagesById(requester, keys.map(replyMessageId));
-    const runIds = new Set<RunId>();
-    for (const card of cards.values()) {
-      if (
-        card.runId !== null &&
-        card.notification?.source.kind === "subagent" &&
-        card.notification.source.childThreadId === source
-      ) {
-        runIds.add(card.runId);
-      }
-    }
-    if (runIds.size === 0) return false;
-    const { runs } = yield* projections.getThreadRecords(requester, ["runs"], {
-      runIds: [...runIds],
-    });
-    // Admission can leave a card queued, or its run can be cancelled before it starts.
-    return runs.some((run) => run.startedAt !== null);
-  });
+  const cardWasRead = (source: ThreadId, requester: ThreadId, keys: ReadonlyArray<string>) =>
+    replyCardWasRead(projections, source, requester, keys, receipts);
 
   const replyWasRead = Effect.fnUntraced(function* (
     source: ThreadId,
