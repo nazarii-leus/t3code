@@ -61,7 +61,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "move_project",
     ]).annotate({
       description:
-        "`close_children` archives the thread's finished direct child threads, hides its finished task entries, and says why any child was skipped. `archive` is refused while the thread has work left; it also archives the local threads of its finished delegated tasks and provider subagents, and its side chats with no work left. `unarchive` restores only the threads still archived by that action. `move` also moves the threads listed under it; `unfile` takes it out of its folder. `detach` makes a child session or fork an ordinary thread.",
+        "`close_children` archives the thread's finished direct child threads (nothing running, queued or waiting, no unread result or owed reply), hides its finished task entries, and says why any child was skipped. `archive` is refused while the thread has work left; it also archives the local threads of its finished delegated tasks and provider subagents, and its side chats with no work left. `unarchive` restores only the threads still archived by that action. `move` also moves the threads listed under it; `unfile` takes it out of its folder. `detach` makes a child session or fork an ordinary thread.",
     }),
     snoozedUntil: Schema.optional(IsoDateTime),
     folder: Schema.optional(Schema.String).annotate({

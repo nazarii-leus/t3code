@@ -140,12 +140,12 @@ it("describes the family tools and which threads archive and unarchive take", ()
   });
   expect(advertisedOptions(launch, ["workspaceStrategy"])).toMatchObject({
     description: expect.stringContaining(
-      "A child session (`parent:'self'`) in your project defaults to your worktree",
+      "A child session (`parent:'self'`) in your project defaults to your worktree while that is still one of the project's worktrees.",
     ),
   });
   expect(advertisedOptions(organize, ["action"])).toMatchObject({
     description: expect.stringMatching(
-      /close_children.*archive.*finished delegated tasks and provider subagents, and its side chats with no work left.*unarchive.*still archived by that action/,
+      /close_children` archives the thread's finished direct child threads \(nothing running, queued or waiting, no unread result or owed reply\).*archive.*finished delegated tasks and provider subagents, and its side chats with no work left.*unarchive.*still archived by that action/,
     ),
   });
 });

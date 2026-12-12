@@ -656,10 +656,28 @@ describe("withMessageSenderNote", () => {
 
   it("tells the receiver whether its answer goes back to the sending thread", () => {
     expect(withMessageSenderNote(thread, "Hi", true)).toBe(
-      '[T3 Code: the agent in T3 thread "t" sent this message, not the user. Answer it in your final response, which T3 Code sends back to that thread.]\n\nHi',
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user. Your final response goes back to that thread.]\n\nHi',
     );
     expect(withMessageSenderNote(thread, "Hi", false)).toContain(
       "Your final response does not go back to that thread; use t3_thread_send only if the message asks for a reply.]",
+    );
+  });
+
+  it("tells a linked sender's receiver when its answer does not go back", () => {
+    const linked = {
+      createdBy: "agent",
+      creationSource: "mcp",
+      linkedSender: {
+        environmentId: EnvironmentId.make("e"),
+        threadId: ThreadId.make("r"),
+        title: "x",
+      },
+    } as const;
+    expect(withMessageSenderNote(linked, "Hi", undefined, false)).toBe(
+      '[T3 Code: the agent in T3 thread "r" on linked environment "e" sent this message, not the user. Your final response does not go back to that thread; use t3_thread_send only if the message asks for a reply.]\n\nHi',
+    );
+    expect(withMessageSenderNote(linked, "Hi", undefined, true)).toBe(
+      '[T3 Code: the agent in your parent thread "r" on linked environment "e" sent this message, not the user.]\n\nHi',
     );
   });
 

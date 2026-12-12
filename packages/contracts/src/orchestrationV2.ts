@@ -782,15 +782,18 @@ export function withMessageSenderNote(
   fromParent?: boolean,
 ): string {
   const agent = message.createdBy === "agent";
+  const notBack =
+    " Your final response does not go back to that thread; use t3_thread_send only if the message asks for a reply.";
   const answer =
     answerGoesBack === true
-      ? " Answer it in your final response, which T3 Code sends back to that thread."
+      ? " Your final response goes back to that thread."
       : answerGoesBack === false
-        ? " Your final response does not go back to that thread; use t3_thread_send only if the message asks for a reply."
+        ? notBack
         : "";
+  // Across a link only a delegated task's coordinator gets an answer back, as the task's result.
   const note =
     agent && message.linkedSender !== undefined
-      ? `[T3 Code: the agent in ${fromParent === true ? "your parent thread" : "T3 thread"} ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
+      ? `[T3 Code: the agent in ${fromParent === true ? "your parent thread" : "T3 thread"} ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.${fromParent === false ? notBack : ""}]`
       : agent && message.senderThreadId !== undefined
         ? `[T3 Code: the agent in ${fromParent === true ? "your parent thread" : "T3 thread"} ${JSON.stringify(message.senderThreadId)} sent this message, not the user.${answer}]`
         : message.scheduledTaskId !== undefined

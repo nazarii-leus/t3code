@@ -481,7 +481,7 @@ export const layer: Layer.Layer<
                     records: message.context?.records ?? [],
                   }),
                   answerGoesBack,
-                  receiver !== null && isMessageFromThreadParent(message, receiver),
+                  receiver === null ? undefined : isMessageFromThreadParent(message, receiver),
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

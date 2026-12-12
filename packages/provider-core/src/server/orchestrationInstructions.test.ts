@@ -16,7 +16,7 @@ describe("T3 thread family instructions", () => {
     ["delegation instead", /"Subagent", "delegate", and "parallel" never mean one/],
     [
       "worktree for code work",
-      /child session that changes code needs its own worktree[^\n]*workspaceStrategy/,
+      /child session that changes code its own worktree[^\n]*workspaceStrategy[^\n]*unless the user or your parent says to share yours/,
     ],
     ["branch handback", /name its branch and your commits in your final answer/],
     ["family inventory", /t3_thread_family[^\n]*children of every kind/],
@@ -32,10 +32,13 @@ describe("T3 thread family instructions", () => {
       "command intake and parent's context",
       /refuses agent messages[^\n]*slash command[^\n]*freshContext/,
     ],
-    ["queue holds", /held queue[^\n]*only the user can release/],
+    [
+      "queue holds",
+      /held queue, tell the user its `reason` and don't resend; only the user can release/,
+    ],
     [
       "lost responses and retries",
-      /response was lost may still have acted[^\n]*retry can repeat the work even with the same request id[^\n]*before you retry/,
+      /response was lost may still have acted, and a retry can repeat the work even with the same request id\. Check with `t3_thread_family` or `t3_thread_read` before you retry\./,
     ],
     [
       "who cannot start child sessions",
