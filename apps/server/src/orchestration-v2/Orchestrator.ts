@@ -7744,6 +7744,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
+    if (
+      input.createdBy === "agent" &&
+      (input.command.type === "message.dispatch" || (yield* AgentQueueActor) !== undefined)
+    ) {
+      yield* refuseChildRestart(input.command, input.senderThreadId);
+    }
+
     const currentAttempt = input.projection.attempts.find(
       (candidate) => candidate.id === targetRun.activeAttemptId,
     );
@@ -8259,6 +8266,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const refuseChildRestart = Effect.fnUntraced(function* (
+    command: Pick<OrchestrationV2Command, "type" | "commandId"> & { readonly threadId: ThreadId },
+    senderThreadId: ThreadId | undefined,
+  ) {
+    if (senderThreadId === undefined) return;
+    const sender = yield* findThread(senderThreadId).pipe(mapDispatchError(command));
+    if (sender !== null && threadDrawnParentOf(sender) === command.threadId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: childRestartRefusal,
+      });
+    }
+  });
+
   const refuseAgentMessage = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) {
@@ -8276,18 +8298,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: refusal,
       });
     }
-    if (
-      command.senderThreadId !== undefined &&
-      (command.freshContext === true || command.dispatchMode.type === "restart_active")
-    ) {
-      const sender = yield* findThread(command.senderThreadId).pipe(mapDispatchError(command));
-      if (sender !== null && threadDrawnParentOf(sender) === command.threadId) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: childRestartRefusal,
-        });
-      }
+    if (command.freshContext === true || command.dispatchMode.type === "restart_active") {
+      yield* refuseChildRestart(command, command.senderThreadId);
     }
   });
 
