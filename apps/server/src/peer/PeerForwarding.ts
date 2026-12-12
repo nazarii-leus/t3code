@@ -54,6 +54,7 @@ export class PeerForwarding extends Context.Service<
       tool: T,
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
+      captureAgentHop?: (hop: number) => void,
     ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
     /** `t3_thread_read` there. */
     readonly readThread: (
@@ -171,6 +172,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
+    captureAgentHop?: (hop: number) => void,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -227,7 +229,7 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    return yield* peers.call({
+    const result = yield* peers.call({
       environmentId,
       tool: toolName,
       arguments: args,
@@ -236,6 +238,8 @@ const make = Effect.gen(function* () {
       ...(agentHop === undefined ? {} : { agentHop }),
       success: success as Schema.Decoder<A>,
     });
+    if (agentHop !== undefined) captureAgentHop?.(agentHop);
+    return result;
   });
 
   const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
@@ -293,11 +297,25 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
+  const call: PeerForwarding["Service"]["call"] = (
+    scope,
+    tool,
+    environmentId,
+    params,
+    captureAgentHop,
+  ) => {
     const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        captureAgentHop,
+      );
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,

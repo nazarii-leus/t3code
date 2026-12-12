@@ -8,7 +8,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
-  taskParentOf,
+  isMessageFromThreadParent,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
@@ -455,9 +455,12 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
-          const receiver = yield* projections
-            .getThreadShell(input.threadId)
-            .pipe(Effect.orElseSucceed(() => null));
+          const receiver =
+            message.senderThreadId === undefined && message.linkedSender === undefined
+              ? null
+              : yield* projections
+                  .getThreadShell(input.threadId)
+                  .pipe(Effect.orElseSucceed(() => null));
           const answerGoesBack = yield* answerBack(message, Effect.succeed(receiver));
           yield* loaded.session.value
             .steerTurn({
@@ -478,9 +481,7 @@ export const layer: Layer.Layer<
                     records: message.context?.records ?? [],
                   }),
                   answerGoesBack,
-                  receiver !== null &&
-                    message.senderThreadId !== undefined &&
-                    taskParentOf(receiver) === message.senderThreadId,
+                  receiver !== null && isMessageFromThreadParent(message, receiver),
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

@@ -111,6 +111,7 @@ export class RemoteDelegation extends Context.Service<
       environmentId: EnvironmentId,
       request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId">,
       sent: OrchestratorMcpThreadSendResult,
+      sentAgentHop?: number,
     ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
     /**
      * Stops the task's thread there, then completes it here as cancelled. A
@@ -367,6 +368,7 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
+      let sentAgentHop: number | undefined;
       const launched = yield* forwarding.call(
         scope,
         ProjectToolkit.tools.t3_thread_launch,
@@ -385,6 +387,9 @@ const make = Effect.gen(function* () {
             threadId: parent.thread.id,
             title: parent.thread.title,
           },
+        },
+        (hop) => {
+          sentAgentHop = hop;
         },
       );
       const link = yield* links.get(target.environmentId).pipe(
@@ -414,6 +419,7 @@ const make = Effect.gen(function* () {
           driver: ProviderDriverKind.make("remote"),
           modelSelection: launched.modelSelection,
           remoteChild,
+          ...(sentAgentHop === undefined ? {} : { sentAgentHop }),
           completionWake: input.mode === "wait" ? "settled_only" : "always",
         })
         .pipe(
@@ -466,7 +472,7 @@ const make = Effect.gen(function* () {
   );
 
   const followUp: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.followUp")(
-    function* (scope, environmentId, request, sent) {
+    function* (scope, environmentId, request, sent, sentAgentHop) {
       // A steer joins a run that is already some task's, or no one's.
       if (scope.thread === undefined || (sent.delivery !== "started" && sent.delivery !== "queued"))
         return sent;
@@ -508,6 +514,7 @@ const make = Effect.gen(function* () {
             label: finished.remoteChild.label,
             runId: sent.runId,
           },
+          ...(sentAgentHop === undefined ? {} : { sentAgentHop }),
           completionWake: "always",
           ...(sent.delivery === "queued" ? { queued: true } : {}),
         })

@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
+  EnvironmentId,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -395,9 +396,9 @@ it.effect(
     }),
 );
 
-it.effect(
-  "steers a running turn with its parent sender and the thread's MCP app model context",
-  () =>
+it.effect.each(["local parent", "linked parent", "different linked sender", "user"] as const)(
+  "steers a running turn from a %s with the thread's MCP app model context",
+  (sender) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:steer-app-context");
@@ -418,6 +419,12 @@ it.effect(
         attemptId,
       });
       const steered: Array<ProviderAdapter.ProviderAdapterV2SteerInput> = [];
+      const parent = {
+        environmentId: EnvironmentId.make("linked"),
+        threadId: ThreadId.make("thread:steer-sender"),
+        title: "Coordinator",
+      };
+      let shellReads = 0;
       const runtime = {
         instanceId: providerInstanceId,
         driver,
@@ -438,9 +445,13 @@ it.effect(
                     id: MessageId.make("message:steer-app-context"),
                     text: "What did the app report?",
                     attachments: [],
-                    createdBy: "agent",
-                    creationSource: "mcp",
-                    senderThreadId: ThreadId.make("thread:steer-sender"),
+                    createdBy: sender === "user" ? "user" : "agent",
+                    creationSource: sender === "user" ? "web" : "mcp",
+                    ...(sender === "local parent" ? { senderThreadId: parent.threadId } : {}),
+                    ...(sender === "linked parent" ? { linkedSender: parent } : {}),
+                    ...(sender === "different linked sender"
+                      ? { linkedSender: { ...parent, environmentId: EnvironmentId.make("other") } }
+                      : {}),
                   } as unknown as NonNullable<
                     ProjectionStore.ProjectionProviderControlContext["message"]
                   >,
@@ -451,12 +462,16 @@ it.effect(
                   } as OrchestrationV2Run,
                 }),
               () =>
-                Effect.succeed({
-                  ...projection.thread,
-                  tags: ["parent:thread:steer-sender"],
-                } as unknown as Effect.Success<
-                  ReturnType<ProjectionStore.ProjectionStoreV2["Service"]["getThreadShell"]>
-                >),
+                Effect.sync(() => {
+                  shellReads++;
+                  return {
+                    ...projection.thread,
+                    tags: ["parent:thread:steer-sender"],
+                    delegatedFrom: parent,
+                  } as unknown as Effect.Success<
+                    ReturnType<ProjectionStore.ProjectionStoreV2["Service"]["getThreadShell"]>
+                  >;
+                }),
             ),
             layerSessions(sessionId, runtime),
             Layer.mock(EventSink.EventSinkV2)({}),
@@ -488,10 +503,23 @@ it.effect(
       }).pipe(Effect.provide(layerControl));
 
       assert.equal(steered.length, 1);
+      const note = {
+        "local parent": 'the agent in your parent thread "thread:steer-sender"',
+        "linked parent":
+          'the agent in your parent thread "thread:steer-sender" on linked environment "linked"',
+        "different linked sender":
+          'the agent in T3 thread "thread:steer-sender" on linked environment "other"',
+        user: null,
+      }[sender];
       assert.equal(
         steered[0]!.message.text,
-        '[T3 Code: the agent in your parent thread "thread:steer-sender" sent this message, not the user.]\n\nWhat did the app report?',
+        note === null
+          ? "What did the app report?"
+          : `[T3 Code: ${note} sent this message, not the user.]
+
+What did the app report?`,
       );
+      assert.equal(shellReads, sender === "user" ? 0 : 1);
       assert.deepEqual("appContext" in steered[0]! ? steered[0].appContext : undefined, [
         {
           key: "mcp_app_turn-item_call-1",

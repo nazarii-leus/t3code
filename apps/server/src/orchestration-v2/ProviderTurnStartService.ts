@@ -8,7 +8,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
-  taskParentOf,
+  isMessageFromThreadParent,
   withMessageSenderNote,
   type CheckpointId,
   type MessageId,
@@ -1505,8 +1505,7 @@ export const layer: Layer.Layer<
           records: providerMessage.context?.records ?? [],
         }),
         yield* answerBack(providerMessage, Effect.succeed(projection.thread)),
-        providerMessage.senderThreadId !== undefined &&
-          taskParentOf(projection.thread) === providerMessage.senderThreadId,
+        isMessageFromThreadParent(providerMessage, projection.thread),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =

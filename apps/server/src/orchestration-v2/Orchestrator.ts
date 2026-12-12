@@ -12282,6 +12282,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: null,
         childThreadId: null,
         remoteChild: command.remoteChild,
+        ...(command.sentAgentHop === undefined ? {} : { resultAgentHop: command.sentAgentHop + 1 }),
         nativeTaskRef: null,
         prompt: command.task,
         title: command.title ?? null,

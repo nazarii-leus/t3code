@@ -53,6 +53,7 @@ import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
+import { taskParentOf } from "./threadFolders.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -744,6 +745,23 @@ const LEADING_COMMAND =
 
 export const isLeadingMessageCommand = (text: string): boolean => LEADING_COMMAND.test(text);
 
+export function isMessageFromThreadParent(
+  message: {
+    readonly senderThreadId?: ThreadId | undefined;
+    readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+  },
+  receiver: Pick<OrchestrationV2AppThread, "lineage" | "tags" | "delegatedFrom">,
+): boolean {
+  const linked = message.linkedSender;
+  if (linked !== undefined) {
+    return (
+      linked.environmentId === receiver.delegatedFrom?.environmentId &&
+      linked.threadId === receiver.delegatedFrom.threadId
+    );
+  }
+  return message.senderThreadId !== undefined && taskParentOf(receiver) === message.senderThreadId;
+}
+
 /**
  * Who sent a message, in a line the model reads before its text, or the text unchanged when a
  * person typed it. Providers parse slash commands and skill mentions such as `$deploy` from the
@@ -772,7 +790,7 @@ export function withMessageSenderNote(
         : "";
   const note =
     agent && message.linkedSender !== undefined
-      ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
+      ? `[T3 Code: the agent in ${fromParent === true ? "your parent thread" : "T3 thread"} ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
       : agent && message.senderThreadId !== undefined
         ? `[T3 Code: the agent in ${fromParent === true ? "your parent thread" : "T3 thread"} ${JSON.stringify(message.senderThreadId)} sent this message, not the user.${answer}]`
         : message.scheduledTaskId !== undefined
@@ -4471,6 +4489,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     driver: ProviderDriverKind,
     modelSelection: ModelSelection,
     remoteChild: OrchestrationV2RemoteTaskChild,
+    /** The hop forwarded with the message that started this task there. */
+    sentAgentHop: Schema.optional(NonNegativeInt),
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     /** Its run there is queued: the task is pending until `delegated_task.remote.start`. */
     queued: Schema.optional(Schema.Boolean),

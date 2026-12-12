@@ -161,6 +161,7 @@ interface BoxThread {
   readonly queuedStarted: Deferred.Deferred<void>;
   /** Runs as the launch there is answered, before the laptop hears back. */
   readonly afterLaunch: Ref.Ref<Effect.Effect<void>>;
+  readonly afterSend: Ref.Ref<Effect.Effect<void>>;
   /** Once set, the box's thread calls go to this real orchestration. */
   readonly real: Ref.Ref<ThreadManagement.ThreadManagementService["Service"] | null>;
 }
@@ -207,6 +208,7 @@ const makeBoxThread = Effect.gen(function* () {
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
     queuedStarted: yield* Deferred.make<void>(),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
+    afterSend: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     real: yield* Ref.make<ThreadManagement.ThreadManagementService["Service"] | null>(null),
   } satisfies BoxThread;
 });
@@ -582,6 +584,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
+        Effect.andThen(Effect.flatten(Ref.get(thread.afterSend))),
         Effect.as(
           (input.mode === "queue"
             ? { run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
@@ -786,17 +789,21 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  agentLoopLimit?: number,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
     const layerDatabase = Layer.succeedContext(database);
+    const settings = ServerSettings.layerTest(
+      agentLoopLimit === undefined ? {} : { agentLoopLimit },
+    );
     const layerOrchestrator = Layer.mergeAll(
       layerDatabase,
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
       ProviderReplayHarness.layerWithRegistry(
         { name: "remote-delegation-laptop" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+        { databaseLayer: layerDatabase, runEffectWorker: false, serverSettings: settings },
       ),
     ).pipe(
       Layer.provide(
@@ -808,7 +815,7 @@ const makeLaptop = (
     );
     const layerThreads = ThreadManagement.layer.pipe(
       Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      Layer.provideMerge(Layer.merge(layerOrchestrator, settings)),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -2397,6 +2404,130 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
       expect(Option.isSome(offered)).toBe(true);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "holds a linked follow-up cycle at the limit even when the coordinator's run changes during a send",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers, undefined, Effect.void, 6);
+        yield* a.remote.start();
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const delegated = yield* delegateToBox(a);
+        yield* Ref.set(thread.reply, "Initial result.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+
+        const projection = () => a.orchestrator.getThreadProjection(parentThreadId);
+        const dispatchCard = Effect.fnUntraced(function* (taskId: NodeId) {
+          const task = yield* taskResult(a, taskId);
+          const parent = (yield* projection()).runs.find((run) => run.id === task?.runId);
+          const delivery = parent?.delegatedCompletion?.delivery;
+          expect(delivery?.taskIds).toContain(taskId);
+          yield* a.orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`card:${taskId}`),
+            threadId: parentThreadId,
+            messageId: delivery!.messageId,
+            text: "Result from the linked task",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: parent!.id,
+              generation: delivery!.generation,
+              taskIds: delivery!.taskIds,
+            },
+          });
+          const after = yield* projection();
+          return {
+            message: after.messages.find((message) => message.id === delivery!.messageId)!,
+            run: after.runs.find((run) => run.userMessageId === delivery!.messageId)!,
+          };
+        });
+        const start = Effect.fnUntraced(function* (next: OrchestrationV2Run) {
+          const runs = (yield* projection()).runs;
+          const active = runs.find((run) => run.status === "running")!;
+          const root = runs.find((run) => run.id === parentRunId)!;
+          const now = yield* DateTime.now;
+          yield* a.sink.write({
+            commandId: CommandId.make(`start:${next.id}`),
+            events: [
+              {
+                id: EventId.make(`end:${active.id}`),
+                type: "run.updated",
+                threadId: parentThreadId,
+                runId: active.id,
+                occurredAt: now,
+                payload: { ...active, status: "completed", completedAt: now },
+              },
+              {
+                id: EventId.make(`start:${next.id}`),
+                type: "run.updated",
+                threadId: parentThreadId,
+                runId: next.id,
+                occurredAt: now,
+                payload: {
+                  ...next,
+                  status: "running",
+                  startedAt: now,
+                  rootNodeId: root.rootNodeId,
+                  providerThreadId: root.providerThreadId,
+                },
+              },
+            ],
+          });
+        });
+
+        let card = yield* dispatchCard(delegated.taskId);
+        expect(card.message.agentHop).toBe(2);
+        for (const expected of [4, 6]) {
+          yield* start(card.run);
+          const messageId = MessageId.make(`unrelated:${expected}`);
+          yield* a.orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`send:${messageId}`),
+            threadId: parentThreadId,
+            messageId,
+            text: "An unrelated user turn",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const unrelated = (yield* projection()).runs.find(
+            (run) => run.userMessageId === messageId,
+          )!;
+          yield* Ref.set(thread.afterSend, start(unrelated).pipe(Effect.orDie));
+          const sent = yield* a.call("t3_thread_send", {
+            environmentId: box.environmentId,
+            threadId: delegated.remoteChild.threadId,
+            message: `Continue the investigation, round ${expected / 2}.`,
+          });
+          expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+          const taskId = (sent.structuredContent as { taskId: NodeId }).taskId;
+          expect(taskId).toBeDefined();
+          yield* Ref.set(thread.laterReply, `Follow-up result ${expected / 2}.`);
+          yield* Deferred.succeed(thread.laterFinished, undefined);
+          card = yield* dispatchCard(taskId);
+          expect(card.message.agentHop).toBe(expected);
+        }
+        expect(card.run).toMatchObject({
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "agent loop limit",
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 /** A finished task there, then one follow-up that starts its run and, unless told not to, one queued behind it. */

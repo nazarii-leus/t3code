@@ -74,6 +74,7 @@ type Forwarded<P, A, E, R> = (
   params: P,
   environmentId: EnvironmentId,
   result: A,
+  sentAgentHop: number | undefined,
 ) => Effect.Effect<A, E, R>;
 let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
@@ -492,11 +493,19 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
-        const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
-          environmentId,
-        });
-        return forwarded === undefined ? result : yield* forwarded(params, target, result);
+        let sentAgentHop: number | undefined;
+        const result = yield* forwarding.value.call(
+          scope,
+          tool,
+          target,
+          { ...params, environmentId },
+          (hop) => {
+            sentAgentHop = hop;
+          },
+        );
+        return forwarded === undefined
+          ? result
+          : yield* forwarded(params, target, result, sentAgentHop);
       });
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
