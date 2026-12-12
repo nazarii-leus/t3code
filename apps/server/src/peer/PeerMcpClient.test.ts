@@ -53,6 +53,7 @@ const layerHere = Layer.mock(ServerEnvironment.ServerEnvironment)({
 const probeThrough = Effect.fn(function* (
   http: HttpClient.HttpClient,
   links: Partial<PeerLinks.PeerLinks["Service"]> = {},
+  tool: string = "probe",
 ) {
   const box = descriptorOf("environment-box", "Box");
   const context = yield* Layer.build(
@@ -87,7 +88,7 @@ const probeThrough = Effect.fn(function* (
   );
   return Context.get(context, PeerMcpClient.PeerMcpClient).call({
     environmentId: box.environmentId,
-    tool: "probe",
+    tool,
     arguments: {},
     limits: { runtimeMode: "approval-required", interactionMode: "plan" },
     success: Result,
@@ -232,6 +233,42 @@ it.effect("guides a model-only launch rejected by an older linked host", () =>
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  {
+    tool: "t3_thread_family",
+    message: 'Tool "t3_thread_family" not found.',
+    hint: "t3_thread_list",
+  },
+  {
+    tool: "t3_thread_launch",
+    message:
+      'Invalid parameters for tool "t3_thread_launch": Missing required property modelSelection.instanceId.',
+    hint: "Retry with `modelSelection.instanceId`",
+  },
+] as const)("keeps the $tool fallback across peer error formatting", ({ tool, message, hint }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      let count = 0;
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const index = count++;
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(index < 2 ? null : JSON.stringify({ error: { code: -32602, message } }), {
+              status: index === 1 ? 202 : 200,
+              headers: { "mcp-session-id": "session" },
+            }),
+          );
+        }),
+      );
+      const call = yield* probeThrough(http, {}, tool);
+      const failure = yield* call.pipe(Effect.flip);
+      expect(failure.code).toBe("invalid_request");
+      expect(failure.message).toContain(hint);
+    }),
+  ),
 );
 
 it.effect("keeps the expiry the peer answers with, so a used link outlives its first 30 days", () =>

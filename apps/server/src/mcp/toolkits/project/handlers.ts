@@ -427,6 +427,9 @@ const launchesThread = McpToolAccess.startsThreads(
         ? undefined
         : yield* ServerSettings.ServerSettingsService.pipe(
             Effect.flatMap((service) => service.getSettings),
+            Effect.tapError((cause) =>
+              Effect.logWarning("mcp.thread-launch.settings-read-failed", { projectId, cause }),
+            ),
             Effect.mapError(unavailable),
           );
       const resolvedProject =

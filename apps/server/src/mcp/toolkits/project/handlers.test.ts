@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   ProjectId,
+  ServerSettingsError,
   ProviderInstanceId,
   ProviderDriverKind,
   type ServerProvider,
@@ -22,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
@@ -1519,6 +1521,42 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
       code: "invalid_request",
       message: expect.stringMatching(/scratch|no project/i),
     });
+  }),
+);
+
+it.effect("a launch settings failure keeps its cause in the server log", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { dependencies, projectId } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+    });
+    const cause = new ServerSettingsError({
+      settingsPath: "/settings.json",
+      operation: "read-file",
+      cause: new Error("fixture-read-failed"),
+    });
+    const logs: Array<unknown> = [];
+    const services = Layer.mergeAll(
+      dependencies,
+      Layer.mock(ServerSettings.ServerSettingsService)({ getSettings: Effect.fail(cause) }),
+      Logger.layer([Logger.make(({ message }) => logs.push(message))]),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(services)),
+      ),
+    );
+    const refused = yield* toolkit
+      .handle("t3_thread_launch", {
+        projectId,
+        title: "Work",
+        modelSelection: { model: "fixture-model" },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(services));
+    expect(launched).toEqual([]);
+    expect(refused.at(-1)?.result).toMatchObject({ code: "orchestration_error" });
+    expect(logs).toContainEqual(["mcp.thread-launch.settings-read-failed", { projectId, cause }]);
   }),
 );
 
