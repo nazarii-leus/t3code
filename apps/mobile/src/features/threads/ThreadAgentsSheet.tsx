@@ -194,7 +194,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const changeFamily = async (task?: { parentThreadId: ThreadId; taskId: NodeId }) => {
     if (changingFamily) return;
     setChangingFamily(true);
-    try {
+    const change = async () => {
       if (task === undefined) {
         const result = await closeChildren({ environmentId, input: { threadId } });
         if (
@@ -210,11 +210,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
         });
         if (result._tag === "Failure") Alert.alert(gt`Could not unhide task.`);
       }
-    } finally {
+    };
+    await change().finally(() => {
       childrenRead.refresh();
       closable.refresh();
       setChangingFamily(false);
-    }
+    });
   };
   const count = closable.data?.count ?? 0;
   const overview = deriveThreadSubagentsOverview({

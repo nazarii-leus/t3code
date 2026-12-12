@@ -63,13 +63,11 @@ export function useCloseFinishedChildren(ref: ScopedThreadRef, refreshChildren: 
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
-    try {
-      await action();
-    } finally {
+    await action().finally(() => {
       count.refresh();
       refreshChildren();
       setBusy(false);
-    }
+    });
   };
   return {
     count: count.data?.count ?? 0,
