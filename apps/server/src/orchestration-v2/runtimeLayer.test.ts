@@ -8917,162 +8917,209 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("keeps a child open while a reply is owed in either direction", () =>
-    Effect.gen(function* () {
-      const fixture = yield* archiveFixture("close-child-replies");
-      const parent = fixture.id("parent");
-      yield* fixture.create(parent);
-      for (const direction of ["incoming", "outgoing"] as const) {
-        const child = fixture.id(direction);
-        const other = fixture.id(`${direction}-peer`);
-        yield* fixture.create(child, [threadParentTag(parent)]);
-        yield* fixture.create(other);
-        const [sender, receiver] = direction === "incoming" ? [other, child] : [child, other];
-        const messageId = MessageId.make(`${receiver}:reply-request`);
-        assert.isTrue(
-          yield* recordReplyRequest({ messageId, receiver, sender, reply: true }).pipe(
-            Effect.provide(layerPlatformTest),
-          ),
+  it.effect.each(["page read", "continued card"] as const)(
+    "keeps a child open while a reply is owed in either direction until a %s",
+    (completion) =>
+      Effect.gen(function* () {
+        const fixture = yield* archiveFixture(
+          `close-child-replies-${completion.replaceAll(" ", "-")}`,
         );
-        yield* fixture.orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`${receiver}:reply-request`),
-          threadId: receiver,
-          messageId,
-          text: "Please reply.",
-          attachments: [],
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: sender,
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-        });
-        if (receiver !== child) yield* fixture.send(child, "first");
-        yield* fixture.completeRun(receiver);
-        if (receiver !== child) yield* fixture.completeRun(child);
-        yield* fixture.orchestrator.dispatch({
-          type: "thread.visit",
-          threadId: child,
-          commandId: CommandId.make(`${child}:visited`),
-          visitedAt: DateTime.formatIso(yield* DateTime.now),
-        });
-      }
-      const result = yield* fixture.orchestrator.closeFinishedChildren(parent);
-      assert.lengthOf(result.children, 2);
-      for (const child of result.children) {
-        assert.equal(child.status, "skipped");
-        assert.match(child.reason ?? "", /reply/);
-      }
-      const incoming = fixture.id("incoming");
-      const requester = fixture.id("incoming-peer");
-      const run = (yield* fixture.projection(incoming)).runs[0]!;
-      const key = [incoming, run.id, requester].map(encodeURIComponent).join(":");
-      const deliveries = yield* Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { stateDir } = yield* ServerConfig.ServerConfig;
-        return makeReplyDeliveries(fs, path, stateDir);
-      }).pipe(Effect.provide(layerPlatformTest));
-      const reply = { source: incoming, runId: run.id, requester };
-      yield* deliveries.stage({
-        ...reply,
-        key,
-        continuationEventRunId: run.id,
-        text: "Here is the result.",
-        summary: "Agent result",
-        outcome: "completed",
-      });
-      const whilePending = yield* fixture.orchestrator.closeFinishedChildren(parent);
-      assert.match(
-        whilePending.children.find((child) => child.threadId === incoming)?.reason ?? "",
-        /reply/,
-      );
-
-      yield* fixture.orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:child-result:${key}`),
-        threadId: requester,
-        messageId: MessageId.make(`message:child-result:${key}`),
-        text: "Here is the result.",
-        attachments: [],
-        notification: {
-          source: { kind: "subagent", childThreadId: incoming },
-          outcome: "completed",
-          summary: "Agent result",
-        },
-        createdBy: "agent",
-        creationSource: "server",
-        dispatchMode: { type: "queue_after_active" },
-      });
-      yield* deliveries.settle(reply, { state: "admitted", key, hasReceipt: true });
-      yield* deliveries.remove(reply);
-      assert.equal(yield* fixture.orchestrator.countClosableChildren(parent), 0);
-      // The starting card has left the queue, so delivery cleanup can remove its marker.
-      yield* deliveries.forget(reply);
-      assert.isUndefined(yield* deliveries.settled(reply));
-      const whileUnread = yield* fixture.orchestrator.closeFinishedChildren(parent);
-      assert.match(
-        whileUnread.children.find((child) => child.threadId === incoming)?.reason ?? "",
-        /reply/,
-      );
-
-      yield* fixture.completeRun(requester);
-      const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
-      assert.equal(children.find((child) => child.threadId === incoming)?.status, "archived");
-      assert.equal(
-        children.find((child) => child.threadId === fixture.id("outgoing"))?.status,
-        "skipped",
-      );
-
-      const source = fixture.id("outgoing-peer");
-      const outgoing = fixture.id("outgoing");
-      const originalRun = (yield* fixture.projection(source)).runs[0]!;
-      yield* fixture.orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`${source}:continue`),
-        threadId: source,
-        messageId: MessageId.make(`${source}:continue`),
-        text: "Continue the original work.",
-        attachments: [],
-        notification: {
-          source: { kind: "subagent", childThreadId: outgoing },
-          sourceRunId: originalRun.id,
-          outcome: "completed",
-          summary: "Agent result",
-        },
-        createdBy: "agent",
-        creationSource: "server",
-        dispatchMode: { type: "queue_after_active" },
-      });
-      const continuation = (yield* fixture.projection(source)).runs.at(-1)!;
-      assert.notEqual(continuation.id, originalRun.id);
-      const now = yield* DateTime.now;
-      yield* fixture.write([
-        {
-          id: EventId.make(`${continuation.id}:completed`),
-          type: "run.updated",
-          threadId: source,
-          runId: continuation.id,
-          occurredAt: now,
-          payload: { ...continuation, status: "completed", startedAt: now, completedAt: now },
-        },
-      ]);
-      const acknowledge = (requester: ThreadId) =>
-        Effect.gen(function* () {
+        const parent = fixture.id("parent");
+        yield* fixture.create(parent);
+        for (const direction of ["incoming", "outgoing"] as const) {
+          const child = fixture.id(direction);
+          const other = fixture.id(`${direction}-peer`);
+          yield* fixture.create(child, [threadParentTag(parent)]);
+          yield* fixture.create(other);
+          const [sender, receiver] = direction === "incoming" ? [other, child] : [child, other];
+          const messageId = MessageId.make(`${receiver}:reply-request`);
+          assert.isTrue(
+            yield* recordReplyRequest({ messageId, receiver, sender, reply: true }).pipe(
+              Effect.provide(layerPlatformTest),
+            ),
+          );
+          yield* fixture.orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${receiver}:reply-request`),
+            threadId: receiver,
+            messageId,
+            text: "Please reply.",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: sender,
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+          });
+          if (receiver !== child) yield* fixture.send(child, "first");
+          yield* fixture.completeRun(receiver);
+          if (receiver !== child) yield* fixture.completeRun(child);
+          yield* fixture.orchestrator.dispatch({
+            type: "thread.visit",
+            threadId: child,
+            commandId: CommandId.make(`${child}:visited`),
+            visitedAt: DateTime.formatIso(yield* DateTime.now),
+          });
+        }
+        const result = yield* fixture.orchestrator.closeFinishedChildren(parent);
+        assert.lengthOf(result.children, 2);
+        for (const child of result.children) {
+          assert.equal(child.status, "skipped");
+          assert.match(child.reason ?? "", /reply/);
+        }
+        const incoming = fixture.id("incoming");
+        const requester = fixture.id("incoming-peer");
+        const run = (yield* fixture.projection(incoming)).runs[0]!;
+        const key = [incoming, run.id, requester].map(encodeURIComponent).join(":");
+        const deliveries = yield* Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const { stateDir } = yield* ServerConfig.ServerConfig;
-          yield* makeReplyDeliveries(fs, path, stateDir).settle(
-            { source, runId: continuation.id, requester },
-            { state: "read" },
-          );
+          return makeReplyDeliveries(fs, path, stateDir);
         }).pipe(Effect.provide(layerPlatformTest));
-      yield* acknowledge(parent);
-      assert.equal(yield* fixture.orchestrator.countClosableChildren(parent), 0);
-      yield* acknowledge(outgoing);
-      const completed = yield* fixture.orchestrator.closeFinishedChildren(parent);
-      assert.equal(completed.children[0]?.status, "archived");
-    }),
+        const reply = { source: incoming, runId: run.id, requester };
+        yield* deliveries.stage({
+          ...reply,
+          key,
+          continuationEventRunId: run.id,
+          text: "Here is the result.",
+          summary: "Agent result",
+          outcome: "completed",
+        });
+        const whilePending = yield* fixture.orchestrator.closeFinishedChildren(parent);
+        assert.match(
+          whilePending.children.find((child) => child.threadId === incoming)?.reason ?? "",
+          /reply/,
+        );
+
+        const dispatchCard = (source: ThreadId, requester: ThreadId, key: string) =>
+          fixture.orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`server:child-result:${key}`),
+            threadId: requester,
+            messageId: MessageId.make(`message:child-result:${key}`),
+            text: "Here is the result.",
+            attachments: [],
+            notification: {
+              source: { kind: "subagent", childThreadId: source },
+              outcome: "completed",
+              summary: "Agent result",
+            },
+            createdBy: "agent",
+            creationSource: "server",
+            dispatchMode: { type: "queue_after_active" },
+          });
+        yield* dispatchCard(incoming, requester, key);
+        yield* deliveries.settle(reply, { state: "admitted", key, hasReceipt: true });
+        yield* deliveries.remove(reply);
+        assert.equal(yield* fixture.orchestrator.countClosableChildren(parent), 0);
+        // The starting card has left the queue, so delivery cleanup can remove its marker.
+        yield* deliveries.forget(reply);
+        assert.isUndefined(yield* deliveries.settled(reply));
+        const whileUnread = yield* fixture.orchestrator.closeFinishedChildren(parent);
+        assert.match(
+          whileUnread.children.find((child) => child.threadId === incoming)?.reason ?? "",
+          /reply/,
+        );
+
+        yield* fixture.completeRun(requester);
+        const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
+        assert.equal(children.find((child) => child.threadId === incoming)?.status, "archived");
+        assert.equal(
+          children.find((child) => child.threadId === fixture.id("outgoing"))?.status,
+          "skipped",
+        );
+
+        const source = fixture.id("outgoing-peer");
+        const outgoing = fixture.id("outgoing");
+        const originalRun = (yield* fixture.projection(source)).runs[0]!;
+        yield* fixture.orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${source}:continue`),
+          threadId: source,
+          messageId: MessageId.make(`${source}:continue`),
+          text: "Continue the original work.",
+          attachments: [],
+          notification: {
+            source: { kind: "subagent", childThreadId: outgoing },
+            sourceRunId: originalRun.id,
+            outcome: "completed",
+            summary: "Agent result",
+          },
+          createdBy: "agent",
+          creationSource: "server",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const continuation = (yield* fixture.projection(source)).runs.at(-1)!;
+        assert.notEqual(continuation.id, originalRun.id);
+        const now = yield* DateTime.now;
+        yield* fixture.write([
+          {
+            id: EventId.make(`${continuation.id}:completed`),
+            type: "run.updated",
+            threadId: source,
+            runId: continuation.id,
+            occurredAt: now,
+            payload: { ...continuation, status: "completed", startedAt: now, completedAt: now },
+          },
+        ]);
+        const acknowledge = (requester: ThreadId) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const { stateDir } = yield* ServerConfig.ServerConfig;
+            yield* makeReplyDeliveries(fs, path, stateDir).settle(
+              { source, runId: continuation.id, requester },
+              { state: "read" },
+            );
+          }).pipe(Effect.provide(layerPlatformTest));
+        yield* acknowledge(parent);
+        assert.equal(yield* fixture.orchestrator.countClosableChildren(parent), 0);
+        if (completion === "page read") {
+          yield* acknowledge(outgoing);
+        } else {
+          const originalMessage = (yield* fixture.projection(source)).messages.find(
+            (message) => message.id === originalRun.userMessageId,
+          )!;
+          const laterRequest = MessageId.make(`${source}:steered-request`);
+          assert.isTrue(
+            yield* recordReplyRequest({
+              messageId: laterRequest,
+              receiver: source,
+              sender: outgoing,
+              reply: true,
+            }).pipe(Effect.provide(layerPlatformTest)),
+          );
+          // A request steered into a continuation shares the original run's card.
+          yield* fixture.write([
+            {
+              id: EventId.make(`${laterRequest}:steered`),
+              type: "message.updated",
+              threadId: source,
+              runId: continuation.id,
+              occurredAt: now,
+              payload: { ...originalMessage, id: laterRequest, runId: continuation.id },
+            },
+          ]);
+          const continuedKey = [source, originalRun.id, outgoing].map(encodeURIComponent).join(":");
+          yield* dispatchCard(source, outgoing, continuedKey);
+          const cardRun = (yield* fixture.projection(outgoing)).runs.find(
+            (run) => run.userMessageId === `message:child-result:${continuedKey}`,
+          )!;
+          yield* fixture.write([
+            {
+              id: EventId.make(`${cardRun.id}:completed`),
+              type: "run.updated",
+              threadId: outgoing,
+              runId: cardRun.id,
+              occurredAt: now,
+              payload: { ...cardRun, status: "completed", startedAt: now, completedAt: now },
+            },
+          ]);
+        }
+        const completed = yield* fixture.orchestrator.closeFinishedChildren(parent);
+        assert.equal(completed.children[0]?.status, "archived");
+      }),
   );
 
   it.effect("rechecks a child at commit when work starts after the family read", () =>

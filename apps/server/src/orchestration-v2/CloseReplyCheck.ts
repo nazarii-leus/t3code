@@ -80,14 +80,37 @@ export const makeCloseReplyCheck = (
             .pipe(Effect.map((settled) => settled?.state === "read"));
     if (yield* explicitlyRead(requestedRunId)) return true;
     const key = `${source}:${requestedRunId}`;
-    const canonicalKey = [source, requestedRunId, requester].map(encodeURIComponent).join(":");
-    if (yield* cardWasRead(source, requester, [canonicalKey, key, `${key}:${requester}`])) {
+    const canonicalKey = (runId: RunId) =>
+      [source, runId, requester].map(encodeURIComponent).join(":");
+    if (
+      yield* cardWasRead(source, requester, [
+        canonicalKey(requestedRunId),
+        key,
+        `${key}:${requester}`,
+      ])
+    ) {
       return true;
     }
 
     const { runs } = yield* projections.getThreadRecords(source, ["runs"]);
-    const request = runs.find((run) => run.id === requestedRunId);
+    const byId = new Map(runs.map((run) => [run.id, run]));
+    const request = byId.get(requestedRunId);
     if (request === undefined) return false;
+
+    // A message steered into a continuation can share a card keyed to the original run.
+    const earlierKeys: Array<string> = [];
+    let root = request;
+    for (;;) {
+      const starts = yield* projections.getMessagesById(source, [root.userMessageId]);
+      const parentId = replyContinuationOf(root, starts.get(root.userMessageId));
+      if (parentId === undefined) break;
+      const previous = byId.get(parentId);
+      if (previous === undefined || previous.ordinal >= root.ordinal) break;
+      earlierKeys.push(canonicalKey(previous.id));
+      root = previous;
+    }
+    if (earlierKeys.length > 0 && (yield* cardWasRead(source, requester, earlierKeys))) return true;
+
     const later = runs
       .filter((run) => run.ordinal > request.ordinal)
       .toSorted((left, right) => left.ordinal - right.ordinal);
