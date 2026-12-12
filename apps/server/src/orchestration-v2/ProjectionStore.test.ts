@@ -3064,8 +3064,9 @@ it.effect("family reads reuse parent tag candidates until a parent tag changes",
     assert.isFalse(yield* store.hasThreadFamilyChildren(parentId));
     assert.equal((yield* store.listChildSessionIds(parentId)).size, 0);
   }).pipe(
-    Effect.provide(EventSink.layer.pipe(Layer.provide(EventStore.layer))),
-    Effect.provide(layerTest),
+    Effect.provide(
+      EventSink.layer.pipe(Layer.provide(EventStore.layer), Layer.provideMerge(layerTest)),
+    ),
   ),
 );
 
