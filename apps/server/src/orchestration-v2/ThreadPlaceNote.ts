@@ -2,6 +2,9 @@ import {
   effectiveThreadFolder,
   sidebarFolderContexts,
   sidebarFolderProjectSource,
+  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2ThreadFamilyEntry,
+  type OrchestrationV2ThreadFamilyKind,
   type OrchestrationV2ThreadShell,
   type SidebarFolderEntry,
   subSessionParentOf,
@@ -21,6 +24,13 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 const PLACE_NOTE_MAX_CHARS = 8_000;
 const CHILDREN_LISTED = 10;
+const CHILD_KIND_LABEL = {
+  child_session: "child session",
+  fork: "fork",
+  delegated_task: "delegated task",
+  provider_subagent: "provider subagent",
+  linked_task: "linked task",
+} satisfies Record<OrchestrationV2ThreadFamilyKind, string>;
 const WORKING: ReadonlySet<string> = new Set(["queued", "preparing", "starting", "running"]);
 /** The entry's id: the turn services key a note by it, and Claude resends it only when it changes. */
 export const PLACE_NOTE_ITEM_ID = "t3_place";
@@ -32,8 +42,8 @@ interface PlaceProject {
 
 /**
  * What a thread is told about its place in the sidebar: its folder, its project and where that
- * comes from, the thread it is a sub-session of, and the folder contexts from the top folder
- * down. Null for a thread that has no place to tell and was told none, so it behaves as upstream.
+ * comes from, its family, and the folder contexts from the top folder down. Null for a thread
+ * that has no place to report and was told none.
  */
 export function threadPlaceNote(input: {
   readonly folder: string | null;
@@ -42,16 +52,19 @@ export function threadPlaceNote(input: {
   /** Says "Folder: none" too: the machine has folders, or this thread was told of one. */
   readonly tellNone: boolean;
   readonly projectOf: (projectId: string) => PlaceProject | undefined;
-  readonly parent: { readonly id: string; readonly title: string } | null;
-  /** The titles of the threads whose agents wrote a context, where they still exist. */
-  readonly authors?: ReadonlyMap<string, string> | undefined;
-  /** Its child sessions; `waits`: one waits for the user's answer, which is not this thread's. */
-  readonly children?: ReadonlyArray<{
+  readonly parent: {
     readonly id: string;
     readonly title: string;
-    readonly waits: boolean;
-    readonly working?: boolean;
+    readonly delegated?: boolean;
+  } | null;
+  readonly linkedParent?: OrchestrationV2DelegatedFrom | undefined;
+  /** The titles of the threads whose agents wrote a context, where they still exist. */
+  readonly authors?: ReadonlyMap<string, string> | undefined;
+  readonly children?: ReadonlyArray<{
+    readonly entry: OrchestrationV2ThreadFamilyEntry;
+    readonly waitsForUser?: boolean;
   }>;
+  readonly childCount?: number;
   readonly childrenWithDeniedSend?: ReadonlyArray<string>;
 }): string | null {
   const { folder } = input;
@@ -60,6 +73,7 @@ export function threadPlaceNote(input: {
   if (
     folder === null &&
     input.parent === null &&
+    input.linkedParent === undefined &&
     children.length === 0 &&
     deniedSend.length === 0 &&
     !input.tellNone
@@ -81,22 +95,36 @@ export function threadPlaceNote(input: {
         ? `Project: ${describe(input.projectId)}, the folder's project (from ${label(source.from)}).`
         : `Project: ${describe(input.projectId)}, chosen for this thread; the folder's project is ${describe(source.project)}.`,
   ];
-  if (input.parent !== null) {
+  if (input.linkedParent !== undefined) {
+    const { environmentId, threadId, title } = input.linkedParent;
     lines.push(
-      `You are a child session of thread ${JSON.stringify(input.parent.title)} (${input.parent.id}). By default, its messages request a result card when their turn ends. It can decline with reply: false.`,
+      `You are a delegated task of thread ${JSON.stringify(title)} (${threadId}) on linked environment ${JSON.stringify(environmentId)}.`,
+    );
+  } else if (input.parent !== null) {
+    const { id, title, delegated } = input.parent;
+    lines.push(
+      `You are a ${delegated ? "delegated task" : "child session"} of thread ${JSON.stringify(title)} (${id}).`,
     );
   }
   if (children.length > 0) {
-    const shown = children.slice(0, CHILDREN_LISTED);
+    const more = (input.childCount ?? children.length) - children.length;
+    const listed = children.map(({ entry, waitsForUser }) => {
+      const { threadId, taskId, environmentId, kind, state, title } = entry;
+      const details = [CHILD_KIND_LABEL[kind]];
+      if (threadId !== null)
+        details.push(
+          environmentId === undefined
+            ? threadId
+            : `${threadId} on environment ${JSON.stringify(environmentId)}`,
+        );
+      if (taskId !== null) details.push(`task ${taskId}`);
+      if (waitsForUser) details.push("waits for the user's answer or approval");
+      else if (WORKING.has(state)) details.push("working");
+      else if (state !== "idle") details.push(state);
+      return `${JSON.stringify(title)} (${details.join(", ")})`;
+    });
     lines.push(
-      `Your child sessions (your messages request result cards by default): ${shown
-        .map(
-          (child) =>
-            `${JSON.stringify(child.title)} (${child.id}${child.waits ? ", waits for the user's answer to its question; leave it to them" : child.working ? ", working" : ""})`,
-        )
-        .join(
-          ", ",
-        )}${children.length > shown.length ? `, and ${children.length - shown.length} more (t3_thread_list ${JSON.stringify({ subSessionOf: "self" })})` : ""}.`,
+      `Your direct children: ${listed.join(", ")}${more > 0 ? `, and ${more} more (t3_thread_family)` : ""}.`,
     );
   }
   if (deniedSend.length > 0) {
@@ -114,7 +142,7 @@ export function threadPlaceNote(input: {
       : [
           `Folder tools: t3_folder, t3_thread_list ${JSON.stringify({ folder })}, t3_thread_organize.`,
         ]),
-    "Any other session, in any folder or project: find it with t3_thread_search or t3_thread_list, read it with t3_thread_read, write to it with t3_thread_send (reply: true brings its answer back).",
+    "Any other session, in any folder or project: find it with t3_thread_search or t3_thread_list, read it with t3_thread_read, write to it with t3_thread_send.",
   ];
   // Each context is one line under its label, so no text can pass for a label or for the app.
   const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().replace(/^\[/, "(");
@@ -190,7 +218,8 @@ export const layerOverAppNotes = Layer.effect(
         above.set(parentId, shell);
         parentId = threadDrawnParentOf(shell);
       }
-      const parentId = subSessionParentOf(thread);
+      const delegated = thread.lineage.relationshipToParent === "subagent";
+      const parentId = delegated ? threadDrawnParentOf(thread) : subSessionParentOf(thread);
       const parent = parentId === null ? undefined : above.get(parentId);
       const folder = effectiveThreadFolder(thread, (id) => above.get(id));
       const authors = new Map<string, string>();
@@ -199,15 +228,13 @@ export const layerOverAppNotes = Layer.effect(
         const shell = yield* projections.getThreadShell(ThreadId.make(by));
         if (shell !== null) authors.set(by, shell.title);
       }
-      // Its own child sessions; a failed lookup only leaves them out.
-      const index = yield* projections.listActiveShellIndex().pipe(Effect.orElseSucceed(() => []));
       const deniedSend = Option.isSome(mcpSessions)
         ? yield* mcpSessions.value.threadsWithDeniedSend
         : undefined;
       const childrenWithDeniedSend =
         deniedSend === undefined || deniedSend.size === 0
           ? []
-          : index
+          : (yield* projections.listActiveShellIndex().pipe(Effect.orElseSucceed(() => [])))
               .filter(
                 (entry) =>
                   deniedSend.has(entry.id) &&
@@ -216,36 +243,41 @@ export const layerOverAppNotes = Layer.effect(
                       entry.lineage.parentThreadId === thread.id)),
               )
               .map((entry) => entry.id);
-      const children = yield* Effect.forEach(
-        index.filter((entry) => subSessionParentOf(entry) === thread.id),
-        (entry) => projections.getThreadShell(entry.id),
-      ).pipe(
-        Effect.map((shells) =>
-          shells.flatMap((child) => {
-            if (child === null || child === undefined) return [];
-            const kind = child.pendingRuntimeRequest?.kind;
-            return [
-              {
-                id: child.id,
-                title: child.title,
-                waits: kind !== undefined && kind !== "auth_refresh",
-                working: WORKING.has(child.activityRunStatus ?? child.status),
-              },
-            ];
-          }),
-        ),
-        Effect.catchCause(() => Effect.succeed([])),
+      const family = yield* Effect.gen(function* () {
+        if (!(yield* projections.hasThreadFamilyChildren(threadId))) return undefined;
+        return yield* projections.getThreadChildrenPage({
+          threadId,
+          depth: 1,
+          includeArchived: false,
+          includeFinished: true,
+          cursor: 0,
+          limit: CHILDREN_LISTED,
+        });
+      }).pipe(Effect.catchCause(() => Effect.undefined));
+      const children = yield* Effect.forEach(family?.entries ?? [], (entry) =>
+        Effect.gen(function* () {
+          if (entry.threadId === null || entry.kind === "linked_task" || entry.finished) {
+            return { entry };
+          }
+          const child = yield* projections
+            .getThreadShell(entry.threadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          const kind = child?.pendingRuntimeRequest?.kind;
+          return { entry, waitsForUser: kind !== undefined && kind !== "auth_refresh" };
+        }),
       );
       const text = threadPlaceNote({
         folder,
         children,
+        childCount: family?.total ?? 0,
         childrenWithDeniedSend,
         authors,
         projectId: thread.projectId,
         layout,
         tellNone: layout.length > 0 || told.has(threadId),
         projectOf: (projectId) => byId.get(projectId),
-        parent: parent === undefined ? null : { id: parent.id, title: parent.title },
+        parent: parent === undefined ? null : { id: parent.id, title: parent.title, delegated },
+        linkedParent: thread.delegatedFrom ?? undefined,
       });
       if (text !== null) told.add(threadId);
       return text === null

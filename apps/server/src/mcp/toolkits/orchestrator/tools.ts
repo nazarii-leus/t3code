@@ -95,7 +95,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. A background helper, listed under you; its result comes by `task_status`. For a child session the user works in too, use `t3_thread_launch` with `parent:'self'`. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start one helper with only `task`. Async completion wakes this thread. Keep `taskId` to read or cancel the task.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -233,7 +233,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create a batch of threads that share your project, branch, and worktree. Requires an active run in the calling thread on this environment. Use `t3_thread_launch` for one thread or to give it its own worktree. On each entry, `parent:'self'` creates your child session within the depth limit. Delegated tasks and provider subagents cannot use `parent:'self'`.",
+    "Create a batch of threads sharing your project, branch, and worktree. Requires an active run in the calling thread.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
@@ -261,7 +261,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadFamilyTool = Tool.make("t3_thread_family", {
   description:
-    "List child sessions, forks, delegated tasks, provider subagents, and linked tasks. Among returned entries, parents precede descendants and newer siblings come first. A parent can be filtered out or on another page. `unreadResult` requires a finished entry: a delegated result pending or claimed for delivery, or a local completion after the last recorded visit, excluding cancelled and interrupted thread states. A linked row uses its local task record, with remote archive and settlement unknown. Each page reads the family anew, so entries can shift.",
+    "List a thread's child sessions, forks, delegated tasks, provider subagents, and linked tasks. Linked tasks use the local task record.",
   parameters: OrchestratorMcpThreadFamilyInput,
   success: OrchestratorMcpThreadFamilyResult,
   failure: OrchestratorMcpFailure,
@@ -307,7 +307,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Send a message to a thread within your mode limits. Follow-ups to finished delegates can return a new `taskId`.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
@@ -320,7 +320,7 @@ const ThreadSendTool = Tool.make("t3_thread_send", {
 
 const ThreadWaitTool = Tool.make("t3_thread_wait", {
   description:
-    "Wait for a thread's run. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+    "Wait for a thread's run. Omit `runId` for the latest. An idle thread returns immediately. On timeout, follow `next` if present or wait again if still needed and nothing is held.",
   parameters: OrchestratorMcpThreadWaitInput,
   success: OrchestratorMcpThreadWaitResult,
   failure: OrchestratorMcpFailure,
@@ -334,7 +334,7 @@ const ThreadWaitTool = Tool.make("t3_thread_wait", {
 
 const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
   description:
-    "Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`.",
+    "Interrupt a thread's running turn, including a child session. Omit `runId` for the newest running turn. An idle thread is unaffected.",
   parameters: OrchestratorMcpThreadInterruptInput,
   success: OrchestratorMcpThreadInterruptResult,
   failure: OrchestratorMcpFailure,

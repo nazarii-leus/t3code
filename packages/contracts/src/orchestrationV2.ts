@@ -764,9 +764,9 @@ export function withMessageSenderNote(
   const agent = message.createdBy === "agent";
   const answer =
     answerGoesBack === true
-      ? " Your final answer to it goes back to that thread on its own."
+      ? " Answer in your final response. T3 Code sends it back automatically."
       : answerGoesBack === false
-        ? " Your answer does not go back on its own; send one with t3_thread_send if it needs one."
+        ? " T3 Code sends no automatic reply. Use t3_thread_send only if a reply is needed."
         : "";
   const note =
     agent && message.linkedSender !== undefined

@@ -656,10 +656,10 @@ describe("withMessageSenderNote", () => {
 
   it("tells the receiver whether its answer goes back to the sending thread", () => {
     expect(withMessageSenderNote(thread, "Hi", true)).toBe(
-      '[T3 Code: the agent in T3 thread "t" sent this message, not the user. Your final answer to it goes back to that thread on its own.]\n\nHi',
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user. Answer in your final response. T3 Code sends it back automatically.]\n\nHi',
     );
     expect(withMessageSenderNote(thread, "Hi", false)).toContain(
-      "Your answer does not go back on its own; send one with t3_thread_send if it needs one.]",
+      "T3 Code sends no automatic reply. Use t3_thread_send only if a reply is needed.]",
     );
   });
 });

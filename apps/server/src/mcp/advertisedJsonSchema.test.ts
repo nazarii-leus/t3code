@@ -113,25 +113,42 @@ it("advertises that t3_thread_launch takes a model without its provider instance
       instanceId: {
         type: "string",
         description: expect.stringMatching(
-          /Without a catalog for that instance, the model may be accepted without validation\. Older linked environments may require an explicit `instanceId`\./,
+          /A missing catalog can skip validation\. On an ambiguous match or older linked server, pass an explicit instance ID\./,
         ),
       },
       model: {
         type: "string",
-        description: expect.stringContaining("it chooses the instance as `instanceId` describes"),
+        description: expect.stringContaining("Model ID from `orchestrator_capabilities`"),
       },
     },
     required: ["model"],
   });
 });
 
-it("describes which threads archive and unarchive take with the parent", () => {
-  const description = ThreadToolkit.tools.t3_thread_organize.description;
-  expect(description).toContain(
-    "eligible local threads for finished delegated tasks and provider subagents",
+it("keeps family tool descriptions short and puts action details on the relevant fields", () => {
+  const { t3_thread_family: family, create_threads: batch } = OrchestratorToolkit.tools;
+  const launch = ProjectToolkit.tools.t3_thread_launch;
+  const organize = ThreadToolkit.tools.t3_thread_organize;
+  expect(family.description).toMatch(
+    /child sessions.*forks.*delegated tasks.*provider subagents.*linked tasks/,
   );
-  expect(description).toContain("side chats with no work left");
-  expect(description).toContain("`unarchive` restores only threads still archived by that action");
+  expect(family.description).not.toContain("unreadResult");
+  expect(batch.description).not.toContain("parent:'self'");
+  expect(launch.description).not.toContain("clientRequestId");
+
+  expect(advertisedOptions(launch, ["parent"])).toMatchObject({
+    description: expect.stringMatching(
+      /destination environment.*depth limit.*Delegated tasks and provider subagents/,
+    ),
+  });
+  expect(advertisedOptions(launch, ["workspaceStrategy"])).toMatchObject({
+    description: expect.stringContaining("share the caller's worktree"),
+  });
+  expect(advertisedOptions(organize, ["action"])).toMatchObject({
+    description: expect.stringMatching(
+      /close_children.*archive.*finished delegated tasks, provider subagents and side chats.*unarchive.*same action/,
+    ),
+  });
 });
 
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {

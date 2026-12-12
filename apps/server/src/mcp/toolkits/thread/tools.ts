@@ -39,11 +39,10 @@ import * as Digest from "effect/crypto/Digest";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
-  description:
-    "Pin, snooze, settle, archive, mark unread, file a thread, or close its finished children. `close_children` archives eligible direct child threads and hides eligible task entries on their parent. It reports what happened to each child and why any were skipped. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `move` needs `folder` (`Top/Sub`, up to four levels) and takes the threads listed under it; `unfile` puts it back under its project; `detach` makes a sub-session or fork an ordinary thread; `move_project` moves an idle thread to `project` (an open project's id or title). Settling this thread applies at turn end. A failed turn or queued message leaves it active. `archive` is refused while the thread has work left: a running turn, a queued message, a pending question or approval, running delegated tasks or results it has not received, background agents or commands, or subagents or child sessions with work. Older linked servers may apply different archive rules. Use `settle` for the calling thread. Archiving also takes eligible local threads for finished delegated tasks and provider subagents, and side chats with no work left. `unarchive` restores only threads still archived by that action.",
+  description: "Organize a thread in the sidebar or close its finished children.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    threadId: Schema.optional(ThreadId),
+    threadId: Schema.optional(ThreadId).annotate({ description: "Defaults to this thread." }),
     action: Schema.Literals([
       "pin",
       "unpin",
@@ -59,10 +58,17 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "unfile",
       "detach",
       "move_project",
-    ]),
-    snoozedUntil: Schema.optional(IsoDateTime),
-    folder: Schema.optional(Schema.String),
-    project: Schema.optional(Schema.String),
+    ]).annotate({
+      description:
+        "`close_children` archives eligible direct child threads and hides task-only entries. `archive` requires no unfinished work and takes eligible local threads for finished delegated tasks, provider subagents and side chats. `unarchive` restores only threads still archived by the same action. Use `settle` for this thread. It applies at turn end if the turn succeeds and the queue is empty. `move` takes threads listed under it. `detach` makes a child session or fork independent.",
+    }),
+    snoozedUntil: Schema.optional(IsoDateTime).annotate({ description: "Required for `snooze`." }),
+    folder: Schema.optional(Schema.String).annotate({
+      description: "Required for `move`, e.g. `Top/Sub`. Up to four levels.",
+    }),
+    project: Schema.optional(Schema.String).annotate({
+      description: "Open project ID or title for `move_project`. The thread must be idle.",
+    }),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,

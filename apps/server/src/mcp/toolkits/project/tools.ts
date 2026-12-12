@@ -141,7 +141,7 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const LaunchModelSelection = Schema.Struct({
   instanceId: Schema.optional(ProviderInstanceId).annotate({
     description:
-      "Provider instance, as `orchestrator_capabilities` lists them. Without it or `provider`, `model` runs on an instance that is allowed in the project and known to advertise it: your own if it is one, else the only one, else the project default model's; if several others remain, the launch is refused with their list. If no instance is known to advertise it, the launch tries your own or, outside a thread, the project default model's. Without a catalog for that instance, the model may be accepted without validation. Older linked environments may require an explicit `instanceId`. If one refuses a model-only launch, retry with an instance ID from that environment's `orchestrator_capabilities`.",
+      "If both provider fields are omitted, T3 prefers your instance, then the only match, then the project default among allowed instances offering the model. With no known match, T3 tries your instance or the project default. A missing catalog can skip validation. On an ambiguous match or older linked server, pass an explicit instance ID.",
   }),
   provider: Schema.optional(ProviderInstanceId).annotate({
     description: "Same as `instanceId`, which wins when both are given.",
@@ -149,8 +149,7 @@ const LaunchModelSelection = Schema.Struct({
   // Described on the encoded string: tool schemas are drawn from it, so a description on the
   // trimmed type would not be advertised.
   model: Schema.String.annotate({
-    description:
-      "Model id, as `orchestrator_capabilities` lists it under each provider instance. Named without `instanceId` or `provider`, it chooses the instance as `instanceId` describes.",
+    description: "Model ID from `orchestrator_capabilities`.",
   }).pipe(Schema.decodeTo(TrimmedNonEmptyString)),
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
 });
@@ -158,10 +157,13 @@ const LaunchModelSelection = Schema.Struct({
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Create a thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); the thread goes in `folder` (or yours) and runs in that folder's project unless `projectId` is given; modes cannot exceed yours. If the reply is lost, retry the same launch with the same `clientRequestId` if you supplied one. Correct invalid arguments before retrying. `parent:'self'` requires a calling thread in the destination environment and is refused for delegated tasks, provider subagents, and launches beyond the child-session depth limit. Omit `workspaceStrategy` to share your worktree if the child uses your project and the worktree still belongs to it. A child session's initial prompt from you requests a result card by default. Use `reply:false` with a nonblank `message` to decline the card. Follow a thread without a requested reply with `t3_thread_read` or `t3_thread_wait`. Mention it with its `link`.",
+    "Create one thread with its workspace ready before any prompt starts. Use `t3_thread_read` or `t3_thread_wait` to follow a thread without an automatic reply.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: Schema.optional(ProjectId),
+    projectId: Schema.optional(ProjectId).annotate({
+      description:
+        "Overrides the folder's open project or the caller's project. Outside a thread, name a project, use a folder with one, or set `scratch:true`.",
+    }),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
         description:
@@ -170,13 +172,19 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     title: TrimmedNonEmptyString,
     generateTitle: Schema.optional(Schema.Boolean),
-    modelSelection: Schema.optional(LaunchModelSelection),
-    runtimeMode: Schema.optional(RuntimeMode),
-    interactionMode: Schema.optional(ProviderInteractionMode),
+    modelSelection: Schema.optional(LaunchModelSelection).annotate({
+      description: "Defaults to the caller's model or the project default.",
+    }),
+    runtimeMode: Schema.optional(RuntimeMode).annotate({
+      description: "Defaults to the inherited runtime mode. Cannot exceed the caller's.",
+    }),
+    interactionMode: Schema.optional(ProviderInteractionMode).annotate({
+      description: "Defaults to the inherited interaction mode. Cannot exceed the caller's.",
+    }),
     workspaceStrategy: Schema.optional(
       OrchestrationV2ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "'worktree': new checkout from `baseRef`. Honor a requested base. Otherwise, independent work uses the default branch as `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, use the local default branch. Required unpublished commits and dependent or stacked work use their local base with `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`, a project worktree. 'root' uses the project checkout. Uncommitted edits are not copied.",
+          "With `parent:'self'`, omit to share the caller's worktree when still valid in the same project. Other launches by a local thread default to the project root. `worktree` creates a checkout from `baseRef` without uncommitted edits. Use the requested base, or for independent work use `remote/branch` for the default branch and `startFromOrigin:true` (local default if no remote). For dependent work use the local base and `startFromOrigin:false`. `existing_worktree` binds a project `worktreePath`. `root` uses the project checkout.",
       }),
     ),
     message: Schema.optional(
@@ -196,7 +204,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     reply: Schema.optional(
       OrchestratorMcpThreadReply.annotate({
         description:
-          "Request a result card for a nonblank `message`. Ignored without a calling thread at the destination. By default an initial prompt requests a card for `parent:'self'` launches.",
+          "Request a result card for a nonblank `message` when calling from a thread at the destination. Defaults to true for child sessions.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
