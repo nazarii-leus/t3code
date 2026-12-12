@@ -33,7 +33,14 @@ describe("T3 thread family instructions", () => {
       /refuses agent messages[^\n]*slash command[^\n]*freshContext/,
     ],
     ["queue holds", /held queue[^\n]*only the user can release/],
-    ["lost responses and retries", /response was lost may still have acted[^\n]*before you retry/],
+    [
+      "lost responses and retries",
+      /response was lost may still have acted[^\n]*retry can repeat the work even with the same request id[^\n]*before you retry/,
+    ],
+    [
+      "who cannot start child sessions",
+      /Delegated tasks and provider subagents cannot start child sessions/,
+    ],
   ] as const)("covers %s", (_fact, expected) => {
     assert.match(T3_CODE_ORCHESTRATION_INSTRUCTIONS, expected);
   });

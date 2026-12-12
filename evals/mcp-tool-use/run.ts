@@ -1305,6 +1305,7 @@ export const buildMessages = (sample: Sample) => {
           },
           userText,
           childSessionMessage.reply,
+          childSessionMessage.senderThreadId === childSessionMessage.parentThreadId,
         )
       : sideChatContext === undefined
         ? userText

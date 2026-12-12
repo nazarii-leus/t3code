@@ -29,6 +29,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { ThreadId } from "@t3tools/contracts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -324,6 +325,35 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
   assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
   assert.notEqual(prompt?.text, childCase.prompt);
+});
+
+it("names a child session's parent as the sender of its message, and no other thread", () => {
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  const sent = (senderThreadId: string) =>
+    buildMessages(
+      makeSample(
+        {
+          ...childCase,
+          setup: {
+            role: "top",
+            childSessionMessage: {
+              parentThreadId: ThreadId.make("thread:coordinator"),
+              senderThreadId: ThreadId.make(senderThreadId),
+              reply: true,
+            },
+          },
+          prompt: "Check the date format.",
+        },
+        base,
+      ),
+    )
+      .at(-1)
+      ?.content.at(-1)?.text;
+  assert.include(
+    sent("thread:coordinator"),
+    'the agent in your parent thread "thread:coordinator"',
+  );
+  assert.include(sent("thread:reviewer"), 'the agent in T3 thread "thread:reviewer"');
 });
 
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
