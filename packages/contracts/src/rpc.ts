@@ -2513,6 +2513,30 @@ const WsOrchestrationV2GetThreadChildrenRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetClosableChildrenCountRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getClosableChildrenCount,
+  {
+    payload: OrchestrationV2RpcSchemas.getClosableChildrenCount.input,
+    success: OrchestrationV2RpcSchemas.getClosableChildrenCount.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2CloseFinishedChildrenRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.closeFinishedChildren,
+  {
+    payload: OrchestrationV2RpcSchemas.closeFinishedChildren.input,
+    success: OrchestrationV2RpcSchemas.closeFinishedChildren.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2UnhideChildTaskRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.unhideChildTask, {
+  payload: OrchestrationV2RpcSchemas.unhideChildTask.input,
+  success: OrchestrationV2RpcSchemas.unhideChildTask.output,
+  error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+});
+
 const WsOrchestrationV2GetThreadTitlesRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, {
   payload: OrchestrationV2RpcSchemas.getThreadTitles.input,
   success: OrchestrationV2RpcSchemas.getThreadTitles.output,
@@ -3134,6 +3158,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetThreadFamilyRpc,
   WsOrchestrationV2GetThreadFamilyPresenceRpc,
   WsOrchestrationV2GetThreadChildrenRpc,
+  WsOrchestrationV2GetClosableChildrenCountRpc,
+  WsOrchestrationV2CloseFinishedChildrenRpc,
+  WsOrchestrationV2UnhideChildTaskRpc,
   WsOrchestrationV2GetThreadTitlesRpc,
   WsOrchestrationV2GetThreadLinkMetadataRpc,
   WsOrchestrationV2GetThreadDeletionPreviewRpc,

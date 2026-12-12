@@ -491,6 +491,9 @@ export interface ThreadManagementServiceShape {
   readonly countThreads: Orchestrator.OrchestratorV2["Service"]["countThreads"];
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
   readonly hasThreadFamilyChildren: Orchestrator.OrchestratorV2["Service"]["hasThreadFamilyChildren"];
+  readonly countClosableChildren: Orchestrator.OrchestratorV2["Service"]["countClosableChildren"];
+  readonly closeFinishedChildren: Orchestrator.OrchestratorV2["Service"]["closeFinishedChildren"];
+  readonly unhideChildTask: Orchestrator.OrchestratorV2["Service"]["unhideChildTask"];
   readonly getThreadChildren: Orchestrator.OrchestratorV2["Service"]["getThreadChildren"];
   readonly getThreadChildrenPage: Orchestrator.OrchestratorV2["Service"]["getThreadChildrenPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
@@ -2261,6 +2264,9 @@ const make = Effect.gen(function* () {
     listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
     countThreads: orchestrator.countThreads,
     listActiveShellIndex: orchestrator.listActiveShellIndex,
+    countClosableChildren: orchestrator.countClosableChildren,
+    closeFinishedChildren: orchestrator.closeFinishedChildren,
+    unhideChildTask: orchestrator.unhideChildTask,
     getThreadChildren: orchestrator.getThreadChildren,
     getThreadChildrenPage: orchestrator.getThreadChildrenPage,
     hasThreadFamilyChildren: orchestrator.hasThreadFamilyChildren,

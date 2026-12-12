@@ -34,6 +34,7 @@ type Tagged = { id: string; tags: string[]; archived?: boolean; asks?: boolean }
 /** Agents' folder tools over threads and settings that keep what the tools change. */
 const machine = (input: {
   readonly threads: Array<Tagged>;
+  readonly closeFinishedChildren?: ThreadManagement.ThreadManagementService["Service"]["closeFinishedChildren"];
   readonly folders: ReadonlyArray<SidebarFolderEntry>;
   /** What the person does with an approval card, and what happens while it is open. */
   readonly answer?: (message: string) => Effect.Effect<"accept" | "decline">;
@@ -138,6 +139,9 @@ const machine = (input: {
     Layer.provide(NodeCrypto.layer),
     Layer.provideMerge(
       Layer.mock(ThreadManagement.ThreadManagementService)({
+        ...(input.closeFinishedChildren === undefined
+          ? {}
+          : { closeFinishedChildren: input.closeFinishedChildren }),
         getThreadShell: (id) => Effect.sync(() => find(id)),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.sync(() => McpToolAccessTestkit.idleThreadProjection(find(threadId))),
@@ -301,6 +305,36 @@ it.effect("asks the user before an agent removes a context or merges it away", (
     yield* call("t3_folder", { action: "remove", path: "Open" });
     expect(asked).toHaveLength(before);
     expect(yield* layoutNow).toEqual([{ path: "Acme Corp", context: "Site Acme." }]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("closes finished children of the calling thread and returns every outcome", () => {
+  const { call, layer } = machine({
+    threads: [{ id: "lead", tags: [] }],
+    folders: [],
+    closeFinishedChildren: (threadId) =>
+      Effect.sync(() => {
+        expect(threadId).toBe("lead");
+        return {
+          children: [
+            { threadId: ThreadId.make("done"), taskId: null, status: "archived" },
+            {
+              threadId: ThreadId.make("running"),
+              taskId: null,
+              status: "skipped",
+              reason: "still running",
+            },
+          ],
+        };
+      }),
+  });
+  return Effect.gen(function* () {
+    expect(yield* call("t3_thread_organize", { action: "close_children" })).toEqual({
+      children: [
+        { threadId: "done", taskId: null, status: "archived" },
+        { threadId: "running", taskId: null, status: "skipped", reason: "still running" },
+      ],
+    });
   }).pipe(Effect.provide(layer));
 });
 

@@ -489,6 +489,7 @@ export interface ProjectionRecordFilter {
   readonly attemptIds?: ReadonlyArray<RunAttemptId>;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
+  readonly messageSenderThreadId?: ThreadId;
   readonly recentMessageLimit?: number;
   readonly monitorNotificationsOnly?: boolean;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
@@ -811,6 +812,7 @@ export interface ProjectionStoreV2Shape {
   /** Child session ids by parent within a thread's archive cascade, including archived intermediates. */
   readonly listChildSessionIds: (
     threadId: ThreadId,
+    includeForks?: boolean,
   ) => Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>>, ProjectionStoreV2Error>;
   /** Whether a thread has any direct family entries, including archived children. */
   readonly hasThreadFamilyChildren: (
@@ -3293,19 +3295,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   excluded.completion_delivery_state,
                   orchestration_v2_projection_subagents.completion_delivery_state
                 ),
-                payload_json = CASE
-                  WHEN json_type(excluded.payload_json, '$.completionDelivery') IS NULL
-                    AND json_type(orchestration_v2_projection_subagents.payload_json, '$.completionDelivery') IS NOT NULL
-                  THEN json_set(
-                    excluded.payload_json,
-                    '$.completionDelivery',
-                    json_extract(
-                      orchestration_v2_projection_subagents.payload_json,
-                      '$.completionDelivery'
+                payload_json = json_patch(
+                  CASE
+                    WHEN json_type(excluded.payload_json, '$.completionDelivery') IS NULL
+                      AND json_type(orchestration_v2_projection_subagents.payload_json, '$.completionDelivery') IS NOT NULL
+                    THEN json_set(
+                      excluded.payload_json,
+                      '$.completionDelivery',
+                      json_extract(
+                        orchestration_v2_projection_subagents.payload_json,
+                        '$.completionDelivery'
+                      )
                     )
-                  )
-                  ELSE excluded.payload_json
-                END
+                    ELSE excluded.payload_json
+                  END,
+                  CASE
+                    WHEN excluded.child_thread_id IS NULL
+                      AND excluded.status IN ('completed', 'failed', 'cancelled', 'interrupted')
+                      AND COALESCE(
+                        json_type(excluded.payload_json, '$.dismissed'),
+                        json_type(orchestration_v2_projection_subagents.payload_json, '$.dismissed')
+                      ) = 'true'
+                    THEN '{"dismissed":true}'
+                    ELSE '{"dismissed":null}'
+                  END
+                )
             `;
               break;
             }
@@ -5547,6 +5561,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${inRecentRuns("run_id")}
                   ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
+                  ${filter?.messageSenderThreadId === undefined ? sql`` : sql`AND json_extract(payload_json, '$.senderThreadId') = ${filter.messageSenderThreadId}`}
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
@@ -10652,7 +10667,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         CASE WHEN family_task.child_thread_id IS NULL AND json_valid(family_task.payload_json)
           THEN json_extract(family_task.payload_json, '$.title') END,
         CASE WHEN family_task.child_thread_id IS NULL AND json_valid(family_task.payload_json)
-          THEN json_extract(family_task.payload_json, '$.remoteChild') END
+          THEN json_extract(family_task.payload_json, '$.remoteChild') END,
+        CASE WHEN family_task.child_thread_id IS NULL AND json_valid(family_task.payload_json)
+          THEN json_extract(family_task.payload_json, '$.dismissed') END
       ) ORDER BY family_task.subagent_id)
       FROM orchestration_v2_projection_subagents family_task
       LEFT JOIN orchestration_v2_projection_runs owner ON owner.run_id = family_task.run_id
@@ -12458,17 +12475,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listChildSessionIds: ProjectionStoreV2Shape["listChildSessionIds"] = Effect.fn(
       "ProjectionStore.listChildSessionIds",
     )(
-      function* (threadId) {
+      function* (threadId, includeForks = false) {
         // Materialize the stored relationships once so the walk does not rescan the projection.
         // UNION makes each thread appear once, including in cyclic legacy families.
         const rows = yield* sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`
         WITH RECURSIVE edges AS MATERIALIZED (
-          SELECT t.thread_id, ${childSessionParent} AS session_parent,
+          SELECT t.thread_id,
+            CASE WHEN ${includeForks ? 1 : 0} = 1 AND ${lineageRelation} = 'fork'
+                 AND ${sideChat} IS NOT 1 AND NOT EXISTS (
+                   SELECT 1 FROM json_each(t.payload_json, '$.tags') tag WHERE tag.value = 'parent:none'
+                 )
+              THEN ${lineageParent}
+              ELSE ${childSessionParent} END AS session_parent,
             CASE WHEN ${lineageRelation} = 'subagent' OR ${sideChat} = 1
               THEN ${lineageParent} END AS lineage_parent
           FROM orchestration_v2_projection_threads t
           WHERE t.deleted_at IS NULL
-            AND (${hasParentTag} OR ${lineageRelation} = 'subagent' OR ${sideChat} = 1)
+            AND (${hasParentTag} OR ${lineageRelation} = 'subagent' OR ${sideChat} = 1
+              OR (${includeForks ? 1 : 0} = 1 AND ${lineageRelation} = 'fork'))
         ), branch(thread_id) AS (
           SELECT ${threadId}
           UNION
@@ -12696,6 +12720,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             readonly remote_thread_id: string | null;
             readonly remote_title: string | null;
             readonly remote_label: string | null;
+            readonly dismissed: number | null;
             readonly rolled_back: number;
           }>`
             SELECT
@@ -12724,6 +12749,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ) END AS remote_title,
               CASE WHEN task.child_thread_id IS NULL
                 THEN json_extract(task.payload_json, '$.remoteChild.label') END AS remote_label,
+              CASE WHEN task.child_thread_id IS NULL
+                THEN json_extract(task.payload_json, '$.dismissed') END AS dismissed,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs run
                 WHERE run.run_id = task.run_id AND run.status = 'rolled_back'
@@ -12792,6 +12819,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const members: Array<Member> = [];
             const tasked = new Set<string>();
             for (const task of tasksOf.get(parentId) ?? []) {
+              if (task.dismissed === 1 && !includeArchived) continue;
               const child =
                 task.child_thread_id === null
                   ? undefined
@@ -12814,6 +12842,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         ? ThreadId.make(task.remote_thread_id!)
                         : null,
                   taskId: NodeId.make(task.subagent_id),
+                  ...(task.dismissed === 1 ? { dismissed: true as const } : {}),
                   ...(linked
                     ? {
                         environmentId: EnvironmentId.make(task.remote_environment_id!),

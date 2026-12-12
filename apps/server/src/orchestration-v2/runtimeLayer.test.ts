@@ -108,6 +108,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
+import { recordReplyRequest } from "./ReplyRequests.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -581,7 +582,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(McpProviderSessions.layer),
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
-  Layer.provide(layerServerConfig),
+  Layer.provideMerge(layerServerConfig),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
@@ -8769,6 +8770,235 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         `has unfinished work in a descendant. Thread ${blockerId} ${reason}`,
       );
       assert.isNull(yield* fixture.archivedAt(parentId));
+    }),
+  );
+
+  it.effect("closes only finished children and can restore a hidden task", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("close-children");
+      const parent = fixture.id("parent");
+      yield* fixture.create(parent);
+      const cases = ["finished", "running", "queued", "question", "unread", "ancestor"] as const;
+      for (const name of cases) {
+        const child = fixture.id(name);
+        yield* fixture.create(child, [threadParentTag(parent)]);
+        yield* fixture.send(child, "first");
+        if (name === "queued") {
+          yield* fixture.orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`${child}:card`),
+            threadId: child,
+            messageId: MessageId.make(`${child}:card`),
+            text: "An agent finished.",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "subagent", childThreadId: parent },
+              outcome: "completed",
+              summary: "Agent result",
+            },
+            dispatchMode: { type: "queue_after_active" },
+          });
+        }
+        if (name === "queued") {
+          const queued = (yield* fixture.projection(child)).runs.find(
+            (run) => run.status === "queued",
+          )!;
+          yield* fixture.write([
+            {
+              id: EventId.make(`${queued.id}:held`),
+              type: "run.updated",
+              threadId: child,
+              runId: queued.id,
+              occurredAt: yield* DateTime.now,
+              payload: { ...queued, queueHeld: true },
+            },
+          ]);
+        }
+        if (name !== "running") yield* fixture.completeRun(child);
+        if (name === "finished" || name === "ancestor") {
+          yield* fixture.orchestrator.dispatch({
+            type: "thread.visit",
+            threadId: child,
+            commandId: CommandId.make(`${child}:visited`),
+            visitedAt: DateTime.formatIso(yield* DateTime.now),
+          });
+        }
+        if (name === "question") yield* fixture.askQuestion(child);
+        if (name === "unread") {
+          yield* fixture.orchestrator.dispatch({
+            type: "thread.mark-unread",
+            threadId: child,
+            commandId: CommandId.make(`${child}:unread`),
+          });
+        }
+      }
+      const grandchild = fixture.id("grandchild");
+      yield* fixture.create(grandchild, [threadParentTag(fixture.id("ancestor"))]);
+      yield* fixture.send(grandchild, "first");
+      const { thread } = yield* fixture.projection(parent);
+      const taskId = NodeId.make(`${parent}:task-only`);
+      yield* fixture.write([
+        {
+          id: EventId.make(`${taskId}:completed`),
+          type: "subagent.updated",
+          threadId: parent,
+          nodeId: taskId,
+          occurredAt: thread.updatedAt,
+          payload: {
+            id: taskId,
+            threadId: parent,
+            runId: null,
+            parentNodeId: taskId,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: modelSelection.instanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Review.",
+            title: null,
+            model: null,
+            status: "completed",
+            result: "Done.",
+            startedAt: thread.updatedAt,
+            completedAt: thread.updatedAt,
+            updatedAt: thread.updatedAt,
+          },
+        },
+      ]);
+      const orchestrator = fixture.orchestrator;
+      assert.equal(yield* orchestrator.countClosableChildren(parent), 2);
+      const { children } = yield* orchestrator.closeFinishedChildren(parent);
+      const byThread = new Map(children.map((child) => [child.threadId, child]));
+      assert.equal(byThread.get(fixture.id("finished"))?.status, "archived");
+      assert.match(byThread.get(fixture.id("running"))?.reason ?? "", /running/);
+      assert.match(byThread.get(fixture.id("queued"))?.reason ?? "", /queued/);
+      assert.match(byThread.get(fixture.id("question"))?.reason ?? "", /question/);
+      assert.match(byThread.get(fixture.id("unread"))?.reason ?? "", /unread/);
+      assert.match(byThread.get(fixture.id("ancestor"))?.reason ?? "", /descendant/);
+      assert.deepInclude(children, { threadId: null, taskId, status: "hidden" });
+      assert.isNotNull(yield* fixture.archivedAt(fixture.id("finished")));
+      for (const name of cases.slice(1)) assert.isNull(yield* fixture.archivedAt(fixture.id(name)));
+      const family = (includeArchived: boolean) =>
+        orchestrator.getThreadChildren({ threadId: parent, depth: 1, includeArchived });
+      assert.isFalse((yield* family(false)).some((child) => child.taskId === taskId));
+      const { dismissed, ...reportedAgain } = (yield* fixture.projection(parent)).subagents[0]!;
+      assert.isTrue(dismissed);
+      const now = yield* DateTime.now;
+      yield* fixture.write([
+        {
+          id: EventId.make(`${taskId}:reported-again`),
+          type: "subagent.updated",
+          threadId: parent,
+          nodeId: taskId,
+          occurredAt: now,
+          payload: { ...reportedAgain, updatedAt: now },
+        },
+      ]);
+      assert.isTrue(
+        (yield* family(true)).some((child) => child.taskId === taskId && child.dismissed),
+      );
+      yield* orchestrator.unhideChildTask(parent, taskId);
+      assert.isTrue((yield* family(false)).some((child) => child.taskId === taskId));
+    }),
+  );
+
+  it.effect("keeps a child open while a reply is owed in either direction", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("close-child-replies");
+      const parent = fixture.id("parent");
+      yield* fixture.create(parent);
+      for (const direction of ["incoming", "outgoing"] as const) {
+        const child = fixture.id(direction);
+        const other = fixture.id(`${direction}-peer`);
+        yield* fixture.create(child, [threadParentTag(parent)]);
+        yield* fixture.create(other);
+        const [sender, receiver] = direction === "incoming" ? [other, child] : [child, other];
+        const messageId = MessageId.make(`${receiver}:reply-request`);
+        assert.isTrue(
+          yield* recordReplyRequest({ messageId, receiver, sender, reply: true }).pipe(
+            Effect.provide(layerPlatformTest),
+          ),
+        );
+        yield* fixture.orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${receiver}:reply-request`),
+          threadId: receiver,
+          messageId,
+          text: "Please reply.",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        if (receiver !== child) yield* fixture.send(child, "first");
+        yield* fixture.completeRun(receiver);
+        if (receiver !== child) yield* fixture.completeRun(child);
+        yield* fixture.orchestrator.dispatch({
+          type: "thread.visit",
+          threadId: child,
+          commandId: CommandId.make(`${child}:visited`),
+          visitedAt: DateTime.formatIso(yield* DateTime.now),
+        });
+      }
+      const result = yield* fixture.orchestrator.closeFinishedChildren(parent);
+      assert.lengthOf(result.children, 2);
+      for (const child of result.children) {
+        assert.equal(child.status, "skipped");
+        assert.match(child.reason ?? "", /reply/);
+      }
+    }),
+  );
+
+  it.effect("rechecks a child at commit when work starts after the family read", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("close-child-race");
+      const sink = yield* EventSink.EventSinkV2;
+      const parent = fixture.id("parent");
+      const child = fixture.id("child");
+      const grandchild = fixture.id("grandchild");
+      yield* fixture.create(parent);
+      yield* fixture.create(child, [threadParentTag(parent)]);
+      yield* fixture.create(grandchild, [threadParentTag(child)]);
+      yield* fixture.send(child, "first");
+      yield* fixture.completeRun(child);
+      yield* fixture.orchestrator.dispatch({
+        type: "thread.visit",
+        threadId: child,
+        commandId: CommandId.make(`${child}:visited`),
+        visitedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      assert.equal(yield* fixture.orchestrator.countClosableChildren(parent), 1);
+
+      const ready = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      const commit = sink.commitCommand;
+      const spy = vi
+        .spyOn(sink, "commitCommand")
+        .mockImplementation((input) =>
+          input.commandType === "thread.archive"
+            ? Deferred.succeed(ready, undefined).pipe(
+                Effect.andThen(Deferred.await(proceed)),
+                Effect.andThen(commit(input)),
+              )
+            : commit(input),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+      const close = yield* fixture.orchestrator
+        .closeFinishedChildren(parent)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.raceFirst(Deferred.await(ready), Fiber.await(close));
+      yield* fixture.send(grandchild, "first");
+      yield* Deferred.succeed(proceed, undefined);
+      const { children } = yield* Fiber.join(close);
+      assert.equal(children[0]?.status, "skipped");
+      assert.match(children[0]?.reason ?? "", /descendant/);
+      assert.isNull(yield* fixture.archivedAt(child));
     }),
   );
 
