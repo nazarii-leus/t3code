@@ -9,11 +9,16 @@ import * as Effect from "effect/Effect";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import type { ReplyRequest, ReplyRequests } from "./ReplyRequests.ts";
 
+type ReplyPreferences = Pick<ReplyRequests, "byMessage">;
+
 export const makeCloseReplyCheck = (
   projections: Pick<ProjectionStoreV2Shape, "findThread" | "getMessagesById" | "getThreadRecords">,
-  read: Effect.Effect<ReplyRequests>,
-) =>
-  Effect.map(read, (requests) => {
+  read: Effect.Effect<ReplyPreferences>,
+) => {
+  const indexes = new WeakMap<ReplyPreferences, ReadonlyMap<string, ReplyRequest[]>>();
+  const requestsByThread = (requests: ReplyPreferences) => {
+    const cached = indexes.get(requests);
+    if (cached !== undefined) return cached;
     const byThread = new Map<string, ReplyRequest[]>();
     for (const request of requests.byMessage.values()) {
       if (!request.reply || request.sender === request.receiver) continue;
@@ -23,7 +28,12 @@ export const makeCloseReplyCheck = (
         else entries.push(request);
       }
     }
+    indexes.set(requests, byThread);
+    return byThread;
+  };
 
+  return Effect.map(read, (requests) => {
+    const byThread = requestsByThread(requests);
     const replyIsOwed = Effect.fnUntraced(function* (request: ReplyRequest) {
       const sender = ThreadId.make(request.sender);
       const receiver = ThreadId.make(request.receiver);
@@ -69,3 +79,4 @@ export const makeCloseReplyCheck = (
       return false;
     });
   });
+};

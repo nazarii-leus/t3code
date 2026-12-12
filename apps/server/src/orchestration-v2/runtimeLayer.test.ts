@@ -8952,6 +8952,32 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(child.status, "skipped");
         assert.match(child.reason ?? "", /reply/);
       }
+      const incoming = fixture.id("incoming");
+      const requester = fixture.id("incoming-peer");
+      const run = (yield* fixture.projection(incoming)).runs[0]!;
+      const key = `${incoming}:${run.id}`;
+      yield* fixture.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:child-result:${key}`),
+        threadId: requester,
+        messageId: MessageId.make(`message:child-result:${key}`),
+        text: "Here is the result.",
+        attachments: [],
+        notification: {
+          source: { kind: "subagent", childThreadId: incoming },
+          outcome: "completed",
+          summary: "Agent result",
+        },
+        createdBy: "agent",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
+      assert.equal(children.find((child) => child.threadId === incoming)?.status, "archived");
+      assert.equal(
+        children.find((child) => child.threadId === fixture.id("outgoing"))?.status,
+        "skipped",
+      );
     }),
   );
 

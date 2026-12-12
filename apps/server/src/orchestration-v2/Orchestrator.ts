@@ -1992,7 +1992,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projectionStore,
     Option.isSome(serverConfig)
       ? makeReplyRequestReader(fileSystem, path, serverConfig.value.stateDir)
-      : Effect.succeed({ byMessage: new Map(), receivers: new Set() }),
+      : Effect.succeed({ byMessage: new Map() }),
   );
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
