@@ -1,15 +1,18 @@
 import {
   CommandId,
   MessageId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type RunId,
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -51,6 +54,7 @@ const make = Effect.gen(function* () {
       text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
+        ...(task.runId == null ? {} : { sourceRunId: task.runId }),
         outcome: "updated",
         summary: `Delegated task${label === undefined ? "" : ` "${label}"`} has a question`,
       },
@@ -91,6 +95,61 @@ const make = Effect.gen(function* () {
         );
     }
   });
+
+  const wakeIfPending = Effect.fnUntraced(
+    function* (
+      child: OrchestrationV2AppThread,
+      requestId: RuntimeRequestId,
+      runId: RunId | undefined,
+    ) {
+      const parentThreadId = child.lineage.parentThreadId;
+      if (parentThreadId === null) return;
+      const request = yield* projections.getRuntimeRequest(child.id, requestId);
+      if (request?.kind !== "user_input" || request.status !== "pending") return;
+
+      const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
+      const run =
+        runs.find((run) => run.id === runId) ??
+        runs.reduce<(typeof runs)[number] | undefined>(
+          (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
+          undefined,
+        );
+      const taskId =
+        run?.delegatedTaskId ??
+        (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
+      if (taskId === undefined) return;
+      const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"], {
+        subagentIds: [taskId],
+        runStatuses: ["preparing", "starting", "running"],
+      });
+      const task = parent.subagents.find(
+        (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
+      );
+      if (
+        task === undefined ||
+        ["completed", "failed", "cancelled", "interrupted"].includes(task.status) ||
+        parent.thread.archivedAt !== null ||
+        parent.thread.deletedAt !== null
+      )
+        return;
+
+      // A blocking delegate_task wait delivers the question itself.
+      if (
+        task.completionWake === "settled_only" &&
+        request.responseCapability.type === "live" &&
+        parent.runs.some(
+          (run) =>
+            run.id === task.runId &&
+            (run.status === "preparing" || run.status === "starting" || run.status === "running"),
+        )
+      )
+        return;
+
+      yield* wakeParent(task, request);
+    },
+    (effect) =>
+      effect.pipe(Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") })),
+  );
 
   // Runs for every domain event; most events return before any work is needed.
   const handle: DelegatedTaskQuestionReactor["Service"]["handle"] = Effect.fnUntraced(
@@ -180,42 +239,11 @@ const make = Effect.gen(function* () {
       const child = yield* projections.getThread(event.threadId);
       const parentThreadId = child.lineage.parentThreadId;
       if (parentThreadId === null) return;
-      const request = yield* projections.getRuntimeRequest(event.threadId, event.payload.id);
-      if (event.payload.status !== "pending" || request?.status !== "pending") {
+      if (event.payload.status !== "pending") {
         yield* cancelQueuedWakes(parentThreadId, [event.payload.id]);
         return;
       }
-      const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);
-      const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
-      const run =
-        runs.find((run) => run.id === event.runId) ??
-        runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-      const taskId =
-        run?.delegatedTaskId ??
-        (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
-      const task = parent.subagents.find(
-        (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
-      );
-      if (
-        task === undefined ||
-        parent.thread.archivedAt !== null ||
-        parent.thread.deletedAt !== null
-      ) {
-        return;
-      }
-      // A blocking delegate_task wait delivers the question itself.
-      if (
-        task.completionWake === "settled_only" &&
-        event.payload.responseCapability.type === "live" &&
-        parent.runs.some(
-          (run) =>
-            run.id === task.runId &&
-            (run.status === "preparing" || run.status === "starting" || run.status === "running"),
-        )
-      ) {
-        return;
-      }
-      yield* wakeParent(task, request);
+      yield* wakeIfPending(child, event.payload.id, event.runId);
     },
     (effect, event) =>
       effect.pipe(
@@ -269,6 +297,58 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("delegated task question event stream failed", { cause }),
+        ),
+      ),
+    );
+    yield* forkParked(
+      Effect.gen(function* () {
+        const children = yield* projections.listActiveSubagentThreadIds();
+        yield* Effect.forEach(
+          children,
+          (childId) =>
+            Effect.gen(function* () {
+              const { thread, runtimeRequests } = yield* projections.getThreadRecords(
+                childId,
+                ["runtimeRequests"],
+                { runtimeRequestStatuses: ["pending"] },
+              );
+              if (thread.lineage.parentThreadId === null) return;
+              const questions = runtimeRequests.filter((request) => request.kind === "user_input");
+              if (questions.length === 0) return;
+              const { nodes } = yield* projections.getThreadRecords(childId, ["nodes"], {
+                nodeIds: questions.map((request) => request.nodeId),
+              });
+              const runByNode = new Map(nodes.map((node) => [node.id, node.runId]));
+              for (const question of questions) {
+                yield* parentReactions.run(
+                  thread.lineage.parentThreadId,
+                  wakeIfPending(
+                    thread,
+                    question.id,
+                    runByNode.get(question.nodeId) ?? undefined,
+                  ).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("reconciling a delegated task question failed", {
+                        childId,
+                        requestId: question.id,
+                        cause,
+                      }),
+                    ),
+                  ),
+                );
+              }
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("loading delegated task questions failed", { childId, cause }),
+              ),
+            ),
+          { concurrency: 8, discard: true },
+        );
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("loading delegated task threads for question reconciliation failed", {
+            cause,
+          }),
         ),
       ),
     );
