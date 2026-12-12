@@ -98,7 +98,6 @@ import {
   ProjectId,
   ProviderInstanceId,
   threadDrawnParentOf,
-  threadParentTag,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -110,6 +109,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -773,6 +773,7 @@ export interface ProjectionStoreV2Shape {
 
   readonly apply: (
     event: OrchestrationV2DomainEvent,
+    sequence?: number,
   ) => Effect.Effect<void, ProjectionStoreV2Error>;
   readonly getPullRequestSnapshot: (options: {
     readonly threadId?: ThreadId;
@@ -2907,10 +2908,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       { readonly sequence: number; readonly index: TimelineIndex }
     >();
 
+    let parentTagIndex:
+      | {
+          readonly projectedThrough: number;
+          readonly children: ReadonlyMap<string, ReadonlyArray<string>>;
+        }
+      | undefined;
+    let parentTagsChangedAt = 0;
+    let unsequencedTagRevision = 0;
+
     const apply: ProjectionStoreV2Shape["apply"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
-        function* (event) {
+        function* (event, sequence) {
           for (const [key, cached] of timelineIndexes) {
             if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
           }
@@ -2975,6 +2985,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
+              if (
+                event.type === "thread.tags-updated" ||
+                ((event.type === "thread.created" || event.type === "thread.deleted") &&
+                  event.payload.tags?.some((tag) => tag.startsWith("parent:")))
+              ) {
+                if (sequence === undefined) {
+                  // Direct projection replay has no committed sequence until the replay ends.
+                  unsequencedTagRevision++;
+                  parentTagIndex = undefined;
+                } else {
+                  parentTagsChangedAt = Math.max(parentTagsChangedAt, sequence);
+                }
+              }
               const payloadJson = yield* encodeThreadPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               const settledAt = nullableStringField(payload, "settledAt");
@@ -8282,41 +8305,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
         Effect.mapError(controlReadError(threadId)),
       );
-    const listThreadsNamingParents: ProjectionStoreV2Shape["listThreadsNamingParents"] = (
-      threadIds,
-    ) =>
-      sql<{
-        readonly thread_id: string;
-        readonly relationship_to_parent: string | null;
-        readonly parent_thread_id: string | null;
-        readonly tags: string | null;
-      }>`SELECT
-          t.thread_id,
-          json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
-          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
-          json_extract(t.payload_json, '$.tags') AS tags
-        FROM orchestration_v2_projection_threads t
-        WHERE t.deleted_at IS NULL
-          AND json_valid(t.payload_json)
-          AND (json_extract(t.payload_json, '$.lineage.parentThreadId') IN (
-              SELECT value FROM json_each(${encodeIdList(threadIds)}))
-            OR EXISTS (SELECT 1 FROM json_each(t.payload_json, '$.tags') AS tag
-              WHERE tag.value IN (SELECT value FROM json_each(${encodeIdList(
-                threadIds.map(threadParentTag),
-              )}))))
-        ORDER BY t.thread_id`.pipe(
-        Effect.map((rows) =>
-          rows.map((row) => ({
-            id: ThreadId.make(row.thread_id),
-            tags: row.tags === null ? [] : decodeIndexTags(row.tags),
-            lineage: {
-              relationshipToParent: row.relationship_to_parent,
-              parentThreadId: row.parent_thread_id,
-            },
-          })),
-        ),
-        Effect.mapError(controlReadError(threadIds[0] ?? ThreadId.make(""))),
-      );
+    const listThreadsNamingParents: ProjectionStoreV2Shape["listThreadsNamingParents"] = Effect.fn(
+      "ProjectionStore.listThreadsNamingParents",
+    )(
+      function* (threadIds) {
+        return yield* withParentTagIndex((index) =>
+          Effect.gen(function* () {
+            const parentIds = encodeIdList(threadIds);
+            const taggedIds = encodeIdList(threadIds.flatMap((id) => index.get(id) ?? []));
+            const rows = yield* sql<{
+              readonly thread_id: string;
+              readonly relationship_to_parent: string | null;
+              readonly parent_thread_id: string | null;
+              readonly tags: string | null;
+            }>`
+          SELECT t.thread_id, ${lineageRelation} AS relationship_to_parent,
+            ${lineageParent} AS parent_thread_id, ${indexedField("$.tags")} AS tags
+          FROM orchestration_v2_projection_threads t
+          WHERE t.deleted_at IS NULL AND (
+            t.thread_id IN (SELECT value FROM json_each(${taggedIds}))
+            OR (${lineageRoot} IN (${rootsOf(parentIds)})
+              AND ${lineageParent} IN (SELECT value FROM json_each(${parentIds})))
+          )
+          ORDER BY t.thread_id
+        `;
+            return rows.map((row) => ({
+              id: ThreadId.make(row.thread_id),
+              tags: row.tags === null ? [] : decodeIndexTags(row.tags),
+              lineage: {
+                relationshipToParent: row.relationship_to_parent,
+                parentThreadId: row.parent_thread_id,
+              },
+            }));
+          }),
+        );
+      },
+      (effect, threadIds) =>
+        effect.pipe(Effect.mapError(controlReadError(threadIds[0] ?? ThreadId.make("")))),
+    );
+
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -11564,7 +11591,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunCompletedAt =
             row.owner_task_completed_at === null
               ? null
-              : DateTime.makeUnsafe(row.owner_task_completed_at);
+              : Option.getOrNull(DateTime.make(row.owner_task_completed_at));
         }
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
@@ -12440,12 +12467,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
     const hasParentTag = sql`instr(t.payload_json, '"parent:') > 0`;
+    const lineageRoot = indexedField("$.lineage.rootThreadId");
+    const rootsOf = (parentIds: string) => sql`
+      SELECT CASE WHEN json_valid(parent.payload_json)
+        THEN json_extract(parent.payload_json, '$.lineage.rootThreadId') END
+      FROM orchestration_v2_projection_threads parent
+      WHERE parent.thread_id IN (SELECT value FROM json_each(${parentIds}))
+    `;
     const lineageParent = indexedField("$.lineage.parentThreadId");
     const lineageRelation = indexedField("$.lineage.relationshipToParent");
     const sideChat = indexedField("$.lineage.sideChat");
     // Match subSessionParentOf: ignore inherited fork/task tags and take the last parent tag.
     const childSessionParent = sql`CASE
-      WHEN ${hasParentTag} AND json_valid(t.payload_json)
+      WHEN json_valid(t.payload_json)
         AND ${lineageRelation} IS NOT 'fork' AND ${lineageRelation} IS NOT 'subagent'
       THEN (
         SELECT CASE WHEN tag.value <> 'parent:none' THEN substr(tag.value, 8) END
@@ -12455,39 +12489,105 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )
     END`;
 
+    // The existing lineage indexes cover forks and tasks. A committed tag change invalidates
+    // this sparse candidate index, independently of transcript activity and other shell updates.
+    const withParentTagIndex = Effect.fn("ProjectionStore.withParentTagIndex")(function* <A, E, R>(
+      read: (index: ReadonlyMap<string, ReadonlyArray<string>>) => Effect.Effect<A, E, R>,
+    ) {
+      const mayPublish = Option.isNone(yield* Effect.serviceOption(sql.transactionService));
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const revision = unsequencedTagRevision;
+          const [row] = yield* sql<{ readonly last_sequence: number }>`
+          SELECT last_sequence FROM orchestration_v2_projection_metadata
+          WHERE projection_name = 'thread-projections'
+        `;
+          const projectedThrough = row?.last_sequence ?? 0;
+          const known = parentTagIndex;
+          if (
+            known !== undefined &&
+            ((mayPublish && known.projectedThrough === projectedThrough) ||
+              (known.projectedThrough <= projectedThrough &&
+                parentTagsChangedAt <= known.projectedThrough))
+          ) {
+            return yield* read(known.children);
+          }
+
+          const children = new Map<string, Array<string>>();
+          const candidates = yield* sql<{
+            readonly thread_id: string;
+            readonly tags: string | null;
+          }>`
+          SELECT t.thread_id, ${indexedField("$.tags")} AS tags
+          FROM orchestration_v2_projection_threads t
+          WHERE t.deleted_at IS NULL AND ${hasParentTag}
+        `;
+          for (const candidate of candidates) {
+            if (candidate.tags === null) continue;
+            for (const tag of new Set(decodeIndexTags(candidate.tags))) {
+              if (!tag.startsWith("parent:") || tag.length <= 7 || tag === "parent:none") continue;
+              const parent = tag.slice(7);
+              const siblings = children.get(parent);
+              if (siblings === undefined) children.set(parent, [candidate.thread_id]);
+              else siblings.push(candidate.thread_id);
+            }
+          }
+          // Keep only snapshots from outside any caller transaction, which might roll back.
+          if (mayPublish && revision === unsequencedTagRevision) {
+            parentTagIndex = { projectedThrough, children };
+          }
+          return yield* read(children);
+        }),
+      );
+    });
+
     const listChildSessionIds: ProjectionStoreV2Shape["listChildSessionIds"] = Effect.fn(
       "ProjectionStore.listChildSessionIds",
     )(
       function* (threadId) {
-        // Materialize the stored relationships once so the walk does not rescan the projection.
-        // UNION makes each thread appear once, including in cyclic legacy families.
-        const rows = yield* sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`
-        WITH RECURSIVE edges AS MATERIALIZED (
-          SELECT t.thread_id, ${childSessionParent} AS session_parent,
-            CASE WHEN ${lineageRelation} = 'subagent' OR ${sideChat} = 1
-              THEN ${lineageParent} END AS lineage_parent
-          FROM orchestration_v2_projection_threads t
-          WHERE t.deleted_at IS NULL
-            AND (${hasParentTag} OR ${lineageRelation} = 'subagent' OR ${sideChat} = 1)
-        ), branch(thread_id) AS (
-          SELECT ${threadId}
-          UNION
-          SELECT edge.thread_id FROM branch JOIN edges edge ON edge.session_parent = branch.thread_id
-          UNION
-          SELECT edge.thread_id FROM branch JOIN edges edge ON edge.lineage_parent = branch.thread_id
-        )
-        SELECT edge.thread_id, edge.session_parent AS parent_thread_id
-        FROM branch JOIN edges edge ON edge.session_parent = branch.thread_id
-        ORDER BY edge.thread_id
-      `;
-        const children = new Map<ThreadId, Array<ThreadId>>();
-        for (const row of rows) {
-          const parentId = ThreadId.make(row.parent_thread_id);
-          const siblings = children.get(parentId) ?? [];
-          siblings.push(ThreadId.make(row.thread_id));
-          children.set(parentId, siblings);
-        }
-        return children;
+        return yield* withParentTagIndex((index) =>
+          Effect.gen(function* () {
+            type Edge = { readonly thread_id: string; readonly parent_thread_id: string };
+            const children = new Map<ThreadId, Array<ThreadId>>();
+            const seen = new Set([threadId]);
+            let level = [threadId];
+            while (level.length > 0) {
+              const parentIds = encodeIdList(level);
+              const taggedIds = encodeIdList(level.flatMap((id) => index.get(id) ?? []));
+              const [tagged, nested] = yield* Effect.all([
+                sql<Edge>`
+                SELECT t.thread_id, ${childSessionParent} AS parent_thread_id
+                FROM orchestration_v2_projection_threads t
+                WHERE t.thread_id IN (SELECT value FROM json_each(${taggedIds}))
+                  AND t.deleted_at IS NULL AND parent_thread_id IN (SELECT value FROM json_each(${parentIds}))
+                ORDER BY t.thread_id
+              `,
+                sql<Edge>`
+                SELECT t.thread_id, ${lineageParent} AS parent_thread_id
+                FROM orchestration_v2_projection_threads t
+                WHERE ${lineageRoot} IN (${rootsOf(parentIds)})
+                  AND t.deleted_at IS NULL
+                  AND (${lineageRelation} = 'subagent' OR ${sideChat} = 1)
+                  AND ${lineageParent} IN (SELECT value FROM json_each(${parentIds}))
+              `,
+              ]);
+              for (const row of tagged) {
+                const parentId = ThreadId.make(row.parent_thread_id);
+                const siblings = children.get(parentId) ?? [];
+                siblings.push(ThreadId.make(row.thread_id));
+                children.set(parentId, siblings);
+              }
+              level = [];
+              for (const row of [...tagged, ...nested]) {
+                const id = ThreadId.make(row.thread_id);
+                if (seen.has(id)) continue;
+                seen.add(id);
+                level.push(id);
+              }
+            }
+            return children;
+          }),
+        );
       },
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
@@ -12495,7 +12595,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const hasThreadFamilyChildren: ProjectionStoreV2Shape["hasThreadFamilyChildren"] = Effect.fn(
       "ProjectionStore.hasThreadFamilyChildren",
     )(function* (threadId) {
-      const [row] = yield* sql<{ readonly has_children: number }>`
+      return yield* withParentTagIndex((index) =>
+        Effect.gen(function* () {
+          const taggedIds = encodeIdList(index.get(threadId) ?? []);
+          const [row] = yield* sql<{ readonly has_children: number }>`
           SELECT EXISTS (
             SELECT 1
             FROM orchestration_v2_projection_subagents task
@@ -12509,8 +12612,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT 1
             FROM (
               SELECT t.thread_id FROM orchestration_v2_projection_threads t
-              WHERE t.deleted_at IS NULL AND ${hasParentTag}
-                AND ${childSessionParent} = ${threadId}
+              WHERE t.thread_id IN (SELECT value FROM json_each(${taggedIds}))
+                AND t.deleted_at IS NULL AND ${childSessionParent} = ${threadId}
               UNION ALL
               SELECT t.thread_id
               FROM orchestration_v2_projection_threads t
@@ -12540,7 +12643,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
           ) AS has_children
         `;
-      return row?.has_children === 1;
+          return row?.has_children === 1;
+        }),
+      );
     }, Effect.mapError(shellSnapshotReadError));
 
     const getFamilyThreadStatuses = Effect.fn("ProjectionStore.getFamilyThreadStatuses")(function* (
@@ -12596,7 +12701,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const readThreadChildren = Effect.fn("ProjectionStore.readThreadChildren")(
       function* (
         { threadId, depth, includeArchived }: ThreadChildrenInput,
-        page?: ThreadChildrenPageInput,
+        page: ThreadChildrenPageInput | undefined,
+        taggedChildIds: ReadonlyMap<string, ReadonlyArray<string>>,
       ): Effect.fn.Return<ThreadChildrenPage, unknown> {
         type ThreadRow = {
           readonly thread_id: string;
@@ -12641,31 +12747,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           siblings.push(row);
           threadChildren.set(ThreadId.make(parent), siblings);
         };
-        // A child session hangs on a `parent:` tag, which no index covers: one pass over the raw
-        // text leaves the JSON of threads without one unparsed. Each level then reads its rows.
-        const taggedChildIds = new Map<string, Array<string>>();
-        for (const row of yield* sql<{
-          readonly thread_id: string;
-          readonly relationship_to_parent: string | null;
-          readonly tags: string | null;
-        }>`
-          SELECT
-            t.thread_id,
-            ${indexedField("$.lineage.relationshipToParent")} AS relationship_to_parent,
-            ${indexedField("$.tags")} AS tags
-          FROM orchestration_v2_projection_threads t
-          WHERE t.deleted_at IS NULL${listed} AND instr(t.payload_json, '"parent:') > 0
-        `) {
-          const parent = threadDrawnParentOf({
-            tags: row.tags === null ? undefined : decodeIndexTags(row.tags),
-            lineage: { relationshipToParent: row.relationship_to_parent, parentThreadId: null },
-          });
-          if (parent === null) continue;
-          const children = taggedChildIds.get(parent) ?? [];
-          children.push(row.thread_id);
-          taggedChildIds.set(parent, children);
-        }
-
         type Member = {
           readonly entry: Omit<
             OrchestrationV2ThreadFamilyEntry,
@@ -12680,6 +12761,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // Each level reads the task records of the threads on it, so the last one counts children.
         let level: ReadonlyArray<ThreadId> = [threadId];
         const seen = new Set<ThreadId>(level);
+        const taskDetails = sql`CASE WHEN task.child_thread_id IS NULL AND json_valid(task.payload_json)
+          THEN task.payload_json END`;
         for (let current = 1; current <= depth + 1 && level.length > 0; current++) {
           const taskRows = yield* sql<{
             readonly subagent_id: string;
@@ -12709,21 +12792,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               task.started_at,
               task.updated_at,
               -- Only a task without a thread here parses its payload, with its prompt.
-              CASE WHEN task.child_thread_id IS NULL
-                THEN json_extract(task.payload_json, '$.title') END AS title,
-              CASE WHEN task.child_thread_id IS NULL
-                THEN json_extract(task.payload_json, '$.remoteChild.environmentId') END
-                AS remote_environment_id,
-              CASE WHEN task.child_thread_id IS NULL
-                THEN json_extract(task.payload_json, '$.remoteChild.threadId') END
-                AS remote_thread_id,
-              CASE WHEN task.child_thread_id IS NULL
-                THEN COALESCE(
-                  json_extract(task.payload_json, '$.remoteChild.title'),
-                  json_extract(task.payload_json, '$.remoteChild.label')
-                ) END AS remote_title,
-              CASE WHEN task.child_thread_id IS NULL
-                THEN json_extract(task.payload_json, '$.remoteChild.label') END AS remote_label,
+              json_extract(${taskDetails}, '$.title') AS title,
+              json_extract(${taskDetails}, '$.remoteChild.environmentId') AS remote_environment_id,
+              json_extract(${taskDetails}, '$.remoteChild.threadId') AS remote_thread_id,
+              COALESCE(
+                json_extract(${taskDetails}, '$.remoteChild.title'),
+                json_extract(${taskDetails}, '$.remoteChild.label')
+              ) AS remote_title,
+              json_extract(${taskDetails}, '$.remoteChild.label') AS remote_label,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs run
                 WHERE run.run_id = task.run_id AND run.status = 'rolled_back'
@@ -12772,12 +12848,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE t.deleted_at IS NULL${listed}
               AND (
                 (
-                  ${indexedField("$.lineage.rootThreadId")} IN (
-                    SELECT CASE WHEN json_valid(level.payload_json)
-                      THEN json_extract(level.payload_json, '$.lineage.rootThreadId') END
-                    FROM orchestration_v2_projection_threads level
-                    WHERE level.thread_id IN (SELECT value FROM json_each(${levelIds}))
-                  )
+                  ${lineageRoot} IN (${rootsOf(levelIds)})
                   AND ${indexedField("$.lineage.parentThreadId")} IN (
                     SELECT value FROM json_each(${levelIds})
                   )
@@ -12917,16 +12988,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             member.entry.kind === "linked_task" || member.entry.threadId === null
               ? undefined
               : statuses.get(member.entry.threadId);
+          if (
+            shell === undefined &&
+            member.entry.threadId !== null &&
+            member.entry.kind !== "linked_task"
+          ) {
+            yield* Effect.logWarning("orchestration-v2.family.thread-status-missing", {
+              parentThreadId: member.entry.parentThreadId,
+              threadId: member.entry.threadId,
+              taskId: member.entry.taskId,
+            });
+          }
           const threadState = shell?.status ?? null;
           const taskState =
             member.taskStatus === null ? null : shellStatusFromTaskStatus(member.taskStatus);
           const live = (status: OrchestrationV2ShellThreadStatus) =>
             status !== "idle" && !FINISHED_THREAD_STATUSES.has(status);
           const runRequestedAt = shell?.latestRunRequestedAt ?? null;
+          const taskCompletedAt =
+            member.taskCompletedAt === null || runRequestedAt === null
+              ? null
+              : Option.getOrNull(DateTime.make(member.taskCompletedAt));
           const newerRun =
-            member.taskCompletedAt !== null &&
+            taskCompletedAt !== null &&
             runRequestedAt !== null &&
-            DateTime.isGreaterThan(runRequestedAt, DateTime.makeUnsafe(member.taskCompletedAt));
+            DateTime.isGreaterThan(runRequestedAt, taskCompletedAt);
           const state =
             taskState === null ||
             (threadState !== null && !live(taskState) && (live(threadState) || newerRun))
@@ -12967,8 +13053,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         return { entries, total: filterFinished ? eligibleCount : ordered.length };
       },
-      sql.withTransaction,
-      Effect.mapError(shellSnapshotReadError),
+      (effect, { threadId }) =>
+        effect.pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("orchestration-v2.family.read-failed", { threadId, cause }),
+          ),
+        ),
     );
 
     const readOnReader =
@@ -12987,10 +13077,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       getThreadChildren: readOnReader((input: ThreadChildrenInput) =>
-        readThreadChildren(input).pipe(Effect.map(({ entries }) => entries)),
+        withParentTagIndex((index) => readThreadChildren(input, undefined, index)).pipe(
+          Effect.map(({ entries }) => entries),
+          Effect.mapError(controlReadError(input.threadId)),
+        ),
       ),
       getThreadChildrenPage: readOnReader((input: ThreadChildrenPageInput) =>
-        readThreadChildren(input, input),
+        withParentTagIndex((index) => readThreadChildren(input, input, index)).pipe(
+          Effect.mapError(controlReadError(input.threadId)),
+        ),
       ),
       listChildSessionIds: readOnReader(listChildSessionIds),
       hasThreadFamilyChildren: readOnReader(hasThreadFamilyChildren),

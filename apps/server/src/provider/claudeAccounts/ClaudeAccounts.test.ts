@@ -208,18 +208,21 @@ const service = Effect.fn("service")(function* (
           version: "2.1.328",
           auth: { status: "authenticated" },
           models: [{ slug: "claude-fable-5-2" }],
-          usageLimits: (typeof activeUsage === "function" ? activeUsage() : activeUsage) ?? {
-            checkedAt: "2026-11-21T12:00:00.000Z",
-            windows: [
-              {
-                id: "five_hour",
-                kind: "session",
-                label: "5-hour",
-                usedPercent: 100,
-                resetsAt: "2100-01-01T00:00:00.000Z",
-              },
-            ],
-          },
+          usageLimits:
+            typeof activeUsage === "function"
+              ? activeUsage()
+              : (activeUsage ?? {
+                  checkedAt: "2026-11-21T12:00:00.000Z",
+                  windows: [
+                    {
+                      id: "five_hour",
+                      kind: "session",
+                      label: "5-hour",
+                      usedPercent: 100,
+                      resetsAt: "2100-01-01T00:00:00.000Z",
+                    },
+                  ],
+                }),
         }) as unknown as ServerProvider,
     ),
     refreshActive,
@@ -264,15 +267,7 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
       "switches from the limited account, and a later failure report doesn't switch again",
       () =>
         Effect.gen(function* () {
-          let switched = false;
-          const t = yield* service({}, undefined, () =>
-            switched
-              ? {
-                  checkedAt: "2026-11-21T12:00:00.000Z",
-                  windows: [{ id: "five_hour", kind: "session", label: "5-hour", usedPercent: 20 }],
-                }
-              : undefined,
-          );
+          const t = yield* service({}, undefined, () => undefined);
           yield* t.accounts.checkUsage(null);
           const failedAt = DateTime.formatIso(yield* DateTime.now);
           const input = {
@@ -288,7 +283,7 @@ it.layer(NodeServices.layer)("makeClaudeAccounts", (it) => {
           const after = yield* t.accounts.snapshot;
           expect(after.history[0]?.reason).toBe("usage_limit");
           // Another thread can report the same limit after T3 has switched to B.
-          switched = true;
+          expect(after.accounts.find((account) => account.active)?.usageLimits).toBeNull();
           const second = yield* t.accounts.switchForLimit(input);
           expect(second).toEqual(first);
           expect(yield* t.folderToken).toBe("rt-b");

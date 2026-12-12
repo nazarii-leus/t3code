@@ -1756,15 +1756,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       events: ReadonlyArray<ShellApplicationEvent>,
     ) {
       const coalesced = coalesceShellApplicationEvents(events);
-      if (coalesced.some((event, index) => event.sequence === coalesced[index - 1]?.sequence)) {
-        return [
-          {
-            kind: "cursor" as const,
-            sequence: coalesced.at(-1)!.sequence,
-            refreshShell: true as const,
-          },
-        ];
-      }
       const threadIds = coalesced.flatMap((stored) =>
         "aggregateKind" in stored ? [] : [stored.event.threadId],
       );
@@ -1951,7 +1942,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         return yield* fromSnapshot;
       }
 
-      // Older streams could send two rows at one cursor. A client resuming from that cursor may
+      // A single event can send two rows at one cursor. A client resuming from that cursor may
       // have cached only the first row; an authoritative snapshot repairs both together.
       if (
         input.afterSequence > (yield* applicationEvents.prunedThroughSequence) &&

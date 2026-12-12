@@ -342,8 +342,11 @@ const make = Effect.gen(function* () {
       );
       const modelOnlyLaunchRefusal = (message: string) =>
         input.tool === "t3_thread_launch" &&
-        message.startsWith("Invalid parameters for tool 't3_thread_launch': Missing key") &&
-        message.includes('["modelSelection"]["instanceId"]')
+        /\binvalid parameters\b/i.test(message) &&
+        /\bmissing (?:required )?(?:key|property)\b/i.test(message) &&
+        /(?:\bmodelSelection\.instanceId\b|\[['"]modelSelection['"]\]\s*\[['"]instanceId['"]\])/.test(
+          message,
+        )
           ? new OrchestratorMcpFailure({
               code: "invalid_request",
               message:
@@ -351,9 +354,10 @@ const make = Effect.gen(function* () {
             })
           : undefined;
       if (body.error !== undefined) {
-        // Effect's MCP server words an unknown or hidden tool exactly this way.
-        const missing =
-          body.error.code === -32602 && body.error.message === `Tool '${input.tool}' not found`;
+        const missingTool = /^tool\s+['"`]?(?<name>[\w.-]+)['"`]?\s+not found[.!]?$/i.exec(
+          body.error.message.trim(),
+        )?.groups?.name;
+        const missing = body.error.code === -32602 && missingTool === input.tool;
         const fallback =
           input.tool === "t3_thread_family"
             ? " If available, t3_thread_list with the same environmentId and subSessionOf set to the parent thread id lists only its direct, unarchived child sessions."
