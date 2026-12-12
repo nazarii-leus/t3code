@@ -135,6 +135,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { makeReplyAcknowledger } from "../orchestration-v2/ReplyDeliveries.ts";
 import { recordReplyRequest } from "../orchestration-v2/ReplyRequests.ts";
 import { readThreadFolders, resolveThreadFolder, threadCreationTags } from "./threadFolders.ts";
 import {
@@ -1553,6 +1554,7 @@ function timelineItemsWithinBudget(
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
+  const acknowledgeReply = yield* makeReplyAcknowledger;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -4164,6 +4166,23 @@ const make = Effect.gen(function* () {
         })),
         newestFirst,
       );
+      if (
+        acknowledgeReply !== undefined &&
+        scope.thread !== undefined &&
+        (input.textOffset ?? 0) === 0
+      ) {
+        const answers = items.flatMap((item) =>
+          item.sourceThreadId === target.thread.id &&
+          item.type === "assistant_message" &&
+          item.messageId !== null &&
+          item.runId !== null &&
+          item.text !== null &&
+          !item.textTruncated
+            ? [{ messageId: item.messageId, runId: item.runId }]
+            : [],
+        );
+        yield* acknowledgeReply(threadManagement, scope.thread.threadId, target.thread, answers);
+      }
       const page = timeline.items.slice(start, start + items.length);
       const returnedRunIds = new Set(
         page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
@@ -4257,15 +4276,20 @@ const make = Effect.gen(function* () {
           );
         }
       }
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
+      const senderRunId =
+        parent === undefined ? undefined : ThreadManagementService.latestActiveRun(parent)?.id;
       // Kept before the send: the answer can come before this call returns.
       if (
-        input.reply !== undefined &&
         parent !== undefined &&
+        parent.thread.id !== target.thread.id &&
+        !(yield* threadManagement.hasReceipt(commandId)) &&
         !(yield* recordReplyRequest({
           messageId,
           receiver: target.thread.id,
           sender: parent.thread.id,
-          reply: input.reply,
+          ...(senderRunId === undefined ? {} : { senderRunId }),
+          reply: input.reply ?? subSessionParentOf(target.thread) === parent.thread.id,
         }))
       ) {
         return yield* failure(
@@ -4276,11 +4300,7 @@ const make = Effect.gen(function* () {
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.

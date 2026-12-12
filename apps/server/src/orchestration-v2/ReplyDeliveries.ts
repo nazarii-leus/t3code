@@ -1,0 +1,197 @@
+import {
+  CommandId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Command,
+  MessageId,
+  RunId,
+  ThreadId,
+  subSessionParentOf,
+} from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - stable filenames for a small identity tuple.
+import * as NodeCrypto from "node:crypto";
+
+import * as ServerConfig from "../config.ts";
+import type {
+  ProjectionRecordField,
+  ProjectionRecords,
+  ProjectionRecordFilter,
+} from "./ProjectionStore.ts";
+import { makeReplyRequestReader } from "./ReplyRequests.ts";
+
+const identity = {
+  source: ThreadId,
+  runId: RunId,
+  requester: ThreadId,
+};
+const Pending = Schema.fromJsonString(
+  Schema.Struct({
+    ...identity,
+    key: Schema.String,
+    legacyResultRunId: Schema.optional(RunId),
+    requesterRunId: Schema.optional(RunId),
+    text: Schema.String,
+    summary: Schema.String,
+    outcome: Schema.Literals(["completed", "failed", "cancelled"]),
+  }),
+);
+const Settled = Schema.fromJsonString(
+  Schema.Struct({
+    state: Schema.Literals(["admitted", "read", "unavailable"]),
+    key: Schema.optional(Schema.String),
+  }),
+);
+const encodePending = Schema.encodeEffect(Pending);
+const decodePending = Schema.decodeEffect(Pending);
+const encodeSettled = Schema.encodeEffect(Settled);
+const decodeSettled = Schema.decodeEffect(Settled);
+export type ReplyDelivery = typeof Pending.Type;
+type ReplyIdentity = Pick<ReplyDelivery, keyof typeof identity>;
+
+const locks = Effect.runSync(KeyedLock.make<string>());
+export const replyMessageId = (key: string) => MessageId.make(`message:child-result:${key}`);
+
+export function makeReplyDeliveries(fs: FileSystem.FileSystem, path: Path.Path, stateDir: string) {
+  const root = path.join(stateDir, "child-replies");
+  const pendingDir = path.join(root, "pending");
+  const settledDir = path.join(root, "settled");
+  const name = ({ source, runId, requester }: ReplyIdentity) =>
+    NodeCrypto.createHash("sha256")
+      .update(JSON.stringify([source, runId, requester]))
+      .digest("hex");
+  const read = <A, E>(file: string, decode: (text: string) => Effect.Effect<A, E>) =>
+    fs.readFileString(file).pipe(
+      Effect.catchTags({
+        PlatformError: (error) =>
+          error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(error),
+      }),
+      Effect.flatMap((text) => (text === undefined ? Effect.undefined : decode(text))),
+    );
+  const write = (dir: string, file: string, contents: string) =>
+    writeFileStringAtomically({ filePath: path.join(dir, file), contents }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+  return {
+    lock: <A, E, R>(reply: ReplyIdentity, effect: Effect.Effect<A, E, R>) =>
+      locks.withLock(path.join(root, name(reply)), effect),
+    settled: (reply: ReplyIdentity) => read(path.join(settledDir, name(reply)), decodeSettled),
+    settle: (reply: ReplyIdentity, value: typeof Settled.Type) =>
+      encodeSettled(value).pipe(
+        Effect.flatMap((contents) => write(settledDir, name(reply), contents)),
+      ),
+    stage: (reply: ReplyDelivery) =>
+      encodePending(reply).pipe(
+        Effect.flatMap((contents) => write(pendingDir, name(reply), contents)),
+      ),
+    remove: (reply: ReplyIdentity) =>
+      fs.remove(path.join(pendingDir, name(reply)), { force: true }),
+    pendingNames: fs.readDirectory(pendingDir).pipe(
+      Effect.map((names) => names.filter((file) => /^[0-9a-f]{64}$/.test(file))),
+      Effect.catchTags({
+        PlatformError: (error) =>
+          error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(error),
+      }),
+    ),
+    pending: (file: string) => read(path.join(pendingDir, file), decodePending),
+    pendingFor: (reply: ReplyIdentity) => read(path.join(pendingDir, name(reply)), decodePending),
+  };
+}
+
+interface ReplyAccess<ReadError, DispatchError> {
+  readonly getThreadRecords: <K extends ProjectionRecordField>(
+    threadId: ThreadId,
+    fields: ReadonlyArray<K>,
+    filter?: ProjectionRecordFilter,
+  ) => Effect.Effect<ProjectionRecords<K>, ReadError>;
+  readonly dispatch: (
+    command: Extract<OrchestrationV2Command, { readonly type: "queued-run.cancel" }>,
+  ) => Effect.Effect<unknown, DispatchError>;
+}
+
+type ReadAnswer = { readonly messageId: MessageId; readonly runId: RunId };
+type ReplySource = Pick<OrchestrationV2AppThread, "id" | "tags" | "lineage">;
+
+export const makeReplyAcknowledger = Effect.gen(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
+  if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) return undefined;
+  const store = makeReplyDeliveries(fs.value, path.value, config.value.stateDir);
+  const requests = makeReplyRequestReader(fs.value, path.value, config.value.stateDir);
+  return Effect.fn("ReplyDeliveries.acknowledge")(
+    function* <ReadError, DispatchError>(
+      access: ReplyAccess<ReadError, DispatchError>,
+      requester: ThreadId,
+      source: ReplySource,
+      page: ReadonlyArray<ReadAnswer>,
+    ) {
+      if (requester === source.id || page.length === 0) return;
+      if (subSessionParentOf(source) !== requester) {
+        const bySender = (yield* requests).sendersByReceiver.get(source.id);
+        if (bySender?.has(requester) !== true) return;
+      }
+      const runIds = [...new Set(page.map(({ runId }) => runId))];
+      const records = yield* access.getThreadRecords(source.id, ["runs", "messages"], {
+        runIds,
+        messageRunIds: runIds,
+        messageRoles: ["assistant"],
+      });
+      const completed = new Set(
+        records.runs.filter((run) => run.status === "completed").map((run) => run.id),
+      );
+      const shown = new Set(page.map(({ messageId }) => messageId));
+      for (const [runId, answers] of Map.groupBy(records.messages, (message) => message.runId)) {
+        const answer = answers.at(-1);
+        if (
+          runId === null ||
+          !completed.has(runId) ||
+          answer === undefined ||
+          !shown.has(answer.id) ||
+          !answer.text.trim()
+        )
+          continue;
+        const reply = { source: source.id, runId, requester };
+        yield* store.lock(
+          reply,
+          Effect.gen(function* () {
+            const previous = yield* store.settled(reply);
+            const key = previous?.key ?? (yield* store.pendingFor(reply))?.key;
+            yield* store.settle(reply, { state: "read", ...(key === undefined ? {} : { key }) });
+            if (key === undefined) return;
+            const { runs } = yield* access.getThreadRecords(requester, ["runs"]);
+            const queued = runs.find(
+              (run) =>
+                run.status === "queued" &&
+                run.startedAt === null &&
+                run.userMessageId === replyMessageId(key),
+            );
+            if (queued === undefined) return;
+            yield* access.dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make(`server:child-result-read:${key}`),
+              threadId: requester,
+              runId: queued.id,
+            });
+          }),
+        );
+      }
+    },
+    (effect, _access, requester, source) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("acknowledging a child session reply failed", {
+            source: source.id,
+            requester,
+            cause,
+          }),
+        ),
+      ),
+  );
+});
