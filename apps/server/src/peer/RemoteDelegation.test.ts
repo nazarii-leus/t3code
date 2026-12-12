@@ -259,7 +259,9 @@ const boxToolkitLayer = (thread: BoxThread) => {
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
     Effect.gen(function* () {
-      if ((yield* Ref.get(thread.launched)) !== threadId) return null;
+      if ((yield* Ref.get(thread.launched)) !== threadId || (yield* Ref.get(thread.gone))) {
+        return null;
+      }
       const linkOrigin = yield* Ref.get(thread.linkOrigin);
       return {
         ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
@@ -2035,6 +2037,77 @@ it.effect("cancel ends the task here even when the link is gone", () =>
       expect(yield* Ref.get(thread.interrupted)).toBe(0);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each(["offline", "deleted"] as const)(
+  "a linked task whose thread is %s can be stopped locally so its parent can archive",
+  (unavailable) =>
+    Effect.gen(function* () {
+      const nativeFetch = yield* FetchHttpClient.Fetch;
+      let offline = false;
+      const fetch: typeof globalThis.fetch = (input, init) =>
+        offline ? Promise.reject(new TypeError("Peer is offline")) : nativeFetch(input, init);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread);
+          const offers = yield* SubscriptionRef.make<
+            ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+          >([]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const a = yield* makeLaptop(database, offers);
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedParent(a);
+          const delegated = yield* delegateToBox(a);
+          const {
+            runs: [parent],
+          } = yield* a.orchestrator.getThreadProjection(parentThreadId);
+          const now = yield* DateTime.now;
+          yield* a.sink.write({
+            events: [
+              {
+                id: EventId.make("event:laptop-parent:finished-before-archive"),
+                type: "run.updated",
+                threadId: parentThreadId,
+                runId: parentRunId,
+                occurredAt: now,
+                payload: { ...parent!, status: "completed", completedAt: now },
+              },
+            ],
+          });
+          const archive = (id: string) =>
+            a.orchestrator.dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make(id),
+              threadId: parentThreadId,
+            });
+          const refused = yield* archive("command:archive:remote-task-running").pipe(Effect.flip);
+          expect(String(refused.cause)).toContain("has running delegated tasks");
+
+          if (unavailable === "offline") offline = true;
+          else yield* Ref.set(thread.gone, true);
+          const cancel = yield* a.call("task_cancel", { taskId: delegated.taskId });
+          expect(cancel.structuredContent).toEqual({
+            taskId: delegated.taskId,
+            status: "cancel_requested",
+          });
+          expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
+            status: "cancelled",
+            result: expect.stringContaining("could not be stopped in Box"),
+          });
+          expect(yield* Ref.get(thread.interrupted)).toBe(0);
+          yield* a.orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("command:stop:before-archive"),
+            threadId: parentThreadId,
+          });
+          yield* archive("command:archive:remote-task-stopped");
+          expect(
+            (yield* a.orchestrator.getThreadProjection(parentThreadId)).thread.archivedAt,
+          ).not.toBeNull();
+        }),
+      ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("stopping the parent stops its task there", () =>

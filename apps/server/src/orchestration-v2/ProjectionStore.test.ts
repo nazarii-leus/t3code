@@ -51,6 +51,8 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as EventSink from "./EventSink.ts";
+import * as EventStore from "./EventStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
   buildBoundedThreadProjection,
@@ -2946,6 +2948,125 @@ it.effect("a family entry with a task reads its thread's own work and unseen res
       ),
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["malformed JSON", "invalid date"] as const)(
+  "keeps a family readable with %s in a task record",
+  (damage) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const parentId = ThreadId.make("thread:family-damaged-task");
+      const childId = ThreadId.make("thread:family-damaged-task:child");
+      yield* store.apply(recordsThreadCreated(parentId));
+      yield* store.apply(recordsThreadCreated(childId));
+      const runId = RunId.make("run:family-damaged-task:child");
+      yield* store.apply({
+        id: EventId.make("event:family-damaged-task:child:run"),
+        type: "run.created",
+        threadId: childId,
+        runId,
+        occurredAt: recordsAt(2),
+        payload: {
+          id: runId,
+          threadId: childId,
+          ordinal: 1,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:family-damaged-task:child"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: recordsAt(2),
+          startedAt: recordsAt(2),
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      const [linkedId, childTaskId] = [NodeId.make("damaged-linked"), NodeId.make("damaged-child")];
+      const stamp = DateTime.formatIso(recordsAt(1));
+      yield* sql`
+      INSERT INTO orchestration_v2_projection_subagents (
+        subagent_id, thread_id, parent_node_id, provider, origin, status, child_thread_id,
+        updated_at, completed_at, payload_json
+      ) VALUES
+        (${linkedId}, ${parentId}, 'linked-node', 'codex', 'app_owned', 'completed', NULL,
+          ${stamp}, ${stamp}, ${damage === "malformed JSON" ? "{broken" : "{}"}),
+        (${childTaskId}, ${parentId}, 'child-node', 'codex', 'app_owned', 'completed', ${childId},
+          ${stamp}, ${damage === "invalid date" ? "invalid-date" : stamp}, '{}')
+    `;
+      const family = yield* store.getThreadChildren({
+        threadId: parentId,
+        depth: 1,
+        includeArchived: false,
+      });
+      assert.sameDeepMembers(
+        family.map((entry) => [entry.taskId, entry.threadId, entry.state]),
+        [
+          [linkedId, null, "completed"],
+          [childTaskId, childId, "running"],
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("family reads reuse parent tag candidates until a parent tag changes", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const parentId = ThreadId.make("thread:family-tags:parent");
+    const childId = ThreadId.make("thread:family-tags:child");
+    const event = recordsThreadCreated(childId);
+    yield* sink.write({ events: [recordsThreadCreated(parentId), event] });
+    const input = { threadId: parentId, depth: 1, includeArchived: false };
+    assert.isEmpty(yield* store.getThreadChildren(input));
+    yield* sink.write({
+      events: [recordsThreadCreated(ThreadId.make("thread:family-tags:unrelated"))],
+    });
+    const trace = traceSqlStatements();
+    assert.isEmpty(yield* store.getThreadChildren(input).pipe(Effect.withTracer(trace.tracer)));
+    assert.isFalse(
+      trace.statements.some((statement) => statement.includes("instr(t.payload_json")),
+    );
+
+    const child = yield* store.getThread(childId);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:family-tags:attach"),
+          type: "thread.tags-updated",
+          threadId: childId,
+          occurredAt: recordsAt(2),
+          payload: { ...child, tags: [`parent:${parentId}`] },
+        },
+      ],
+    });
+    assert.deepEqual(
+      (yield* store.getThreadChildren(input)).map((row) => row.threadId),
+      [childId],
+    );
+    assert.isTrue(yield* store.hasThreadFamilyChildren(parentId));
+    assert.deepEqual((yield* store.listChildSessionIds(parentId)).get(parentId), [childId]);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:family-tags:detach"),
+          type: "thread.tags-updated",
+          threadId: childId,
+          occurredAt: recordsAt(3),
+          payload: { ...child, tags: ["parent:none"] },
+        },
+      ],
+    });
+    assert.isEmpty(yield* store.getThreadChildren(input));
+    assert.isFalse(yield* store.hasThreadFamilyChildren(parentId));
+    assert.equal((yield* store.listChildSessionIds(parentId)).size, 0);
+  }).pipe(
+    Effect.provide(EventSink.layer.pipe(Layer.provide(EventStore.layer))),
+    Effect.provide(layerTest),
+  ),
 );
 
 it.effect("reads a thread's family in one transaction", () =>

@@ -368,22 +368,25 @@ function resultOfRun(
       ? (message?.text ?? turnItem.text)
       : undefined;
   const report = message?.text ?? turnItem?.text;
-  const text =
-    (failure?.type === "error"
+  const failureText =
+    failure?.type === "error"
       ? failure.failure.class === "usage_limit" && failure.nodeId === run.rootNodeId
         ? `The child task stopped at a usage limit. ${usageLimitResetMessage(failure.failure.resetAt)}`
-        : reportBeforeFailure === undefined
-          ? failure.failure.message
-          : `${failure.failure.message}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
-      : undefined) ??
-    withStopNotice(
-      projection,
-      run,
-      report ??
-        (run.status === "completed"
-          ? "Child task completed without an assistant result."
-          : `Child task ended with status ${run.status}.`),
-    );
+        : failure.failure.message
+      : undefined;
+  const text =
+    failureText !== undefined
+      ? reportBeforeFailure === undefined
+        ? failureText
+        : `${failureText}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
+      : withStopNotice(
+          projection,
+          run,
+          report ??
+            (run.status === "completed"
+              ? "Child task completed without an assistant result."
+              : `Child task ended with status ${run.status}.`),
+        );
   const executedModel = latestProviderTurnForAttempt(
     projection.providerTurns,
     run.activeAttemptId,

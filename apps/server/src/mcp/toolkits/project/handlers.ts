@@ -433,7 +433,16 @@ const launchesThread = McpToolAccess.startsThreads(
         ? undefined
         : yield* ServerSettings.ServerSettingsService.pipe(
             Effect.flatMap((service) => service.getSettings),
-            Effect.mapError(unavailable),
+            Effect.tapError((cause) =>
+              Effect.logWarning("mcp.thread-launch.settings-read-failed", { projectId, cause }),
+            ),
+            Effect.mapError(
+              () =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: "Unable to read server settings.",
+                }),
+            ),
           );
       const resolvedProject =
         settings === undefined || project === undefined

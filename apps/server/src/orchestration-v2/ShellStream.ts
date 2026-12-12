@@ -1326,14 +1326,6 @@ export const guardShellChains =
                 continue;
               }
               if ("sequence" in item && item.sequence <= state.coveredThrough) continue;
-              // A single event changed multiple rows. A snapshot commits them at one cursor,
-              // including on clients that apply and persist each frame independently.
-              if (item.kind === "cursor" && "refreshShell" in item) {
-                const snapshot = yield* loadSnapshot;
-                holdSnapshot(state, snapshot);
-                sent.push({ kind: "snapshot", snapshot });
-                continue;
-              }
               if (!checkChains) {
                 sent.push(item);
                 continue;
