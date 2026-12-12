@@ -12,6 +12,7 @@ import {
 import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
+  type NodeId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ThreadId,
@@ -24,7 +25,7 @@ import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Alert, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "../../components/ui/Button";
@@ -48,6 +49,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
@@ -150,7 +152,55 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const childrenFailed = children.error !== null && !children.isPending;
   const loadingChildren = children.isPending && children.data === null;
   const [showArchived, setShowArchived] = useState(false);
-  const hasArchived = children.data?.some((entry) => entry.archived === true) === true;
+  const hasArchived =
+    children.data?.some((entry) => entry.archived === true || entry.dismissed === true) === true;
+  const hiddenTasks = showArchived
+    ? (children.data?.filter((entry) => entry.dismissed === true) ?? [])
+    : [];
+  const { environmentId, threadId } = target;
+  const supportsClose = useAtomValue(
+    orchestrationEnvironment.closeFinishedChildrenSupportedAtom(environmentId),
+  );
+  const canClose = useAtomValue(
+    orchestrationEnvironment.closeFinishedChildren.permissionAtom(environmentId),
+  );
+  const canUnhide = useAtomValue(
+    orchestrationEnvironment.unhideChildTask.permissionAtom(environmentId),
+  );
+  const closable = useEnvironmentQuery(
+    supportsClose && canClose
+      ? orchestrationEnvironment.closableChildrenCount({ environmentId, input: { threadId } })
+      : null,
+  );
+  const closeChildren = useAtomCommand(orchestrationEnvironment.closeFinishedChildren);
+  const unhideTask = useAtomCommand(orchestrationEnvironment.unhideChildTask);
+  const [changingFamily, setChangingFamily] = useState(false);
+  const changeFamily = async (task?: { parentThreadId: ThreadId; taskId: NodeId }) => {
+    if (changingFamily) return;
+    setChangingFamily(true);
+    try {
+      if (task === undefined) {
+        const result = await closeChildren({ environmentId, input: { threadId } });
+        if (
+          result._tag === "Failure" ||
+          result.value.children.every((child) => child.status === "skipped")
+        ) {
+          Alert.alert(gt`Could not close finished children.`);
+        }
+      } else {
+        const result = await unhideTask({
+          environmentId,
+          input: { threadId: task.parentThreadId, taskId: task.taskId },
+        });
+        if (result._tag === "Failure") Alert.alert(gt`Could not unhide task.`);
+      }
+    } finally {
+      children.refresh();
+      closable.refresh();
+      setChangingFamily(false);
+    }
+  };
+  const count = closable.data?.count ?? 0;
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,
@@ -248,6 +298,15 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
+      {count > 0 ? (
+        <Button
+          label={gt`Close finished children (${{ count }})`}
+          size="compact"
+          tone="secondary"
+          disabled={changingFamily}
+          onPress={() => void changeFamily()}
+        />
+      ) : null}
       {hasArchived ? (
         <ListToggleRow
           label={gt`Show archived`}
@@ -273,8 +332,24 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
           ) : null}
         </View>
       ) : null}
+      {hiddenTasks.map(({ taskId, title, parentThreadId }) => (
+        <View key={taskId} className="min-h-12 flex-row items-center justify-between gap-2">
+          <Text className="min-w-0 flex-1 text-sm" numberOfLines={1}>
+            {title}
+          </Text>
+          {taskId !== null && canUnhide === true ? (
+            <Button
+              label={gt`Unhide task`}
+              size="compact"
+              tone="text"
+              disabled={changingFamily}
+              onPress={() => void changeFamily({ taskId, parentThreadId })}
+            />
+          ) : null}
+        </View>
+      ))}
       {overview.rows.length === 0 ? (
-        !childrenFailed && !loadingChildren ? (
+        !childrenFailed && !loadingChildren && hiddenTasks.length === 0 ? (
           <Text className="pt-6 text-center text-sm text-foreground-muted">
             <T>No entries shown</T>
           </Text>

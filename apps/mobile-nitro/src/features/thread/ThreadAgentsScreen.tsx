@@ -27,6 +27,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type NodeId,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -81,6 +82,7 @@ const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2T
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_FAMILY_READ = Atom.make(AsyncResult.initial<boolean>());
+const NO_CLOSABLE_CHILDREN = Atom.make(AsyncResult.initial<{ count: number }>());
 
 function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolean {
   return (shell?.runningSubagentCount ?? 0) > 0;
@@ -443,7 +445,69 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const childrenFailed = AsyncResult.isFailure(childrenRead) && !childrenRead.waiting;
   const loadingChildren = childrenRead.waiting && children === null;
   const [showArchived, setShowArchived] = useState(false);
-  const hasArchived = children?.some((entry) => entry.archived === true) === true;
+  const hasArchived =
+    children?.some((entry) => entry.archived === true || entry.dismissed === true) === true;
+  const hiddenTasks = showArchived
+    ? (children?.filter((entry) => entry.dismissed === true) ?? [])
+    : [];
+  const supportsClose = useAtomValue(
+    orchestrationEnvironment.closeFinishedChildrenSupportedAtom(threadRef.environmentId),
+  );
+  const canClose = useAtomValue(
+    orchestrationEnvironment.closeFinishedChildren.permissionAtom(threadRef.environmentId),
+  );
+  const canUnhide = useAtomValue(
+    orchestrationEnvironment.unhideChildTask.permissionAtom(threadRef.environmentId),
+  );
+  const closable =
+    supportsClose && canClose
+      ? orchestrationEnvironment.closableChildrenCount({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
+      : NO_CLOSABLE_CHILDREN;
+  const count = useAtomValue(
+    closable,
+    (result) => AsyncResult.getOrElse(result, () => ({ count: 0 })).count,
+  );
+  const refreshClosable = useAtomRefresh(closable);
+  const [changingFamily, setChangingFamily] = useState(false);
+  const changeFamily = async (task?: { parentThreadId: ThreadId; taskId: NodeId }) => {
+    if (changingFamily) return;
+    setChangingFamily(true);
+    try {
+      if (task === undefined) {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          orchestrationEnvironment.closeFinishedChildren,
+          {
+            environmentId: threadRef.environmentId,
+            input: { threadId: threadRef.threadId },
+          },
+        );
+        if (
+          result._tag === "Failure" ||
+          result.value.children.every((child) => child.status === "skipped")
+        ) {
+          void showAlert(mNow(msg("Could not close finished children.")), "");
+        }
+      } else {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          orchestrationEnvironment.unhideChildTask,
+          {
+            environmentId: threadRef.environmentId,
+            input: { threadId: task.parentThreadId, taskId: task.taskId },
+          },
+        );
+        if (result._tag === "Failure") void showAlert(mNow(msg("Could not unhide task.")), "");
+      }
+    } finally {
+      retryChildren();
+      refreshClosable();
+      setChangingFamily(false);
+    }
+  };
   const overview = useMemo(
     () =>
       deriveThreadSubagentsOverview({
@@ -541,6 +605,15 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {inspector === undefined ? null : <NavigationBar title={{ text: m(msg("Agents")) }} />}
       <ScrollPage paddingHorizontal={20} paddingBottom={24}>
+        {count > 0 ? (
+          <Button
+            label={m(msg`Close finished children (${{ count }})`)}
+            compact
+            tone="secondary"
+            disabled={changingFamily}
+            onPress={() => void changeFamily()}
+          />
+        ) : null}
         {hasArchived ? (
           <View
             key="archived"
@@ -572,8 +645,27 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             ) : null}
           </View>
         ) : null}
+        {hiddenTasks.map(({ taskId, title, parentThreadId }) => (
+          <View
+            key={taskId}
+            layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}
+          >
+            <Text fontSize={14} color={theme.foreground} layout={{ flex: 1 }} numberOfLines={1}>
+              {title}
+            </Text>
+            {taskId !== null && canUnhide === true ? (
+              <Button
+                label={m(msg("Unhide task"))}
+                compact
+                tone="text"
+                disabled={changingFamily}
+                onPress={() => void changeFamily({ taskId, parentThreadId })}
+              />
+            ) : null}
+          </View>
+        ))}
         {overview.rows.length === 0 ? (
-          !childrenFailed && !loadingChildren ? (
+          !childrenFailed && !loadingChildren && hiddenTasks.length === 0 ? (
             <Text
               key="empty"
               fontSize={14}

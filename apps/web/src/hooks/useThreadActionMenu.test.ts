@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   relationshipToParent: null as string | null,
   completed: deferred<void>(),
+  shown: deferred<void>(),
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -90,7 +91,13 @@ vi.mock("../state/use-atom-command", () => ({
 }));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({
-    contextMenu: { show: state.show, close: () => {} },
+    contextMenu: {
+      show: (...args: Parameters<typeof state.show>) => {
+        state.shown.resolve();
+        return state.show(...args);
+      },
+      close: () => {},
+    },
     dialogs: {
       confirm: async () => {
         recordEffect("confirm");
@@ -122,6 +129,12 @@ vi.mock("../components/Sidebar.snooze", () => ({
     { id: "hour", label: "In 1 hour", whenLabel: "3 PM", snoozedUntil: "2099-01-01T00:00:00Z" },
   ],
   snoozeWakeDescription: () => "later",
+}));
+vi.mock("./useCloseFinishedChildren", () => ({
+  useCloseFinishedChildrenActions: () => ({
+    countForMenu: async () => (state.granted.has("secondary") ? 2 : 0),
+    close: async () => recordEffect("close-finished-children"),
+  }),
 }));
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
@@ -186,6 +199,7 @@ beforeEach(() => {
   state.latestRun = null;
   state.relationshipToParent = null;
   state.completed = deferred<void>();
+  state.shown = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
 
@@ -195,6 +209,7 @@ describe("thread menu permissions", () => {
     const choice = deferred<ThreadActionMenuId | null>();
     state.show.mockReturnValue(choice.promise);
     createMenu().openMenu(position);
+    await state.shown.promise;
     state.granted.delete("secondary");
     choice.resolve(action);
     await state.completed.promise;
@@ -206,12 +221,30 @@ describe("thread menu items", () => {
   it.each([
     [null, true],
     ["subagent", false],
-  ] as const)("a thread related to its parent as %s offers Snooze: %s", (relationship, offered) => {
-    state.granted.add("secondary");
-    state.relationshipToParent = relationship;
-    createMenu().openMenu(position);
-    const ids = state.show.mock.lastCall?.[0].map((item) => item.id);
-    expect(ids).toContain("pin");
-    expect(ids?.includes("snooze")).toBe(offered);
-  });
+  ] as const)(
+    "a thread related to its parent as %s offers Snooze: %s",
+    async (relationship, offered) => {
+      state.granted.add("secondary");
+      state.relationshipToParent = relationship;
+      createMenu().openMenu(position);
+      await state.shown.promise;
+      const ids = state.show.mock.lastCall?.[0].map((item) => item.id);
+      expect(ids).toContain("pin");
+      expect(ids?.includes("snooze")).toBe(offered);
+    },
+  );
+});
+
+it("closes finished children from the thread menu", async () => {
+  state.granted.add("secondary");
+  state.show.mockResolvedValueOnce("close-finished-children");
+  createMenu().openMenu(position);
+  await state.completed.promise;
+  expect(state.show.mock.calls.at(-1)?.[0]).toContainEqual(
+    expect.objectContaining({
+      id: "close-finished-children",
+      label: "Close finished children (2)",
+    }),
+  );
+  expect(state.effects).toContain("close-finished-children");
 });

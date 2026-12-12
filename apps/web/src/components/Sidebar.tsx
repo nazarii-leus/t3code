@@ -165,6 +165,7 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
+import { useCloseFinishedChildrenActions } from "../hooks/useCloseFinishedChildren";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen, withArrivedKeys } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -1457,6 +1458,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     describeArchive,
     detachThread,
   } = useThreadActions();
+  const closeChildren = useCloseFinishedChildrenActions();
   const sidebarFolderLayout = useSidebarFolderLayout();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -4075,6 +4077,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const groups = joinableGroups([thread]);
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const closableChildren = await closeChildren.countForMenu(threadRef);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -4083,6 +4086,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 AuthOrchestrationOperateScope,
               ),
               canTriage: threadTriagePermitted(threadRef.environmentId),
+              closableChildren,
               ...(groups ? { grouped: !!thread.group, groups } : {}),
               branch: thread.branch ?? null,
               isPinned,
@@ -4337,6 +4341,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
+            return;
+          case "close-finished-children":
+            await closeChildren.close(threadRef);
             return;
           case "archive": {
             // A server without the archive guard archives a parent whose child sessions still work.

@@ -298,6 +298,45 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    closeFinishedChildren: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:close-finished-children",
+      tag: ORCHESTRATION_V2_WS_METHODS.closeFinishedChildren,
+    }),
+    unhideChildTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:unhide-child-task",
+      tag: ORCHESTRATION_V2_WS_METHODS.unhideChildTask,
+    }),
+    closableChildrenCount: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:closable-children-count",
+      tag: ORCHESTRATION_V2_WS_METHODS.getClosableChildrenCount,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+      refreshTrigger: ({ environmentId, input }) => {
+        if (shellState === undefined) return undefined;
+        return Atom.make((get) => {
+          const { byId, byParent } = get(shellFamilyIndex(environmentId));
+          const family = new Set([input.threadId]);
+          for (const id of family) {
+            for (const child of byParent.get(id) ?? []) family.add(child);
+          }
+          return JSON.stringify(
+            [...family].map((id) => {
+              const shell = byId.get(id);
+              return [
+                id,
+                shell?.status,
+                shell?.activityRunStatus,
+                shell?.pendingRuntimeRequest,
+                shell?.latestRunId,
+                shell?.lastVisitedAt,
+                shell?.familyTaskRevision,
+                shell?.pendingBackgroundTasks,
+              ];
+            }),
+          );
+        });
+      },
+    }),
     threadChildren: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-children",
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadChildren,
@@ -441,6 +480,15 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   return {
     ...atoms,
     threadFamilyLauncher: (ref: ScopedThreadRef) => launcher(threadKey(ref)),
+    closeFinishedChildrenSupportedAtom: Atom.family((environmentId: EnvironmentId) => {
+      const config = serverConfigValueAtom?.(environmentId);
+      return config === undefined
+        ? Atom.make(false)
+        : Atom.map(
+            config,
+            (current) => current?.environment.capabilities.closeFinishedChildren === true,
+          );
+    }),
     threadFamilyPresenceSupportedAtom: supportsPresence,
   };
 }

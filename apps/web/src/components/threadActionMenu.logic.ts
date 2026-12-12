@@ -33,6 +33,7 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | "close-finished-children"
   | "archive"
   | "delete"
   | "new-sub-session"
@@ -154,6 +155,7 @@ export interface ThreadActionMenuState {
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
+  readonly closableChildren?: number;
   /** Labs pop-out windows are on and this surface can open one. */
   readonly canPopout?: boolean;
   readonly isPoppedOut?: boolean;
@@ -549,6 +551,15 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
+    ...(state.closableChildren === undefined || state.closableChildren === 0
+      ? []
+      : [
+          {
+            id: "close-finished-children" as const,
+            label: resolve(msg`Close finished children (${{ count: state.closableChildren }})`),
+            icon: "archive" as const,
+          },
+        ]),
     {
       id: "archive",
       label: resolve(msg("Archive thread")),
