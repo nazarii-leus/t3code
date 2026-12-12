@@ -13009,23 +13009,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         );
         const statuses = yield* getFamilyThreadStatuses(shellIds);
         const entries: Array<OrchestrationV2ThreadFamilyEntry> = [];
+        const missingThreadIds = shellIds.filter((id) => !statuses.has(id));
+        if (missingThreadIds.length > 0) {
+          yield* Effect.logWarning("orchestration-v2.family.thread-status-missing", {
+            threadId,
+            count: missingThreadIds.length,
+            sampleThreadIds: missingThreadIds.slice(0, 5),
+          });
+        }
         let eligibleCount = 0;
         for (const member of candidates) {
           const shell =
             member.entry.kind === "linked_task" || member.entry.threadId === null
               ? undefined
               : statuses.get(member.entry.threadId);
-          if (
-            shell === undefined &&
-            member.entry.threadId !== null &&
-            member.entry.kind !== "linked_task"
-          ) {
-            yield* Effect.logWarning("orchestration-v2.family.thread-status-missing", {
-              parentThreadId: member.entry.parentThreadId,
-              threadId: member.entry.threadId,
-              taskId: member.entry.taskId,
-            });
-          }
           const threadState = shell?.status ?? null;
           const taskState =
             member.taskStatus === null ? null : shellStatusFromTaskStatus(member.taskStatus);

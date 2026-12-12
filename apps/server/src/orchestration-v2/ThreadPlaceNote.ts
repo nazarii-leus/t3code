@@ -238,7 +238,14 @@ export const layerOverAppNotes = Layer.effect(
       const childrenWithDeniedSend =
         deniedSend === undefined || deniedSend.size === 0
           ? []
-          : (yield* projections.listActiveShellIndex().pipe(Effect.orElseSucceed(() => [])))
+          : (yield* projections.listActiveShellIndex().pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("reading children with denied sends failed", {
+                  threadId,
+                  cause,
+                }).pipe(Effect.as([])),
+              ),
+            ))
               .filter(
                 (entry) =>
                   deniedSend.has(entry.id) &&
@@ -257,15 +264,28 @@ export const layerOverAppNotes = Layer.effect(
           cursor: 0,
           limit: CHILDREN_LISTED,
         });
-      }).pipe(Effect.catchCause(() => Effect.undefined));
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("reading the thread's family for its place note failed", {
+            threadId,
+            cause,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
       const children = yield* Effect.forEach(family?.entries ?? [], (entry) =>
         Effect.gen(function* () {
           if (entry.threadId === null || entry.kind === "linked_task" || entry.finished) {
             return { entry };
           }
-          const child = yield* projections
-            .getThreadShell(entry.threadId)
-            .pipe(Effect.orElseSucceed(() => null));
+          const child = yield* projections.getThreadShell(entry.threadId).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("reading a child's wait state failed", {
+                threadId,
+                childThreadId: entry.threadId,
+                cause,
+              }).pipe(Effect.as(null)),
+            ),
+          );
           const kind = child?.pendingRuntimeRequest?.kind;
           return { entry, waitsForUser: kind !== undefined && kind !== "auth_refresh" };
         }),

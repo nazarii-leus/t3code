@@ -10213,7 +10213,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               liveQuery.query.mcpServerStatus,
             ],
             { concurrency: "unbounded" },
-          ).pipe(Effect.timeout("1 second"), Effect.option);
+          ).pipe(
+            Effect.timeout("1 second"),
+            Effect.tapError((cause) =>
+              Effect.logWarning("reading Claude's T3 permissions failed", {
+                threadId: context.input.threadId,
+                revision,
+                cause,
+              }),
+            ),
+            Effect.option,
+          );
           if (
             check.revision !== revision ||
             liveQuery.stopping ||

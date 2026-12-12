@@ -603,14 +603,16 @@ describe("orchestrator MCP toolkit", () => {
           expect(result.isError, `${name} ${JSON.stringify(input)}`).toBe(true);
           expect(JSON.stringify(result.content)).toMatch(error);
         }
-        const editedCommand = yield* invoke("t3_queue", {
-          threadId: delegated.childThreadId,
-          queuedRunId: queuedFollowup.runId,
-          action: "edit",
-          text: "$deploy",
-        });
-        expect(editedCommand.isError).toBe(true);
-        expect(JSON.stringify(editedCommand.content)).toMatch(/agent.*command/i);
+        for (const text of ["$deploy", "/logout"]) {
+          const editedCommand = yield* invoke("t3_queue", {
+            threadId: delegated.childThreadId,
+            queuedRunId: queuedFollowup.runId,
+            action: "edit",
+            text,
+          });
+          expect(editedCommand.isError).toBe(true);
+          expect(JSON.stringify(editedCommand.content)).toMatch(/agent.*command/i);
+        }
         yield* orchestrator.dispatch({
           type: "queued-run.cancel",
           commandId: CommandId.make("command:mcp-replay-parent:cancel-user-command"),
