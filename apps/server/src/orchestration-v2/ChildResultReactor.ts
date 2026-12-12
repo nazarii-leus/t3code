@@ -3,20 +3,25 @@ import {
   MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
+  RunId,
   subSessionParentOf,
   ThreadId,
 } from "@t3tools/contracts";
 import { usageLimitResetMessage } from "@t3tools/provider-core/server/failure";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -30,9 +35,21 @@ import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 const RESULT_MAX_CHARS = 4_000;
 const CURSOR_FILE = "child-result-cursor";
 const CONTINUATION_RETRY_GRACE = "5 seconds";
-const deliveryRetry = Schedule.spaced("5 seconds");
+const RETRY_DELAY = "5 seconds";
+const RETRIES = 2;
 const ENDED = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const LIVE = new Set(["queued", "preparing", "starting", "running", "waiting"]);
+
+const ParkedResult = Schema.Struct({ requester: ThreadId, threadId: ThreadId, runId: RunId });
+type ParkedResult = typeof ParkedResult.Type;
+type ResultSource = Pick<ParkedResult, "threadId" | "runId">;
+const ParkedResultBacklog = Schema.fromJsonString(Schema.Array(ParkedResult));
+const decodeParked = Schema.decodeUnknownOption(ParkedResultBacklog);
+const encodeParked = Schema.encodeEffect(ParkedResultBacklog);
+const resultSource = (event: OrchestrationV2DomainEvent): ResultSource | null =>
+  event.type === "run.updated" && ENDED.has(event.payload.status)
+    ? { threadId: event.threadId, runId: event.payload.id }
+    : null;
 
 /**
  * Brings an answer back to whoever asked: a turn that read a message from a session's parent, or
@@ -61,21 +78,21 @@ const make = Effect.gen(function* () {
    * `decided` says that question is settled.
    */
   const settle = Effect.fn("ChildResultReactor.settle")(function* (
-    event: OrchestrationV2DomainEvent,
+    source: ResultSource,
     decided: boolean,
+    only?: ReadonlyArray<ThreadId>,
   ) {
-    if (event.type !== "run.updated" || !ENDED.has(event.payload.status)) return null;
     // Most finished turns are not a child's: the thread says so before history is read.
-    const thread = yield* projections.findThread(event.threadId);
+    const thread = yield* projections.findThread(source.threadId);
     if (thread === null) return null;
     const parentId = subSessionParentOf(thread);
     const replies = yield* readReplyRequests;
     if (parentId === null && !replies.receivers.has(thread.id)) return null;
-    const { runs, messages } = yield* projections.getThreadRecords(event.threadId, [
+    const { runs, messages } = yield* projections.getThreadRecords(source.threadId, [
       "runs",
       "messages",
     ]);
-    const ended = runs.find((run) => run.id === event.payload.id);
+    const ended = runs.find((run) => run.id === source.runId);
     if (ended === undefined) return null;
     // Who wants the answer of this turn: the sender that asked for it, else the parent unless it
     // declined. A message steered into a turn, or promoted to one, belongs to the turn that read it.
@@ -162,13 +179,14 @@ const make = Effect.gen(function* () {
         )
       )
         return null;
-      const mayContinue =
-        // Even when the effect just settled, read the runs again after observing that fact.
-        limited ||
-        (yield* engine.runContinuationPending(result)) ||
-        // T3 tries again when a restart continuation fails before the agent took its prompt.
-        (result.status === "failed" && result.restartContinuationOfRunId !== undefined);
-      if (mayContinue && !decided) return result;
+      if (
+        !decided &&
+        (limited ||
+          (yield* engine.runContinuationPending(result)) ||
+          // T3 tries again when a restart continuation fails before the agent took its prompt.
+          (result.status === "failed" && result.restartContinuationOfRunId !== undefined))
+      )
+        return result;
     }
     const answer = limited
       ? ""
@@ -179,12 +197,15 @@ const make = Effect.gen(function* () {
     const resultKey =
       work.find((run, index) => work[index + 1]?.usageLimitContinuationOfRunId === run.id)?.id ??
       result.id;
-    let retryDelivery = false;
+    const retry: ThreadId[] = [];
+    const parked: ThreadId[] = [];
     for (const [index, requester] of requesters.entries()) {
-      const parent = yield* projections.findThread(ThreadId.make(requester));
+      const recipient = ThreadId.make(requester);
+      if (only !== undefined && !only.includes(recipient)) continue;
+      const parent = yield* projections.findThread(recipient);
       if (parent === null || parent.deletedAt !== null) continue;
       if (parent.archivedAt !== null) {
-        retryDelivery = true;
+        parked.push(recipient);
         continue;
       }
       const kind = requester === parentId ? "child session" : "thread";
@@ -192,7 +213,7 @@ const make = Effect.gen(function* () {
       const key =
         index === 0 ? `${thread.id}:${resultKey}` : `${thread.id}:${resultKey}:${requester}`;
       // One card that keeps failing does not hold back the others of this turn.
-      const accepted = yield* engine
+      const outcome = yield* engine
         .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`server:child-result:${key}`),
@@ -235,148 +256,245 @@ const make = Effect.gen(function* () {
           creationSource: "server",
         })
         .pipe(
+          Effect.as("delivered" as const),
+          Effect.catchTags({
+            OrchestratorChildResultRecipientArchivedError: () => Effect.succeed("parked" as const),
+          }),
           Effect.sandbox,
           Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
-          Effect.as(true),
           Effect.catchCause((cause) =>
             Effect.logWarning("bringing a child session's result to a thread failed", {
               threadId: thread.id,
               to: requester,
               cause,
-            }).pipe(Effect.as(false)),
+            }).pipe(Effect.as("retry" as const)),
           ),
         );
-      retryDelivery ||= !accepted;
+      if (outcome === "parked") parked.push(recipient);
+      if (outcome === "retry") retry.push(recipient);
     }
-    return retryDelivery ? ("retry" as const) : null;
+    return retry.length > 0 || parked.length > 0 ? { retry, parked } : null;
   });
 
-  const attempt = (event: OrchestrationV2DomainEvent, decided = false) =>
-    settle(event, decided).pipe(
+  const attempt = (source: ResultSource, decided = false, only?: ReadonlyArray<ThreadId>) =>
+    settle(source, decided, only).pipe(
       Effect.sandbox,
       Effect.catchCause((cause) =>
         Effect.logWarning("bringing a child session's result to its parent failed", {
-          threadId: event.threadId,
-          runId: event.runId,
+          ...source,
           cause,
         }).pipe(Effect.as("retry" as const)),
       ),
     );
 
   const finish = Effect.fn("ChildResultReactor.finish")(function* (
-    event: OrchestrationV2DomainEvent,
-    initial: Exclude<Effect.Success<ReturnType<typeof attempt>>, null>,
+    source: ResultSource,
+    initial: Effect.Success<ReturnType<typeof attempt>>,
+    only?: ReadonlyArray<ThreadId>,
+    decided = false,
   ) {
+    const parked = new Set<ThreadId>();
+    let retries = 0;
     let candidate = initial;
-    let decided = false;
-    for (;;) {
-      if (candidate === "retry") {
-        yield* Effect.sleep("5 seconds");
-      } else {
+    while (candidate !== null) {
+      if (candidate !== "retry" && "id" in candidate) {
         // The retry of a failed restart continuation is written in answer to this same event.
         if (candidate.status === "failed" && candidate.restartContinuationOfRunId !== undefined) {
           yield* Effect.sleep(CONTINUATION_RETRY_GRACE);
         }
-        yield* engine.awaitRunContinuation(candidate).pipe(
+        const decision = yield* engine.awaitRunContinuation(candidate).pipe(
           Effect.sandbox,
           Effect.tapError((cause) =>
             Effect.logWarning("waiting for a child session's continuation failed", {
-              threadId: event.threadId,
-              runId: event.runId,
+              ...source,
               cause,
             }),
           ),
-          Effect.retry(deliveryRetry),
-          Effect.orDie,
+          Effect.retry({ times: RETRIES, schedule: Schedule.spaced(RETRY_DELAY) }),
+          Effect.option,
         );
+        if (Option.isNone(decision)) break;
         decided = true;
+      } else {
+        if (candidate !== "retry") {
+          for (const requester of candidate.parked) parked.add(requester);
+          only = candidate.retry;
+          if (only.length === 0) break;
+        }
+        if (retries++ >= RETRIES) break;
+        yield* Effect.sleep(RETRY_DELAY);
       }
-      const result = yield* attempt(event, decided);
-      if (result === null) return;
-      candidate = result;
+      candidate = yield* attempt(source, decided, only);
     }
+    return parked;
   });
 
   const handle: ChildResultReactor["Service"]["handle"] = Effect.fn("ChildResultReactor.handle")(
     function* (event) {
-      const result = yield* attempt(event);
-      if (result !== null) yield* finish(event, result);
+      const source = resultSource(event);
+      if (source !== null) yield* finish(source, yield* attempt(source));
     },
   );
 
-  // The last handled event outlives the process: a turn that ended while T3 was stopping, or that
-  // the next start cancels before this listens, still reaches the parent.
+  // Keep the cursor and parked results in one atomic save. A restart can skip the original
+  // event even if the requester is still archived or the event log has pruned that run update.
   const cursorPath = path.join(config.stateDir, CURSOR_FILE);
-  const saveCursor = (sequence: number) =>
-    writeFileStringAtomically({ filePath: cursorPath, contents: `${sequence}\n` }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("saving the child result cursor failed", { cause }),
-      ),
-    );
   const readCursor = Effect.gen(function* () {
     const latest = yield* eventSink.latestSequence();
-    const saved = yield* fs.readFileString(cursorPath).pipe(
-      Effect.map((text) => Number.parseInt(text, 10)),
-      Effect.orElseSucceed(() => Number.NaN),
-    );
-    // No file yet, or a database restored from an older copy: only what comes from now on.
-    return Number.isSafeInteger(saved) && saved <= latest ? saved : latest;
+    const [cursor, backlog] = (yield* fs
+      .readFileString(cursorPath)
+      .pipe(Effect.orElseSucceed(() => ""))).split("\n", 2);
+    const sequence = Number.parseInt(cursor ?? "", 10);
+    if (!Number.isSafeInteger(sequence) || sequence > latest) {
+      return { sequence: latest, parked: [] };
+    }
+    return { sequence, parked: Option.getOrElse(decodeParked(backlog), () => []) };
   });
 
   const start: ChildResultReactor["Service"]["start"] = Effect.fn("ChildResultReactor.start")(
     function* () {
-      // Read before recovery runs, which ends turns while this still waits for activation.
-      const first = yield* readCursor.pipe(
-        Effect.tap(saveCursor),
+      const checkpoint = yield* Semaphore.make(1);
+      const requesterReactions = yield* KeyedLock.makeRunner<ThreadId>();
+      const wakes = yield* Queue.unbounded<ThreadId>();
+      const parked = new Map<ThreadId, Map<RunId, ParkedResult>>();
+      const remember = (entry: ParkedResult) => {
+        let byRun = parked.get(entry.requester);
+        if (byRun === undefined) {
+          byRun = new Map();
+          parked.set(entry.requester, byRun);
+        }
+        byRun.set(entry.runId, entry);
+      };
+      // Events whose turn may still continue are replayed if this server stops before deciding.
+      const open = new Set<number>();
+      let position: number | null = null;
+      const savePosition = Effect.gen(function* () {
+        if (position === null) return;
+        const sequence = [...open].reduce((low, entry) => Math.min(low, entry - 1), position);
+        const backlog = [...parked.values()].flatMap((entries) => [...entries.values()]);
+        const contents =
+          backlog.length === 0 ? `${sequence}\n` : `${sequence}\n${yield* encodeParked(backlog)}\n`;
+        yield* writeFileStringAtomically({ filePath: cursorPath, contents }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        );
+      }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("reading the child result cursor failed", { cause }).pipe(
-            Effect.as(null),
+          Effect.logWarning("saving the child result cursor failed", { cause }),
+        ),
+        checkpoint.withPermit,
+      );
+      const initialize = Effect.gen(function* () {
+        const saved = yield* readCursor;
+        position = saved.sequence;
+        for (const entry of saved.parked) remember(entry);
+        yield* savePosition;
+        yield* Queue.offerAll(wakes, parked.keys());
+      });
+
+      // Read before recovery runs, which ends turns while this still waits for activation.
+      yield* initialize.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("reading the child result cursor failed", { cause }),
+        ),
+      );
+
+      const resumeRequester = Effect.fn("ChildResultReactor.resumeRequester")(function* (
+        requester: ThreadId,
+      ) {
+        const entries = parked.get(requester);
+        if (entries === undefined) return;
+        const recipient = yield* projections.findThread(requester);
+        if (recipient !== null && recipient.deletedAt === null && recipient.archivedAt !== null)
+          return;
+        for (const entry of entries.values()) {
+          if (recipient !== null && recipient.deletedAt === null) {
+            const only = [requester];
+            const stillParked = yield* finish(entry, yield* attempt(entry, true, only), only, true);
+            if (stillParked.has(requester)) continue;
+          }
+          if (entries.get(entry.runId) === entry) entries.delete(entry.runId);
+        }
+        if (entries.size === 0) parked.delete(requester);
+        yield* savePosition;
+      });
+      yield* forkParked(
+        Stream.fromQueue(wakes).pipe(
+          Stream.runForEach((requester) =>
+            requesterReactions.run(
+              requester,
+              resumeRequester(requester).pipe(
+                Effect.retry({ times: RETRIES, schedule: Schedule.spaced(RETRY_DELAY) }),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("resuming parked child results failed", { requester, cause }),
+                ),
+              ),
+            ),
           ),
         ),
       );
-      const position = yield* Ref.make(first);
-      // Events whose turn may still continue: until that is decided, a restart reads them again.
-      const open = new Set<number>();
-      const savePosition = Ref.get(position).pipe(
-        Effect.flatMap((sequence) =>
-          sequence === null
-            ? Effect.void
-            : saveCursor([...open].reduce((low, entry) => Math.min(low, entry - 1), sequence)),
-        ),
-      );
+
       const follow = Effect.gen(function* () {
-        const afterSequence = (yield* Ref.get(position)) ?? (yield* readCursor);
+        if (position === null) yield* initialize;
+        const afterSequence = position ?? 0;
         yield* Stream.runForEach(
           eventSink.stream({ afterSequence, eventType: "run.updated" }),
-          Effect.fnUntraced(function* (stored) {
-            const { event, sequence } = stored;
-            if (event.type !== "run.updated" || !ENDED.has(event.payload.status)) return;
-            const result = yield* attempt(event);
+          Effect.fnUntraced(function* ({ event, sequence }) {
+            const source = resultSource(event);
+            if (source === null) return;
+            const result = yield* attempt(source);
+            position = sequence;
             if (result !== null) {
               open.add(sequence);
-              yield* Effect.forkScoped(
-                finish(event, result).pipe(
-                  Effect.andThen(Effect.sync(() => open.delete(sequence))),
-                  Effect.andThen(savePosition),
+              yield* finish(source, result).pipe(
+                Effect.flatMap((requesters) =>
+                  Effect.gen(function* () {
+                    for (const requester of requesters) remember({ requester, ...source });
+                    open.delete(sequence);
+                    yield* savePosition;
+                    // Recheck in case the requester reopened just before its result was parked.
+                    yield* Queue.offerAll(wakes, requesters);
+                  }),
                 ),
+                Effect.forkScoped,
               );
             }
-            yield* Ref.set(position, sequence);
             yield* savePosition;
           }),
         );
       });
-      yield* forkParked(
-        follow.pipe(
-          Effect.tapCause((cause) =>
-            Effect.logWarning("child result event stream failed; following it again", { cause }),
+      const followRequester = (eventType: "thread.unarchived" | "thread.deleted") => {
+        let afterSequence = position;
+        return Effect.gen(function* () {
+          afterSequence ??= yield* eventSink.latestSequence();
+          yield* eventSink.stream({ afterSequence, eventType }).pipe(
+            Stream.runForEach(({ event, sequence }) =>
+              (parked.has(event.threadId) ? Queue.offer(wakes, event.threadId) : Effect.void).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    afterSequence = sequence;
+                  }),
+                ),
+              ),
+            ),
+          );
+        });
+      };
+      for (const reactor of [
+        follow,
+        followRequester("thread.unarchived"),
+        followRequester("thread.deleted"),
+      ]) {
+        yield* forkParked(
+          reactor.pipe(
+            Effect.tapCause((cause) =>
+              Effect.logWarning("child result event stream failed; following it again", { cause }),
+            ),
+            Effect.retry(Schedule.spaced(RETRY_DELAY)),
+            Effect.ignore,
           ),
-          Effect.retry(Schedule.spaced("5 seconds")),
-          Effect.ignore,
-        ),
-      );
+        );
+      }
     },
   );
 
