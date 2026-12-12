@@ -18108,7 +18108,7 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Gemischt",
-  "2834b7caf610247a": "Wenn eine Kette von Agentennachrichten diese Länge erreicht, wartet der nächste Durchlauf auf deine Freigabe.",
+  "6a8d53b3d18ff4b2": "Die erste Nachricht in einer Kette von Agentennachrichten zählt als 1. Erreicht eine Nachricht das Limit, wartet sie auf deine Freigabe.",
   "6d19f06536c7079d": "Agenten-Schleifenlimit auf Standard zurücksetzen",
   "9e9244ca1fd9ee18": "Agenten-Schleifenlimit",
   "3c308ae0ad70a2b1": "Klicke mit der rechten Maustaste auf einen Thread, um ihn in einem eigenen Fenster zu öffnen.",

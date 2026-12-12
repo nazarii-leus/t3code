@@ -18009,7 +18009,7 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Mixto",
-  "2834b7caf610247a": "Cuando una cadena de mensajes entre agentes alcanza esta longitud, el siguiente turno espera a que lo autorices.",
+  "6a8d53b3d18ff4b2": "El primer mensaje de una cadena de agentes cuenta como 1. Cuando un mensaje alcanza el límite, queda pendiente hasta que lo liberes.",
   "6d19f06536c7079d": "Restablecer el límite de bucles de agentes",
   "9e9244ca1fd9ee18": "Límite de bucles de agentes",
   "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",

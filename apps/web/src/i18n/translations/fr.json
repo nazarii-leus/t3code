@@ -18104,7 +18104,7 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Mixte",
-  "2834b7caf610247a": "Lorsqu’une chaîne de messages entre agents atteint cette longueur, le tour suivant attend que vous le libériez.",
+  "6a8d53b3d18ff4b2": "Le premier message d’une chaîne de messages d’agents compte pour 1. Le message qui atteint la limite attend que vous le libériez.",
   "6d19f06536c7079d": "Rétablir la limite de boucle des agents par défaut",
   "9e9244ca1fd9ee18": "Limite de boucle des agents",
   "3c308ae0ad70a2b1": "Faites un clic droit sur un fil pour l’ouvrir dans sa propre fenêtre.",

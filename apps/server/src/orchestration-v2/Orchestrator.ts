@@ -16,7 +16,11 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { AGENT_LOOP_LIMIT_REASON, threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  AGENT_LOOP_LIMIT_REASON,
+  DEFAULT_AGENT_LOOP_LIMIT,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
 import { resolveLimitSwitchForNewTurn } from "@t3tools/shared/usageLimits";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
@@ -8598,7 +8602,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const loopHeld =
       continuationId === undefined &&
       agentHop !== undefined &&
-      agentHop >= (yield* serverSettings.getSettings.pipe(Effect.orDie)).agentLoopLimit;
+      agentHop >=
+        (yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.agentLoopLimit),
+          Effect.catch((cause) =>
+            Effect.logWarning("reading the agent loop limit failed; using the default", {
+              threadId: command.threadId,
+              cause,
+            }).pipe(Effect.as(DEFAULT_AGENT_LOOP_LIMIT)),
+          ),
+        ));
     const loopHoldFields = loopHeld
       ? ({ queueHeld: true, queueHoldReason: AGENT_LOOP_LIMIT_REASON } as const)
       : {};
@@ -19487,6 +19500,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           run.status === "failed" &&
           afterWait !== "account-switch" &&
+          // A persistent outbox read failure must not leave the rest of the queue stranded.
           Option.getOrElse(
             yield* readTerminalAccountSwitch(run, accountSwitchPending(run.id)),
             () => false,

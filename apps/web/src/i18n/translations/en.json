@@ -17808,7 +17808,7 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Mixed",
-  "2834b7caf610247a": "When a chain of agent messages reaches this length, the next turn waits for you to release it.",
+  "6a8d53b3d18ff4b2": "The first message in an agent chain counts as 1. A message that reaches the limit waits for you to release it.",
   "6d19f06536c7079d": "Reset agent loop limit to default",
   "9e9244ca1fd9ee18": "Agent loop limit",
   "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",

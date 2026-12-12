@@ -198,7 +198,7 @@ function AgentLoopLimitRow() {
       serverScoped
       {...searchableSetting("agent-loop-limit")}
       settingKeys={["agentLoopLimit"]}
-      description={gt`When a chain of agent messages reaches this length, the next turn waits for you to release it.`}
+      description={gt`The first message in an agent chain counts as 1. A message that reaches the limit waits for you to release it.`}
       resetAction={
         mixed || settings.agentLoopLimit !== DEFAULT_AGENT_LOOP_LIMIT ? (
           <SettingResetButton

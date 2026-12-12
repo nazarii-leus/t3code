@@ -19449,7 +19449,7 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Mieszane",
-  "2834b7caf610247a": "Gdy łańcuch wiadomości między agentami osiągnie tę długość, następna tura będzie czekać na Twoje wznowienie.",
+  "6a8d53b3d18ff4b2": "Pierwsza wiadomość w łańcuchu wiadomości agentów liczy się jako 1. Wiadomość, która osiągnie limit, czeka, aż ją zwolnisz.",
   "6d19f06536c7079d": "Przywróć domyślny limit pętli agentów",
   "9e9244ca1fd9ee18": "Limit pętli agentów",
   "3c308ae0ad70a2b1": "Kliknij wątek prawym przyciskiem myszy, aby otworzyć go w osobnym oknie.",

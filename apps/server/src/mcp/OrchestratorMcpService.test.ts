@@ -5,6 +5,7 @@ import {
   ChatAttachmentId,
   CommandId,
   ContextTransferId,
+  DEFAULT_AGENT_LOOP_LIMIT,
   EventId,
   EnvironmentId,
   GitCommandError,
@@ -33,6 +34,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
+  ServerSettingsError,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
@@ -5006,6 +5008,71 @@ describe("OrchestratorMcpService thread stop", () => {
         expect(yield* cardStatus()).toBe("cancelled");
         expect(yield* deliveries.settled(reply)).toMatchObject({ state: "read" });
       }).pipe(Effect.provide(layerLiveAdapter(cwd)));
+    }),
+  );
+
+  it.effect("uses the default loop limit when server settings cannot be read", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-agent-hop-settings");
+      let unavailable = false;
+      const settings = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          return {
+            ...service,
+            getSettings: Effect.suspend(() => {
+              if (!unavailable) return service.getSettings;
+              unavailable = false;
+              return Effect.fail(
+                new ServerSettingsError({
+                  settingsPath: "settings.json",
+                  operation: "read-file",
+                  cause: "temporarily unavailable",
+                }),
+              );
+            }),
+          };
+        }),
+      ).pipe(Layer.provide(ServerSettings.layerTest({ agentLoopLimit: 1 })));
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("receiver");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:receiver"),
+          threadId,
+          projectId: ProjectId.make("project:mcp-agent-hop-settings"),
+          title: "Receiver",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        for (const agentHop of [1, DEFAULT_AGENT_LOOP_LIMIT]) {
+          unavailable = true;
+          const messageId = MessageId.make(`message:${agentHop}`);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`send:${agentHop}`),
+            threadId,
+            messageId,
+            agentHop,
+            text: "Continue the chain",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          expect(unavailable).toBe(false);
+          const { runs } = yield* orchestrator.getThreadProjection(threadId);
+          const run = runs.find((candidate) => candidate.userMessageId === messageId);
+          expect(run?.queueHeld === true).toBe(agentHop === DEFAULT_AGENT_LOOP_LIMIT);
+        }
+      }).pipe(Effect.provide(layerLiveAdapter(cwd, undefined, settings)));
     }),
   );
 

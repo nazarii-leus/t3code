@@ -17917,7 +17917,7 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Blandat",
-  "2834b7caf610247a": "När en kedja av agentmeddelanden når den här längden väntar nästa tur tills du släpper fram den.",
+  "6a8d53b3d18ff4b2": "Det första meddelandet i en kedja av agentmeddelanden räknas som 1. Meddelandet som når gränsen väntar tills du släpper fram det.",
   "6d19f06536c7079d": "Återställ gränsen för agentslingor till standardvärdet",
   "9e9244ca1fd9ee18": "Gräns för agentslingor",
   "3c308ae0ad70a2b1": "Högerklicka på en tråd för att öppna den i ett eget fönster.",

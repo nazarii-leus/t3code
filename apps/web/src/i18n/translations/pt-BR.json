@@ -18050,7 +18050,7 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Misto",
-  "2834b7caf610247a": "Quando uma cadeia de mensagens entre agentes atinge esse comprimento, o próximo turno aguarda sua liberação.",
+  "6a8d53b3d18ff4b2": "A primeira mensagem em uma sequência de mensagens de agentes conta como 1. A mensagem que atingir o limite fica aguardando até você liberá-la.",
   "6d19f06536c7079d": "Restaurar o limite padrão de ciclos entre agentes",
   "9e9244ca1fd9ee18": "Limite de ciclos entre agentes",
   "3c308ae0ad70a2b1": "Clique com o botão direito em uma thread para abri-la em sua própria janela.",
