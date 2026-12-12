@@ -308,22 +308,22 @@ const make = Effect.gen(function* () {
         );
         yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
       }
-      yield* Ref.modify(sessions, (current) => {
+      yield* Ref.update(sessions, (current) => {
         if (current.get(config.threadId)?.providerSessionId !== config.providerSessionId) {
           deniedSend.delete(config.threadId);
         }
-        return [undefined, new Map(current).set(config.threadId, config)];
+        return new Map(current).set(config.threadId, config);
       });
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(sessions).pipe(Effect.map((current) => current.get(threadId)));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
-      return Ref.modify(sessions, (current) => {
+      return Ref.update(sessions, (current) => {
         deniedSend.delete(threadId);
         const next = new Map(current);
         next.delete(threadId);
-        return [undefined, next];
+        return next;
       }).pipe(
         Effect.andThen(
           Ref.update(htmlRenders, (current) => {
@@ -341,12 +341,12 @@ const make = Effect.gen(function* () {
     threadsWithDeniedSend: Effect.sync(() => new Set(deniedSend)),
     reportDeniedSend: Effect.fn("McpProviderSessions.reportDeniedSend")(
       function (threadId, credentialId, denied) {
-        return Ref.modify(sessions, (current) => {
+        return Ref.update(sessions, (current) => {
           if (current.get(threadId)?.providerSessionId === credentialId) {
             if (denied) deniedSend.add(threadId);
             else deniedSend.delete(threadId);
           }
-          return [undefined, current];
+          return current;
         });
       },
     ),
