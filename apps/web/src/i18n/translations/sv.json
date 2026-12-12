@@ -5817,6 +5817,21 @@
   "547f96861c267f10": "Läste fil",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " till"],
   "571efb12978c1c17": ["Kontexten komprimerades efter ", ["age"], " inaktivitet"],
+  "b6f9d9871667f66b": "Claudes användarinställningar",
+  "ead11581cd76a1ff": "Claudes projektinställningar",
+  "a248a0774f23c41f": "Claudes lokala projektinställningar",
+  "44cccb1fb46acfb6": "Claudes flagginställningar",
+  "ac5cfcccdd546434": "Claudes hanterade inställningar",
+  "09b6b0472cb07976": "Claudes kommandoradsargument",
+  "a1ebf3fdcbd70016": "ett Claude-kommando",
+  "073ddcb63388a646": "Claude-sessionen",
+  "388e5dd30091597e": "en MCP-montering i Claude",
+  "5b5dfa81612c8c9a": "Claudes verktygsbegränsningar",
+  "8c29a6e5cfadfba3": "Claudes MCP-serverpolicy",
+  "0a15b1a746c80eca": "värdens autentiseringsuppgifter i Claude",
+  "0867ac26565f2fca": ["En behörighetsregel i Claude blockerar ", ["tool"], "."],
+  "b6b6d5833f552e50": [["tool"], " blockeras av ", ["source"], "."],
+  "6f862b1cadb27884": ["Claudes behörighetsregler blockerar inte längre ", ["tools"], "."],
   "c2c58c0234355f79": "Subagent",
   "812f4df4864ba0f4": "Kommando",
   "2f7cc468e7ae06d8": ["Ändrade ", ["fileName"]],
@@ -21879,7 +21894,14 @@
   "edb38fdc9f7c97fa": "Ej skickat utkast",
   "90a349d827d1dcf5": "Kasta utkast",
   "8d20432f01f27297": [
-    ["count", "plural", { "one": [["count"], " klar"], "other": [["count"], " klara"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " klar"],
+        "other": [["count"], " klara"]
+      }
+    ]
   ],
   "536f22b18be19223": [["count"], " behöver dig"],
   "849be05c37ee95a4": "Att släppa mappar kräver skrivbordsappen",

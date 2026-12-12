@@ -79,6 +79,12 @@ export class McpProviderSessions extends Context.Service<
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly threadsWithDeniedSend: Effect.Effect<ReadonlySet<ThreadId>>;
+    readonly reportDeniedSend: (
+      threadId: ThreadId,
+      credentialId: string,
+      denied: boolean,
+    ) => Effect.Effect<void>;
     readonly recordHtmlRender: (
       threadId: ThreadId,
       input: {
@@ -263,6 +269,7 @@ const clearThreadToolResults = (state: ToolResultState, threadId: ThreadId): Too
 
 const make = Effect.gen(function* () {
   const sessions = yield* Ref.make(new Map<ThreadId, McpProviderSessionConfig>());
+  const deniedSend = new Set<ThreadId>();
   const htmlRenders = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptHtmlRender>>());
   const toolResultState = yield* Ref.make<ToolResultState>({
     entries: new Map(),
@@ -301,13 +308,19 @@ const make = Effect.gen(function* () {
         );
         yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
       }
-      yield* Ref.update(sessions, (current) => new Map(current).set(config.threadId, config));
+      yield* Ref.update(sessions, (current) => {
+        if (current.get(config.threadId)?.providerSessionId !== config.providerSessionId) {
+          deniedSend.delete(config.threadId);
+        }
+        return new Map(current).set(config.threadId, config);
+      });
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(sessions).pipe(Effect.map((current) => current.get(threadId)));
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
       return Ref.update(sessions, (current) => {
+        deniedSend.delete(threadId);
         const next = new Map(current);
         next.delete(threadId);
         return next;
@@ -325,6 +338,18 @@ const make = Effect.gen(function* () {
         Effect.andThen(Ref.update(approvalRequests, (kept) => withoutThread(kept, threadId))),
       );
     }),
+    threadsWithDeniedSend: Effect.sync(() => new Set(deniedSend)),
+    reportDeniedSend: Effect.fn("McpProviderSessions.reportDeniedSend")(
+      function (threadId, credentialId, denied) {
+        return Ref.update(sessions, (current) => {
+          if (current.get(threadId)?.providerSessionId === credentialId) {
+            if (denied) deniedSend.add(threadId);
+            else deniedSend.delete(threadId);
+          }
+          return current;
+        });
+      },
+    ),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
       function (threadId, input, reference) {
         return Ref.update(htmlRenders, (current) =>

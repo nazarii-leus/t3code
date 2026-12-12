@@ -10,6 +10,7 @@ import { beforeEach, vi } from "vite-plus/test";
 import type {
   ElicitationRequest,
   ElicitationResult,
+  HookInput,
   Query as ClaudeQuery,
   SDKMessage,
   SDKResultMessage,
@@ -1160,7 +1161,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-              listPermissionRules: Effect.die("unexpected permission rules read"),
+              listPermissionRules: Effect.succeed([]),
               stopTask: () => Effect.void,
               interrupt: Effect.void,
               close: Effect.void,
@@ -1518,7 +1519,7 @@ describe("ClaudeAdapterV2 user tools", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: Effect.succeed([]),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Effect.void,
@@ -3617,7 +3618,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
                   mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
-                  listPermissionRules: Effect.die("unexpected permission rules read"),
+                  listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
                   stopTask: options?.stopTask ?? (() => Effect.void),
                   interrupt: Effect.void,
                   close: Queue.shutdown(processMessages),
@@ -3764,6 +3765,168 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       };
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
+
+  describe("ClaudeAdapterV2 T3 tool permission notice", () => {
+    const layers = Layer.mergeAll(
+      IdAllocator.layer,
+      McpProviderSessions.layer,
+      NodeServices.layer,
+      NodeCrypto.layer,
+    );
+    const mcp = {
+      mcpServerStatus: Effect.succeed([{ name: "t3-code", status: "connected" }] as const),
+      readMcpResource: () => Effect.die("unexpected resource read"),
+      callMcpTool: () => Effect.die("unexpected tool call"),
+    };
+    const send = "mcp__t3-code__t3_thread_send";
+    const makeTurn = (harness: Effect.Success<ReturnType<typeof makeWakeHarnessWithOptions>>) =>
+      makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: DateTime.makeUnsafe(0),
+        attemptId: RunAttemptId.make("permission-notice"),
+        text: "Check on the child session.",
+        attachments: [],
+      });
+    const registerT3 = Effect.fnUntraced(function* (harness: ReturnType<typeof makeTurn>) {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("environment-test"),
+        threadId: harness.threadId,
+        providerSessionId: "provider-session-claude-wake",
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer fixture",
+        browserToolsAvailable: false,
+      });
+    });
+    const runHook = (
+      options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined,
+      input: HookInput,
+    ) =>
+      Effect.promise(async () => {
+        const hook = options?.hooks?.[input.hook_event_name]?.[0]?.hooks[0];
+        const output = await hook?.(input, undefined, { signal: new AbortController().signal });
+        return output !== undefined && "hookSpecificOutput" in output
+          ? output.hookSpecificOutput
+          : undefined;
+      });
+    const hookBase = { session_id: WAKE_NATIVE_SESSION, transcript_path: "", cwd: "/workspace" };
+    const prompt = {
+      ...hookBase,
+      hook_event_name: "UserPromptSubmit",
+      prompt: "Check on the child session.",
+    } as const;
+
+    it.effect.each([
+      {
+        rule: { behavior: "deny", rule: send, source: "userSettings" },
+        source: "Claude user settings",
+      },
+      {
+        rule: { behavior: "deny", rule: "mcp__t3-code__t3_thread_*" },
+        source: "a Claude permission rule",
+      },
+      { rule: { behavior: "deny", rule: send, notInEffect: true }, source: null },
+      { rule: { behavior: "ask", rule: send }, source: null },
+      { rule: { behavior: "deny", rule: "mcp__other__*" }, source: null },
+      { rule: { behavior: "deny", rule: `${send}(mode:queue)` }, source: null },
+      { rule: { behavior: "deny", rule: send }, source: null, status: "failed" },
+    ] as const)("shows the T3 permission notice for $rule", (testCase) =>
+      Effect.gen(function* () {
+        const { rule, source } = testCase;
+        let rulesReads = 0;
+        let statusReads = 0;
+        const harness = yield* makeWakeHarnessWithOptions({
+          mcp: {
+            ...mcp,
+            listPermissionRules: Effect.sync(() => {
+              rulesReads++;
+              return [rule];
+            }),
+            mcpServerStatus: Effect.sync(() => {
+              statusReads++;
+              return [
+                { name: "t3-code", status: "status" in testCase ? testCase.status : "connected" },
+              ] as const;
+            }),
+          },
+        });
+        const turn = makeTurn(harness);
+        yield* registerT3(turn);
+        yield* harness.runtime.startTurn(turn);
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        assert.equal((yield* sessions.threadsWithDeniedSend).has(turn.threadId), source !== null);
+        const offered = JSON.stringify(harness.offeredMessages[0]?.message.content ?? "");
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+        const notices = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+            ? [event.turnItem.message]
+            : [],
+        );
+        assert.isAbove(rulesReads, 0);
+        assert.isAbove(statusReads, 0);
+        if (source === null) {
+          assert.deepEqual(notices, []);
+          assert.notInclude(offered, "external_t3_claude_permissions");
+        } else {
+          assert.lengthOf(notices, 1);
+          assert.include(notices[0]!, "t3_thread_send");
+          assert.include(notices[0]!, source);
+          assert.include(
+            offered,
+            `<external_t3_claude_permissions>${notices[0]}</external_t3_claude_permissions>`,
+          );
+        }
+        assert.isUndefined(yield* runHook(harness.getOpenedOptions(), prompt));
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+
+    it.effect("refreshes the T3 permission notice after a settings reload and on resume", () =>
+      Effect.gen(function* () {
+        let rules: ReadonlyArray<ClaudeAdapterV2.ClaudePermissionRule> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          freshQueueOnReopen: true,
+          close: Queue.shutdown,
+          mcp: { ...mcp, listPermissionRules: Effect.sync(() => rules) },
+        });
+        const turn = makeTurn(harness);
+        yield* registerT3(turn);
+        yield* harness.runtime.startTurn(turn);
+        assert.isUndefined(yield* runHook(harness.getOpenedOptions(), prompt));
+        yield* runHook(harness.getOpenedOptions(), {
+          ...hookBase,
+          hook_event_name: "ConfigChange",
+          source: "project_settings",
+        });
+        rules = [{ behavior: "deny", rule: send, source: "projectSettings" }];
+        const context = yield* runHook(harness.getOpenedOptions(), {
+          ...hookBase,
+          hook_event_name: "PostToolBatch",
+          tool_calls: [],
+        });
+        assert.include(JSON.stringify(context ?? {}), "Claude project settings");
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+
+        rules = [];
+        const { message, ...resume } = turn;
+        yield* harness.runtime.resumeTurn!({
+          ...resume,
+          providerTurnOrdinal: 2,
+          messageId: message.messageId,
+        });
+        assert.isDefined(harness.getOpenedOptions()?.resume);
+        assert.include(
+          JSON.stringify(harness.offeredMessages.at(-1)?.message.content ?? ""),
+          "no longer deny",
+        );
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        assert.isFalse((yield* sessions.threadsWithDeniedSend).has(turn.threadId));
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+  });
 
   describe("ClaudeAdapterV2 session title sync", () => {
     type TitleSyncHarness = Effect.Success<ReturnType<typeof makeWakeHarnessWithOptions>>;

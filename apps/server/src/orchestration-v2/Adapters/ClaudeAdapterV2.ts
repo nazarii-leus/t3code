@@ -919,6 +919,11 @@ export interface ClaudeAgentSdkQuerySession {
     ReadonlyArray<ClaudePermissionRule>,
     ClaudeAgentSdkQueryRunnerError
   >;
+  /** Rules in force even when Claude skipped another settings file. */
+  readonly listActivePermissionRules?: Effect.Effect<
+    ReadonlyArray<ClaudePermissionRule>,
+    ClaudeAgentSdkQueryRunnerError
+  >;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
 }
@@ -1157,6 +1162,7 @@ const ClaudePermissionRules = Schema.Struct({
       Schema.Struct({
         behavior: Schema.Literals(["allow", "deny", "ask"]),
         rule: Schema.String,
+        source: Schema.optional(Schema.String),
         notInEffect: Schema.optional(Schema.Boolean),
       }),
     ),
@@ -2110,6 +2116,16 @@ export const layerQueryRunner: Layer.Layer<
         ),
       );
 
+      const permissionRulesError = (cause: unknown) =>
+        queryRunnerError(cause, "listPermissionRules");
+      const permissionRules = Effect.tryPromise({
+        try: () => sendClaudeControlRequest(queryRuntime, { subtype: "list_permission_rules" }),
+        catch: permissionRulesError,
+      }).pipe(
+        Effect.flatMap((reply) =>
+          decodeClaudePermissionRules(reply).pipe(Effect.mapError(permissionRulesError)),
+        ),
+      );
       return {
         messages: Stream.fromAsyncIterable(
           claudeQueryMessages(queryRuntime),
@@ -2348,18 +2364,19 @@ export const layerQueryRunner: Layer.Layer<
               }),
             catch: (cause) => queryRunnerError(cause, "callMcpTool"),
           }),
-        listPermissionRules: Effect.tryPromise({
-          try: () => sendClaudeControlRequest(queryRuntime, { subtype: "list_permission_rules" }),
-          catch: (cause) => queryRunnerError(cause, "listPermissionRules"),
-        }).pipe(
-          Effect.flatMap(decodeClaudePermissionRules),
+        listPermissionRules: permissionRules.pipe(
           // A settings file Claude couldn't parse was skipped, so its rules are missing from the list.
           Effect.filterOrFail(
             ({ state }) => (state.errors ?? []).length === 0,
-            ({ state }) => new Error(`Claude skipped ${state.errors?.length} settings file(s)`),
+            ({ state }) =>
+              permissionRulesError(
+                new Error(`Claude skipped ${state.errors?.length} settings file(s)`),
+              ),
           ),
           Effect.map(({ state }) => state.rules),
-          Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
+        ),
+        listActivePermissionRules: permissionRules.pipe(
+          Effect.map(({ state }) => state.rules.filter((rule) => rule.notInEffect !== true)),
         ),
         interrupt: Effect.tryPromise({
           try: () => queryRuntime.interrupt(),
@@ -2742,6 +2759,10 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly permissionNoticeHooks?: Pick<
+    NonNullable<ClaudeQueryOptions["hooks"]>,
+    "ConfigChange" | "PostToolBatch" | "UserPromptSubmit"
+  >;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -2910,9 +2931,13 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.permissionNoticeHooks !== undefined
       ? {
           hooks: {
+            ...input.permissionNoticeHooks,
             ...(deviceInstructions || browserInstructions
               ? {
                   SubagentStart: [
@@ -3061,6 +3086,69 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
 
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
 const CLAUDE_T3_MCP_SERVER = "t3-code";
+
+const T3_ORCHESTRATION_TOOLS = [
+  "t3_thread_launch",
+  "t3_thread_family",
+  "t3_thread_list",
+  "t3_thread_read",
+  "t3_thread_send",
+  "t3_thread_wait",
+  "t3_thread_interrupt",
+  "t3_thread_organize",
+  "delegate_task",
+  "task_status",
+  "task_cancel",
+] as const;
+
+const CLAUDE_RULE_SOURCES: ReadonlyMap<string, string> = new Map([
+  ["userSettings", "Claude user settings"],
+  ["projectSettings", "Claude project settings"],
+  ["localSettings", "Claude project-local settings"],
+  ["flagSettings", "Claude flag settings"],
+  ["policySettings", "Claude managed settings"],
+  ["cliArg", "Claude command-line arguments"],
+  ["command", "a Claude command"],
+  ["session", "the Claude session"],
+  ["mcpMount", "a Claude MCP mount"],
+  ["toolsNarrowing", "Claude tool restrictions"],
+  ["mcpServerPolicy", "Claude MCP server policy"],
+  ["hostCredential", "a Claude host credential"],
+]);
+
+interface ClaudeT3ToolDenial {
+  readonly tool: (typeof T3_ORCHESTRATION_TOOLS)[number];
+  readonly source?: string;
+}
+
+function claudeT3ToolDenials(
+  rules: ReadonlyArray<ClaudePermissionRule>,
+): ReadonlyArray<ClaudeT3ToolDenial> {
+  const prefix = claudeMcpToolPrefix(CLAUDE_T3_MCP_SERVER);
+  const denyRules = rules.flatMap(({ behavior, rule, notInEffect, source }) => {
+    // Rules with a specifier apply to some calls, not to the tool as a whole.
+    if (behavior !== "deny" || notInEffect === true || rule.includes("(")) return [];
+    const name = rule.trim();
+    const pattern = name
+      .split(/\*+/u)
+      .map((part) => part.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&"))
+      .join(".*");
+    return [
+      {
+        matches: name === prefix.slice(0, -2) ? /^/u : new RegExp(`^${pattern}$`, "u"),
+        source:
+          source !== undefined && /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/u.test(source) ? source : undefined,
+      },
+    ];
+  });
+  return T3_ORCHESTRATION_TOOLS.flatMap((tool) => {
+    const name = `${prefix}${tool}`;
+    const matches = denyRules.filter((entry) => entry.matches.test(name));
+    if (matches.length === 0) return [];
+    const source = matches.find((entry) => entry.source !== undefined)?.source;
+    return [source === undefined ? { tool } : { tool, source }];
+  });
+}
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
@@ -6072,6 +6160,16 @@ interface ClaudeLiveQueryContext {
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
+  readonly t3PermissionCheck:
+    | {
+        readonly credentialId: string;
+        readonly endpoint: string;
+        revision: number;
+        checked: number;
+        context: string | undefined;
+        sent: string | undefined;
+      }
+    | undefined;
   readonly queryPolicyKey: string;
   readonly queryPolicyKeyWithoutWorkspace: string;
   selection: CompiledClaudeModelSelection;
@@ -10099,6 +10197,105 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           return liveQuery;
         });
+
+        const permissionCheckLock = yield* Semaphore.make(1);
+        let lastT3ToolDenials: ReadonlyArray<ClaudeT3ToolDenial> = [];
+        const refreshT3Permissions = Effect.fn("ClaudeAdapterV2.refreshT3Permissions")(function* (
+          liveQuery: ClaudeLiveQueryContext,
+          context: ActiveClaudeTurnContext,
+        ) {
+          const check = liveQuery.t3PermissionCheck;
+          if (check === undefined || check.checked === check.revision || liveQuery.stopping) return;
+          const revision = check.revision;
+          const snapshot = yield* Effect.all(
+            [
+              liveQuery.query.listActivePermissionRules ?? liveQuery.query.listPermissionRules,
+              liveQuery.query.mcpServerStatus,
+            ],
+            { concurrency: "unbounded" },
+          ).pipe(Effect.timeout("1 second"), Effect.option);
+          if (
+            check.revision !== revision ||
+            liveQuery.stopping ||
+            (yield* Ref.get(queryContext)) !== liveQuery
+          )
+            return;
+          if (Option.isNone(snapshot)) {
+            check.checked = revision;
+            return;
+          }
+          const [rules, servers] = snapshot.value;
+          const server = servers.find(({ name }) => name === CLAUDE_T3_MCP_SERVER);
+          if (server?.status !== "pending") check.checked = revision;
+          if (
+            (server?.status !== "connected" && server?.status !== "pending") ||
+            (server.config !== undefined &&
+              (!("url" in server.config) || server.config.url !== check.endpoint))
+          )
+            return;
+
+          const denied = claudeT3ToolDenials(rules);
+          if (server.status === "pending" && denied.length === 0) return;
+          yield* mcpSessions.reportDeniedSend(
+            context.input.threadId,
+            check.credentialId,
+            denied.some(({ tool }) => tool === "t3_thread_send"),
+          );
+          const previous = lastT3ToolDenials;
+          const changed =
+            denied.length !== previous.length ||
+            denied.some(
+              ({ tool, source }, index) =>
+                previous[index]?.tool !== tool || previous[index]?.source !== source,
+            );
+          const restored = previous
+            .map(({ tool }) => tool)
+            .filter((tool) => !denied.some((entry) => entry.tool === tool));
+          lastT3ToolDenials = denied;
+          if (changed || check.context === undefined) {
+            check.context =
+              [
+                ...denied.map(
+                  ({ tool, source }) =>
+                    `${tool} is denied by ${source === undefined ? "a Claude permission rule" : (CLAUDE_RULE_SOURCES.get(source) ?? source)}.`,
+                ),
+                ...(restored.length === 0
+                  ? []
+                  : [`Claude permission rules no longer deny ${restored.join(", ")}.`]),
+              ].join(" ") || undefined;
+          }
+          if (!changed || check.context === undefined) return;
+          const now = yield* DateTime.now;
+          const nativeItemId = `t3-claude-permissions:${context.providerTurnId}:${++t3PermissionNotices}`;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CLAUDE_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CLAUDE_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: { driver: CLAUDE_PROVIDER, nativeId: nativeItemId, strength: "weak" },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+              type: "system_notice",
+              status: "completed",
+              level: denied.length > 0 ? "warning" : "info",
+              title: check.context,
+              message: check.context,
+              claudeToolPermissions: { denied, restored },
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        }, permissionCheckLock.withPermits(1));
+        let t3PermissionNotices = 0;
 
         /** Claude reports a server that needs a sign-in only in its status, which settles after start. */
         const announceMcpSignIns = Effect.fn("ClaudeAdapterV2.announceMcpSignIns")(function* (
@@ -14915,13 +15112,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const readOnlySandbox =
+            sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly";
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = (hookInput) =>
             runPromise(
               Effect.gen(function* () {
-                const activeNativeThreadId =
-                  (yield* Ref.get(queryContext))?.nativeThreadId ?? nativeThreadId;
+                const liveQuery = yield* Ref.get(queryContext);
+                const activeNativeThreadId = liveQuery?.nativeThreadId ?? nativeThreadId;
+                if (
+                  permissionCheck !== undefined &&
+                  liveQuery?.t3PermissionCheck === permissionCheck &&
+                  liveQuery.lastTurn !== null
+                ) {
+                  yield* refreshT3Permissions(liveQuery, liveQuery.lastTurn);
+                }
                 if (hookInput.hook_event_name === "Stop" && hookInput.session_crons !== undefined) {
                   if (hookInput.session_crons.length > 0) {
                     sessionCronNativeThreads.add(activeNativeThreadId);
@@ -14936,8 +15142,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
-            readOnlySandbox:
-              sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
+            readOnlySandbox,
             ...(queryPolicy.allowedTools === undefined
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
@@ -15173,6 +15378,39 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          const permissionCheck: ClaudeLiveQueryContext["t3PermissionCheck"] =
+            mcpSession === undefined
+              ? undefined
+              : {
+                  credentialId: mcpSession.providerSessionId,
+                  endpoint: mcpSession.endpoint,
+                  revision: 0,
+                  checked: 0,
+                  context: undefined,
+                  sent: undefined,
+                };
+          const permissionContextHook: HookCallback = (hookInput, _toolUseId, { signal }) =>
+            runPromise(
+              Effect.gen(function* () {
+                const event = hookInput.hook_event_name;
+                if (
+                  permissionCheck === undefined ||
+                  hookInput.agent_id !== undefined ||
+                  (event !== "UserPromptSubmit" && event !== "PostToolBatch")
+                )
+                  return {};
+                const liveQuery = yield* Ref.get(queryContext);
+                if (liveQuery?.t3PermissionCheck !== permissionCheck || liveQuery.lastTurn === null)
+                  return {};
+                yield* refreshT3Permissions(liveQuery, liveQuery.lastTurn);
+                const additionalContext = permissionCheck.context;
+                if (additionalContext === undefined || additionalContext === permissionCheck.sent)
+                  return {};
+                permissionCheck.sent = additionalContext;
+                return { hookSpecificOutput: { hookEventName: event, additionalContext } };
+              }),
+              { signal },
+            );
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -15218,6 +15456,29 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(permissionCheck === undefined
+              ? {}
+              : {
+                  permissionNoticeHooks: {
+                    ConfigChange: [
+                      {
+                        hooks: [
+                          (hookInput) => {
+                            // Claude reloads settings after ConfigChange returns.
+                            if (
+                              hookInput.hook_event_name === "ConfigChange" &&
+                              hookInput.source !== "skills"
+                            )
+                              permissionCheck.revision++;
+                            return Promise.resolve({});
+                          },
+                        ],
+                      },
+                    ],
+                    UserPromptSubmit: [{ hooks: [permissionContextHook] }],
+                    PostToolBatch: [{ hooks: [permissionContextHook] }],
+                  },
+                }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
@@ -15288,6 +15549,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
             query: querySession,
+            t3PermissionCheck: permissionCheck,
             queryPolicyKey: openedQueryPolicyKey,
             queryPolicyKeyWithoutWorkspace,
             selection: compiledSelection,
@@ -15821,6 +16083,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt: null,
                 }),
               });
+              if (querySession.t3PermissionCheck !== undefined) {
+                querySession.t3PermissionCheck.revision++;
+                yield* refreshT3Permissions(querySession, context);
+              }
             });
             // `offer` may call this twice; a second call must not restore notes compaction cleared.
             let offerCommitted = false;
@@ -15835,15 +16101,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const offerUserMessage =
               userMessage === null
                 ? Effect.void
-                : Effect.suspend(() => startUserTurnForWakeReports(context.nativeThreadId)).pipe(
-                    Effect.andThen(
-                      Effect.uninterruptibleMask((restore) =>
-                        restore(querySession.query.offer(userMessage, commitOffer)).pipe(
-                          Effect.tap(() => Effect.sync(commitOffer)),
+                : Effect.suspend(() => {
+                    const check = querySession.t3PermissionCheck;
+                    const text = check?.context;
+                    const message =
+                      text === undefined || text === check?.sent
+                        ? userMessage
+                        : withClaudeAppContext(
+                            userMessage,
+                            [{ key: "t3_claude_permissions", text }],
+                            pdfReservation,
+                          );
+                    const commitWithPermissionContext = () => {
+                      if (!offerCommitted && message !== userMessage && check !== undefined)
+                        check.sent = text;
+                      commitOffer();
+                    };
+                    return startUserTurnForWakeReports(context.nativeThreadId).pipe(
+                      Effect.andThen(
+                        Effect.uninterruptibleMask((restore) =>
+                          restore(
+                            querySession.query.offer(message, commitWithPermissionContext),
+                          ).pipe(Effect.tap(() => Effect.sync(commitWithPermissionContext))),
                         ),
                       ),
-                    ),
-                  );
+                    );
+                  });
             if (userMessage !== null && !turnInput.resume) {
               yield* attachTurn;
               yield* offerUserMessage;

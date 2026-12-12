@@ -1,5 +1,11 @@
 import { it } from "@effect/vitest";
-import { ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -74,6 +80,22 @@ describe("threadPlaceNote", () => {
       `"Child 0" (child-0, waits for the user's answer to its question; leave it to them), "Child 1" (child-1, working), "Child 2" (child-2),`,
     );
     expect(note).toContain(`and 2 more (t3_thread_list {"subSessionOf":"self"}).`);
+  });
+
+  it("reports when a child or delegated task cannot send", () => {
+    expect(
+      threadPlaceNote({
+        folder: null,
+        projectId: "acme",
+        layout: [],
+        tellNone: false,
+        projectOf,
+        parent: null,
+        childrenWithDeniedSend: ["child-1", "delegate-1"],
+      }),
+    ).toContain(
+      "A Claude permission rule denies t3_thread_send for child threads child-1, delegate-1.",
+    );
   });
 
   it("names a chosen project beside the folder's, says when a thread has no folder, and is silent without folders", () => {
@@ -220,6 +242,48 @@ it.effect(
     }).pipe(Effect.provide(provideNotes(shells, [])));
   },
 );
+
+it.effect("reports denied sends to the immediate parent and removes the report on recovery", () => {
+  const shells = new Map([
+    ["lead", shell("lead", [])],
+    ["sub", shell("sub", ["parent:lead"])],
+    [
+      "task",
+      {
+        ...shell("task", [], "subagent"),
+        lineage: {
+          relationshipToParent: "subagent",
+          parentThreadId: ThreadId.make("lead"),
+          rootThreadId: ThreadId.make("lead"),
+        },
+      } as const,
+    ],
+    ["other", shell("other", [])],
+  ]);
+  return Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    for (const id of ["sub", "task", "other"]) {
+      const threadId = ThreadId.make(id);
+      yield* sessions.set({
+        threadId,
+        environmentId: EnvironmentId.make("test"),
+        providerSessionId: id,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer fixture",
+        browserToolsAvailable: false,
+      });
+      yield* sessions.reportDeniedSend(threadId, id, true);
+    }
+    expect(yield* noteOf("lead")).toContain("t3_thread_send for child threads sub, task.");
+    yield* sessions.reportDeniedSend(ThreadId.make("sub"), "sub", false);
+    yield* sessions.clear(ThreadId.make("task"));
+    yield* sessions.reportDeniedSend(ThreadId.make("task"), "task", true);
+    expect(yield* noteOf("lead")).not.toContain("permission rule denies");
+  }).pipe(
+    Effect.provide(provideNotes(shells, []).pipe(Layer.provideMerge(McpProviderSessions.layer))),
+  );
+});
 
 it.effect("tells a thread it has no folder once the machine's last folder is gone", () => {
   const shells = new Map([

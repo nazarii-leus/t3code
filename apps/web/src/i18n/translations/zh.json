@@ -5276,6 +5276,21 @@
   "547f96861c267f10": "已读取文件",
   "7e2c9d593ebbeb07": [["path"], " 及另外 ", ["count"], " 个"],
   "571efb12978c1c17": ["闲置 ", ["age"], " 后已压缩上下文"],
+  "b6f9d9871667f66b": "Claude 用户设置",
+  "ead11581cd76a1ff": "Claude 项目设置",
+  "a248a0774f23c41f": "Claude 项目本地设置",
+  "44cccb1fb46acfb6": "Claude 标志设置",
+  "ac5cfcccdd546434": "Claude 托管设置",
+  "09b6b0472cb07976": "Claude 命令行参数",
+  "a1ebf3fdcbd70016": "Claude 命令",
+  "073ddcb63388a646": "Claude 会话",
+  "388e5dd30091597e": "Claude MCP 挂载",
+  "5b5dfa81612c8c9a": "Claude 工具限制",
+  "8c29a6e5cfadfba3": "Claude MCP 服务器策略",
+  "0a15b1a746c80eca": "Claude 主机凭据",
+  "0867ac26565f2fca": ["Claude 权限规则禁止使用 ", ["tool"], "。"],
+  "b6b6d5833f552e50": [["source"], "禁止使用 ", ["tool"], "。"],
+  "6f862b1cadb27884": ["Claude 权限规则已不再禁止使用 ", ["tools"], "。"],
   "c2c58c0234355f79": "子智能体",
   "812f4df4864ba0f4": "命令",
   "2f7cc468e7ae06d8": ["已更改 ", ["fileName"]],
@@ -20513,7 +20528,15 @@
   ],
   "edb38fdc9f7c97fa": "未发送的草稿",
   "90a349d827d1dcf5": "丢弃草稿",
-  "8d20432f01f27297": [["count", "plural", { "other": [["count"], " 个已完成"] }]],
+  "8d20432f01f27297": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个已完成"]
+      }
+    ]
+  ],
   "536f22b18be19223": [["count"], " 个需要你"],
   "849be05c37ee95a4": "拖入文件夹需要使用桌面应用",
   "02851d34961b46f1": "浏览器不提供文件夹路径，请使用“添加项目”选择文件夹。",

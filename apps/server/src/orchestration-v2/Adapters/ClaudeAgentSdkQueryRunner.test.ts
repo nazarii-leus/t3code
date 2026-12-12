@@ -243,7 +243,12 @@ it.effect.each([
   { case: "a settings file Claude skipped", errors: [{ file: "settings.json" }], readable: false },
 ])("reads Claude's permission rules only when no settings file was skipped: $case", (testCase) =>
   Effect.gen(function* () {
-    const rules = [{ behavior: "deny" as const, rule: "mcp__probe__redeploy" }];
+    const active = {
+      behavior: "deny" as const,
+      rule: "mcp__t3-code__t3_thread_send",
+      source: "userSettings",
+    };
+    const rules = [active, { ...active, source: "projectSettings", notInEffect: true }];
     const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(
       () =>
         ({
@@ -264,6 +269,7 @@ it.effect.each([
     const exit = yield* Effect.exit(session.listPermissionRules);
     if (testCase.readable) assert.deepEqual(exit, Exit.succeed(rules));
     else assert.isTrue(Exit.isFailure(exit));
+    assert.deepEqual(yield* session.listActivePermissionRules!, [active]);
   }).pipe(Effect.provide(realQueryRunner)),
 );
 

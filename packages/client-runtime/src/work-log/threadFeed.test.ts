@@ -57,6 +57,25 @@ it.each(["info", "warning", "error", undefined] as const)(
   },
 );
 
+it("shows the attributed Claude permission warning in the timeline and expanded detail", () => {
+  const item = {
+    ...base("permission-notice", "2026-08-29T00:00:00.000Z", 1),
+    type: "system_notice" as const,
+    message: "Provider notice",
+    claudeToolPermissions: {
+      denied: [{ tool: "t3_thread_send", source: "userSettings" }, { tool: "t3_thread_wait" }],
+      restored: [],
+    },
+  };
+  const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  )[0];
+  expect(activity?.summary).toBe(
+    "t3_thread_send is denied by Claude user settings. t3_thread_wait is denied by a Claude permission rule.",
+  );
+  expect(activity?.getFullDetail()).toBe(activity?.summary);
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",

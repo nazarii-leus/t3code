@@ -1936,6 +1936,13 @@ const OrchestrationV2McpSignIn = Schema.Struct({
   requested: Schema.optionalKey(Schema.Literal(true)),
 });
 
+const OrchestrationV2ClaudeToolPermissions = Schema.Struct({
+  denied: Schema.Array(
+    Schema.Struct({ tool: Schema.String, source: Schema.optionalKey(Schema.String) }),
+  ),
+  restored: Schema.Array(Schema.String),
+});
+
 /** A same-harness model or effort change that took effect with this message. */
 export const OrchestrationV2ModelSwitch = Schema.Struct({
   from: ModelSelection,
@@ -2246,6 +2253,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+    claudeToolPermissions: Schema.optionalKey(OrchestrationV2ClaudeToolPermissions),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3354,6 +3362,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     message: Schema.String,
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+    claudeToolPermissions: Schema.optionalKey(OrchestrationV2ClaudeToolPermissions),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
