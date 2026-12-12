@@ -371,7 +371,7 @@ it("keeps a delegated task's partial report when a usage limit stops its run", (
     messageId: MessageId.make("partial-report"),
     turnItemId: TurnItemId.make("partial-report"),
     threadId: parentThreadId,
-    rootNodeId: run.rootNodeId,
+    rootNodeId: run.rootNodeId!,
     providerThreadId: null,
     providerTurnId: null,
     nativeItemRef: null,
@@ -380,6 +380,7 @@ it("keeps a delegated task's partial report when a usage limit stops its run", (
     ordinal: 1,
     now: childCreatedAt,
   });
+  if (report.turnItem.type !== "assistant_message") throw new Error("Expected assistant item");
   const result = subagentResultForRun(
     {
       ...projection,

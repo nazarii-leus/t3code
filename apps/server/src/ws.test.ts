@@ -639,14 +639,16 @@ it.live.each(["legacy replay", "legacy live", "cold resume"] as const)(
           ),
         ),
       );
-      const snapshots = items.filter(
-        (item) => item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined,
+      const snapshots = items.flatMap((item) =>
+        item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined
+          ? [item.snapshot]
+          : [],
       );
       if (mode === "cold resume") {
         assert.lengthOf(snapshots, 1);
-        assert.equal(snapshots[0]!.snapshot.snapshotSequence, taskSequence);
+        assert.equal(snapshots[0]!.snapshotSequence, taskSequence);
         assert.deepEqual(
-          snapshots[0]!.snapshot.threads.map((thread) => [thread.id, thread.status]),
+          snapshots[0]!.threads.map((thread) => [thread.id, thread.status]),
           [
             [parentId, "running"],
             [childId, "completed"],

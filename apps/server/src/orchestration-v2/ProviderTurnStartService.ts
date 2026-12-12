@@ -1289,15 +1289,13 @@ export const layer: Layer.Layer<
               resetAt: exhausted.resetsAt ?? null,
               modelsInUse: [model],
             });
-            if (switched !== undefined) {
-              yield* Effect.logInfo("orchestration-v2.turn-start.usage-limit-account-switch", {
-                threadId,
-                runId: run.id,
-                instanceId,
-                windowId: exhausted.id,
-                ...switched,
-              });
-            }
+            yield* Effect.logInfo("orchestration-v2.limit-switch.account", {
+              threadId,
+              runId: run.id,
+              instanceId,
+              windowId: exhausted.id,
+              switched: switched !== undefined,
+            });
           }
         }
       }
