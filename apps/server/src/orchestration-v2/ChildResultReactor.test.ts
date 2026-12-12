@@ -36,6 +36,7 @@ type Message = {
   createdBy: string;
   creationSource: string;
   senderThreadId?: string;
+  agentHop?: number;
   notification?: { source: { kind: string } };
 };
 
@@ -226,12 +227,13 @@ it.effect(
     Effect.gen(function* () {
       const { dispatched, ended } = harness(
         [{ id: "r1", ordinal: 1, status: "completed", userMessageId: "m1" }],
-        [fromLead("m1", "r1"), answer("r1", "Codeword HERON.")],
+        [{ ...fromLead("m1", "r1"), agentHop: 19 }, answer("r1", "Codeword HERON.")],
       );
       yield* ended("r1", "completed");
       expect(dispatched).toEqual([
         expect.objectContaining({
           type: "message.dispatch",
+          agentHop: 20,
           threadId: "lead",
           commandId: "server:child-result:child:r1",
           text: '[T3 Code: child session "Codeword hunt" (child) finished the turn that read your message: completed.]\n\nCodeword HERON.',

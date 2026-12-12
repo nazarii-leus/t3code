@@ -273,6 +273,29 @@ const clientLaunchHarness = (input: {
   return { projectId, modelSelection, projectDefaults, dependencies: layerDependencies };
 };
 
+it.effect("refuses an agent command before launching a thread", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_launch", { title: "Command", projectId, message: " /clear" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(result.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: "An agent message cannot begin with a command or skill.",
+    });
+    expect(launched).toHaveLength(0);
+  }),
+);
+
 it.effect(
   "a client launches with the project's default model and mode, capped at its ceiling",
   () =>

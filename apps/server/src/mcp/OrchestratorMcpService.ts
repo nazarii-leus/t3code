@@ -299,43 +299,6 @@ export class OrchestratorMcpService extends Context.Service<
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
-interface ExchangeMessage {
-  readonly role: string;
-  readonly createdBy: string;
-  readonly senderThreadId?: ThreadId | undefined;
-  readonly createdAt: DateTime.Utc;
-}
-
-/**
- * The agent messages threads `a` and `b` sent each other since the user last wrote in either:
- * `intoA` are a's messages, `intoB` b's. A message the user writes in either thread starts over.
- */
-export function agentExchangeSinceUser(
-  intoA: ReadonlyArray<ExchangeMessage>,
-  intoB: ReadonlyArray<ExchangeMessage>,
-  a: ThreadId,
-  b: ThreadId,
-): number {
-  const lastUser = [...intoA, ...intoB].reduce(
-    (latest, message) =>
-      message.role === "user" && message.createdBy === "user"
-        ? Math.max(latest, DateTime.toEpochMillis(message.createdAt))
-        : latest,
-    Number.NEGATIVE_INFINITY,
-  );
-  const after = (message: ExchangeMessage, from: ThreadId) =>
-    message.createdBy === "agent" &&
-    message.senderThreadId === from &&
-    DateTime.toEpochMillis(message.createdAt) > lastUser;
-  return (
-    intoA.filter((message) => after(message, b)).length +
-    intoB.filter((message) => after(message, a)).length
-  );
-}
-
-/** Agent messages two threads may send each other before the user next writes in either. */
-const AGENT_EXCHANGE_LIMIT = 20;
-
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
 }
@@ -3544,19 +3507,15 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(threadManagementFailure));
         const parentMessageIds = new Set(
           stopped.messages
-            .filter((message) => message.senderThreadId === scope.thread.threadId)
+            .filter(
+              (message) =>
+                message.createdBy === "agent" && message.senderThreadId === scope.thread.threadId,
+            )
             .map((message) => message.id),
         );
         for (const run of stopped.runs) {
-          if (
-            run.status !== "queued" ||
-            (run.delegatedTaskId !== input.taskId &&
-              run.id !== current.childRunId &&
-              !parentMessageIds.has(run.userMessageId))
-          )
-            continue;
-          // Stop preserves the queue for Resume. Cancelling a task must also
-          // remove its queued turns, including the parent's follow-ups and held ones.
+          if (run.status !== "queued" || !parentMessageIds.has(run.userMessageId)) continue;
+          // Stop holds the queue. Cancelling a task also drops the coordinator's queued prompts.
           yield* threadManagement
             .dispatch({
               type: "queued-run.cancel",
@@ -3907,6 +3866,9 @@ const make = Effect.gen(function* () {
                 ),
                 runId: run?.id ?? null,
                 status: run?.status ?? "idle",
+                ...(run?.queueHoldReason === undefined || run.queueHeld !== true
+                  ? {}
+                  : { holdReason: run.queueHoldReason }),
                 title: projection.thread.title,
                 createdBy: projection.thread.createdBy,
                 creationSource: projection.thread.creationSource,
@@ -4255,26 +4217,6 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
-      // Two threads that keep messaging each other without the user stop and ask the user.
-      if (parent !== undefined && parent.thread.id !== target.thread.id) {
-        const into = yield* loadThreadRecords(target.thread.id, ["messages"]);
-        const back = yield* loadThreadRecords(parent.thread.id, ["messages"]);
-        // A retry of a message that went through gets its receipt, whatever was sent since.
-        if (
-          !into.messages.some((message) => message.id === messageId) &&
-          agentExchangeSinceUser(
-            back.messages,
-            into.messages,
-            parent.thread.id,
-            target.thread.id,
-          ) >= AGENT_EXCHANGE_LIMIT
-        ) {
-          return yield* failure(
-            "invalid_request",
-            `These two threads have sent each other ${AGENT_EXCHANGE_LIMIT} messages without the user. Ask the user before sending more.`,
-          );
-        }
-      }
       // Kept before the send: the answer can come before this call returns.
       if (
         input.reply !== undefined &&
@@ -4305,6 +4247,9 @@ const make = Effect.gen(function* () {
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }
             : {}),
+          ...(scope.client?.senderAgentHop === undefined
+            ? {}
+            : { agentHop: scope.client.senderAgentHop }),
           messageId,
           text: input.message,
           attachments: [],
@@ -4332,6 +4277,9 @@ const make = Effect.gen(function* () {
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: result.run.status,
         delivery: result.delivery,
+        ...(result.run.queueHoldReason === undefined || result.run.queueHeld !== true
+          ? {}
+          : { holdReason: result.run.queueHoldReason }),
         ...((yield* receiverWaitsForUser(target.thread.id)) ? { receiverWaitsForUser: true } : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
@@ -4358,6 +4306,7 @@ const make = Effect.gen(function* () {
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
       const ownedTask =
         result.timedOut &&
+        result.run?.queueHoldReason === undefined &&
         status !== "waiting" &&
         parent !== undefined &&
         taskId !== undefined &&
@@ -4386,6 +4335,9 @@ const make = Effect.gen(function* () {
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
+        ...(result.run?.queueHoldReason === undefined || result.run.queueHeld !== true
+          ? {}
+          : { holdReason: result.run.queueHoldReason }),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}

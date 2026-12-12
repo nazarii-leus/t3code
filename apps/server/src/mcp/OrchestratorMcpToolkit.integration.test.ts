@@ -32,6 +32,10 @@ import { McpSchema, McpServer } from "effect/ai";
 import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as ServerConfig from "../config.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -57,12 +61,14 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
-const layerOrchestratorToolkit = Layer.merge(
+const layerOrchestratorToolkit = Layer.mergeAll(
   McpHttpServer.layerOrchestratorToolkit,
   McpHttpServer.layerThreadToolkit,
+  McpHttpServer.layerAttachmentToolkit,
 ).pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+  Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
 );
 
 /** A task delegated here always has a local child thread. */
@@ -280,6 +286,10 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+        Layer.provide(Layer.mock(AssetSigner.AssetSigner)({})),
+        Layer.provide(layerMemorySecretStore),
+        Layer.provide(Layer.mock(DocumentText.DocumentText)({})),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-intake-test" })),
         Layer.provide(
           Layer.mock(ProjectService.ProjectService)({ workspaceScanDirectory: Effect.succeed }),
         ),
@@ -532,6 +542,28 @@ describe("orchestrator MCP toolkit", () => {
               error: /agent.*command/i,
             })),
             {
+              name: "create_threads",
+              input: { threads: [{ prompt: "$deploy" }] },
+              error: /agent.*command/i,
+            },
+            {
+              name: "t3_thread_send_attachments",
+              input: {
+                ...target,
+                message: "/clear",
+                attachments: [
+                  {
+                    type: "file",
+                    id: "upload-note",
+                    name: "note.txt",
+                    mimeType: "text/plain",
+                    sizeBytes: 1,
+                  },
+                ],
+              },
+              error: /agent.*command/i,
+            },
+            {
               name: "t3_thread_send",
               input: { ...target, message: "Use a fresh session", freshContext: true },
               error: /child.*parent/i,
@@ -546,6 +578,11 @@ describe("orchestrator MCP toolkit", () => {
               input: { ...target, queuedRunId: humanQueue.id, ...action },
               error: /only.*authored/i,
             })),
+            {
+              name: "t3_thread_interrupt",
+              input: { ...target, runId: humanQueue.id },
+              error: /only.*authored/i,
+            },
             {
               name: "t3_thread_send",
               input: { ...target, message: "Restart the parent", mode: "restart" },

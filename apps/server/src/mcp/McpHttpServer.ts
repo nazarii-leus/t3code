@@ -291,9 +291,16 @@ const withSenderThread = (
   } catch {
     return invocation;
   }
-  return Option.isNone(decoded)
-    ? invocation
-    : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
+  if (Option.isNone(decoded)) return invocation;
+  const agentHop = Number(request.headers[McpInvocationContext.SENDER_AGENT_HOP_HEADER]);
+  return {
+    ...invocation,
+    client: {
+      ...invocation.client,
+      senderThread: decoded.value,
+      ...(Number.isSafeInteger(agentHop) && agentHop > 0 ? { senderAgentHop: agentHop } : {}),
+    },
+  };
 };
 
 /** Same bound as a client name at registration (`McpOAuth`). */

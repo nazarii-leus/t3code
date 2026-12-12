@@ -1,5 +1,12 @@
-import { isLeadingMessageCommand, type ThreadId } from "@t3tools/contracts";
+import {
+  isLeadingMessageCommand,
+  type MessageId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 
 export const agentCommandRefusal = (text: string | undefined) =>
   text !== undefined && isLeadingMessageCommand(text)
@@ -16,3 +23,19 @@ export const AgentQueueActor = Context.Reference<
     }
   | undefined
 >("t3/orchestration-v2/AgentQueueActor", { defaultValue: () => undefined });
+
+export const nextAgentHop = (
+  message: Pick<OrchestrationV2ConversationMessage, "agentHop"> | undefined,
+) => (message?.agentHop ?? 0) + 1;
+
+export const nextAgentHopForRun = <E>(
+  read: (
+    threadId: ThreadId,
+    ids: ReadonlyArray<MessageId>,
+  ) => Effect.Effect<ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>, E>,
+  threadId: ThreadId,
+  run: Pick<OrchestrationV2Run, "userMessageId">,
+) =>
+  read(threadId, [run.userMessageId]).pipe(
+    Effect.map((messages) => nextAgentHop(messages.get(run.userMessageId))),
+  );

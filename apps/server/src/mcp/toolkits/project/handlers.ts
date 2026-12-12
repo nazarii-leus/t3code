@@ -693,6 +693,12 @@ const launchesThread = McpToolAccess.startsThreads(
               initialMessage: {
                 messageId,
                 ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+                ...(scope.client?.senderThread === undefined
+                  ? {}
+                  : { linkedSender: scope.client.senderThread }),
+                ...(scope.client?.senderAgentHop === undefined
+                  ? {}
+                  : { agentHop: scope.client.senderAgentHop }),
                 text: input.message ?? "",
                 attachments,
                 ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
@@ -750,6 +756,9 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(run?.queueHoldReason === undefined || run.queueHeld !== true
+          ? {}
+          : { holdReason: run.queueHoldReason }),
         placement: {
           // A child with no folder of its own is in its parent's.
           folder:

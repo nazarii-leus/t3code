@@ -1,3 +1,4 @@
+import { nextAgentHop } from "./AgentMessagePolicy.ts";
 import {
   CommandId,
   MessageId,
@@ -197,6 +198,7 @@ const make = Effect.gen(function* () {
           type: "message.dispatch",
           commandId: CommandId.make(`server:child-result:${key}`),
           threadId: parent.id,
+          agentHop: nextAgentHop(messages.find((message) => message.id === result.userMessageId)),
           messageId: MessageId.make(`message:child-result:${key}`),
           text: [
             thread.deletedAt !== null && stopped

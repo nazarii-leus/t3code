@@ -109,6 +109,11 @@ export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
 export const ChildSessionMaxDepth = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }));
 export const DEFAULT_CHILD_SESSION_MAX_DEPTH = 5;
+export const MAX_AGENT_LOOP_LIMIT = 50;
+export const DEFAULT_AGENT_LOOP_LIMIT = 20;
+const AgentLoopLimit = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: MAX_AGENT_LOOP_LIMIT }),
+);
 
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
   Schema.isBetween({
@@ -1582,6 +1587,9 @@ export const ServerSettings = Schema.Struct({
   childSessionMaxDepth: ChildSessionMaxDepth.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_CHILD_SESSION_MAX_DEPTH)),
   ),
+  agentLoopLimit: AgentLoopLimit.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_LOOP_LIMIT)),
+  ),
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
   guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
@@ -2302,6 +2310,7 @@ export const ServerSettingsPatch = Schema.Struct({
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   sidebarFolders: Schema.optionalKey(Schema.Array(SidebarFolderEntry)),
   childSessionMaxDepth: Schema.optionalKey(ChildSessionMaxDepth),
+  agentLoopLimit: Schema.optionalKey(AgentLoopLimit),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),

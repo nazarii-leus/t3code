@@ -134,6 +134,9 @@ export const layer = McpToolAccess.toLayer(
               messageId,
               runId: result.run.id,
               status: result.run.status,
+              ...(result.run.queueHoldReason === undefined || result.run.queueHeld !== true
+                ? {}
+                : { holdReason: result.run.queueHoldReason }),
             };
           }),
       ),

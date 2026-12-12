@@ -1,4 +1,4 @@
-import { agentCommandRefusal } from "../orchestration-v2/AgentMessagePolicy.ts";
+import { agentCommandRefusal, nextAgentHopForRun } from "../orchestration-v2/AgentMessagePolicy.ts";
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
@@ -177,10 +177,10 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
-    if (toolName === "t3_thread_send" || toolName === "t3_thread_launch") {
-      const refusal = agentCommandRefusal(
-        typeof args.message === "string" ? args.message : undefined,
-      );
+    const deliversMessage = toolName === "t3_thread_send" || toolName === "t3_thread_launch";
+    const text = toolName === "t3_queue" && args.action === "edit" ? args.text : args.message;
+    if (deliversMessage || (toolName === "t3_queue" && args.action === "edit")) {
+      const refusal = agentCommandRefusal(typeof text === "string" ? text : undefined);
       if (refusal !== undefined) {
         return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: refusal });
       }
@@ -205,12 +205,28 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    let agentHop: number | undefined;
+    if (deliversMessage && caller !== undefined) {
+      const runId = caller.activeRunId ?? caller.latestRunId;
+      if (runId !== null) {
+        const { runs } = yield* threads
+          .getThreadRecords(caller.id, ["runs"], { runIds: [runId] })
+          .pipe(Effect.mapError(unavailable));
+        const source = runs[0];
+        if (source !== undefined) {
+          agentHop = yield* nextAgentHopForRun(threads.getMessagesById, caller.id, source).pipe(
+            Effect.mapError(unavailable),
+          );
+        }
+      }
+    }
     return yield* peers.call({
       environmentId,
       tool: toolName,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(agentHop === undefined ? {} : { agentHop }),
       success: success as Schema.Decoder<A>,
     });
   });
