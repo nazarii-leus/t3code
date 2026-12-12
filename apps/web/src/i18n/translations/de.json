@@ -5921,6 +5921,21 @@
   "547f96861c267f10": "Datei gelesen",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " weitere"],
   "571efb12978c1c17": ["Kontext nach ", ["age"], " Inaktivität komprimiert"],
+  "b6f9d9871667f66b": "die Claude-Benutzereinstellungen",
+  "ead11581cd76a1ff": "die Claude-Projekteinstellungen",
+  "a248a0774f23c41f": "die lokalen Claude-Projekteinstellungen",
+  "44cccb1fb46acfb6": "die Claude-Einstellungen aus Startoptionen",
+  "ac5cfcccdd546434": "die verwalteten Claude-Einstellungen",
+  "09b6b0472cb07976": "die Claude-Befehlszeilenargumente",
+  "a1ebf3fdcbd70016": "einen Claude-Befehl",
+  "073ddcb63388a646": "die Claude-Sitzung",
+  "388e5dd30091597e": "eine Claude-MCP-Einbindung",
+  "5b5dfa81612c8c9a": "die Claude-Werkzeugbeschränkungen",
+  "8c29a6e5cfadfba3": "die Claude-MCP-Serverrichtlinie",
+  "0a15b1a746c80eca": "eine Claude-Host-Anmeldeinformation",
+  "0867ac26565f2fca": [["tool"], " ist durch eine Claude-Berechtigungsregel gesperrt."],
+  "b6b6d5833f552e50": [["tool"], " ist durch ", ["source"], " gesperrt."],
+  "6f862b1cadb27884": ["Claude-Berechtigungsregeln sperren ", ["tools"], " nicht mehr."],
   "c2c58c0234355f79": "Subagent",
   "812f4df4864ba0f4": "Befehl",
   "2f7cc468e7ae06d8": [["fileName"], " geändert"],
@@ -22090,7 +22105,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " abgeschlossen"], "other": [["count"], " abgeschlossen"] }
+      {
+        "one": [["count"], " abgeschlossen"],
+        "other": [["count"], " abgeschlossen"]
+      }
     ]
   ],
   "536f22b18be19223": [["count"], " brauchen dich"],

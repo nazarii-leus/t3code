@@ -456,6 +456,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         threadId: boxThread,
         message: "Carry on there.",
         clientRequestId: "send-1",
+        reply: false,
       });
       expect(sent.isError).toBe(false);
       expect(sent.structuredContent).toMatchObject({ threadId: boxThread, delivery: "started" });
@@ -784,6 +785,20 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       });
       expect(failureOf(unknown)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
+
+      const reply = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Carry on there and reply.",
+        reply: true,
+      });
+      expect(failureOf(reply)).toMatchObject({
+        code: "invalid_request",
+        message:
+          "t3_thread_send cannot request a reply across linked environments. Omit reply to send the message.",
+      });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+      expect((yield* Ref.get(seen)).sends).toEqual([]);
 
       // The box sees only the link's credential, so one that may not control
       // threads here may not reach them there either.

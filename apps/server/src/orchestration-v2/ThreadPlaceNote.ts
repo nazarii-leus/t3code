@@ -8,9 +8,11 @@ import {
   threadDrawnParentOf,
   ThreadId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as Project from "../project/ProjectService.ts";
@@ -50,10 +52,18 @@ export function threadPlaceNote(input: {
     readonly waits: boolean;
     readonly working?: boolean;
   }>;
+  readonly childrenWithDeniedSend?: ReadonlyArray<string>;
 }): string | null {
   const { folder } = input;
   const children = input.children ?? [];
-  if (folder === null && input.parent === null && children.length === 0 && !input.tellNone) {
+  const deniedSend = input.childrenWithDeniedSend ?? [];
+  if (
+    folder === null &&
+    input.parent === null &&
+    children.length === 0 &&
+    deniedSend.length === 0 &&
+    !input.tellNone
+  ) {
     return null;
   }
   const label = (path: string) => path.replaceAll("/", " / ");
@@ -87,6 +97,14 @@ export function threadPlaceNote(input: {
         .join(
           ", ",
         )}${children.length > shown.length ? `, and ${children.length - shown.length} more (t3_thread_list ${JSON.stringify({ subSessionOf: "self" })})` : ""}.`,
+    );
+  }
+  if (deniedSend.length > 0) {
+    const listed = deniedSend.slice(0, CHILDREN_LISTED);
+    const more =
+      deniedSend.length > listed.length ? `, and ${deniedSend.length - listed.length} more` : "";
+    lines.push(
+      `A Claude permission rule denies t3_thread_send for child threads ${listed.join(", ")}${more}.`,
     );
   }
   const contexts = folder === null ? [] : sidebarFolderContexts(input.layout, folder);
@@ -150,6 +168,7 @@ export const layerOverAppNotes = Layer.effect(
     const base = yield* McpAppModelContext.McpAppModelContext;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const mcpSessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
     // Threads told a place since T3 started: one that loses it is told so, not left with the old.
     const told = new Set<ThreadId>();
     const placeEntry = Effect.fn("ThreadPlaceNote.entry")(function* (threadId: ThreadId) {
@@ -181,13 +200,26 @@ export const layerOverAppNotes = Layer.effect(
         if (shell !== null) authors.set(by, shell.title);
       }
       // Its own child sessions; a failed lookup only leaves them out.
-      const children = yield* projections.listActiveShellIndex().pipe(
-        Effect.flatMap((index) =>
-          Effect.forEach(
-            index.filter((entry) => subSessionParentOf(entry) === thread.id),
-            (entry) => projections.getThreadShell(entry.id),
-          ),
-        ),
+      const index = yield* projections.listActiveShellIndex().pipe(Effect.orElseSucceed(() => []));
+      const deniedSend = Option.isSome(mcpSessions)
+        ? yield* mcpSessions.value.threadsWithDeniedSend
+        : undefined;
+      const childrenWithDeniedSend =
+        deniedSend === undefined || deniedSend.size === 0
+          ? []
+          : index
+              .filter(
+                (entry) =>
+                  deniedSend.has(entry.id) &&
+                  (subSessionParentOf(entry) === thread.id ||
+                    (entry.lineage.relationshipToParent === "subagent" &&
+                      entry.lineage.parentThreadId === thread.id)),
+              )
+              .map((entry) => entry.id);
+      const children = yield* Effect.forEach(
+        index.filter((entry) => subSessionParentOf(entry) === thread.id),
+        (entry) => projections.getThreadShell(entry.id),
+      ).pipe(
         Effect.map((shells) =>
           shells.flatMap((child) => {
             if (child === null || child === undefined) return [];
@@ -207,6 +239,7 @@ export const layerOverAppNotes = Layer.effect(
       const text = threadPlaceNote({
         folder,
         children,
+        childrenWithDeniedSend,
         authors,
         projectId: thread.projectId,
         layout,

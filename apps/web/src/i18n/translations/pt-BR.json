@@ -5852,6 +5852,27 @@
   "547f96861c267f10": "Leu o arquivo",
   "7e2c9d593ebbeb07": [["path"], " e mais ", ["count"]],
   "571efb12978c1c17": ["Contexto compactado após ", ["age"], " ocioso"],
+  "b6f9d9871667f66b": "as configurações de usuário do Claude",
+  "ead11581cd76a1ff": "as configurações de projeto do Claude",
+  "a248a0774f23c41f": "as configurações locais do projeto do Claude",
+  "44cccb1fb46acfb6": "as configurações de opções do Claude",
+  "ac5cfcccdd546434": "as configurações gerenciadas do Claude",
+  "09b6b0472cb07976": "os argumentos da linha de comando do Claude",
+  "a1ebf3fdcbd70016": "um comando do Claude",
+  "073ddcb63388a646": "a sessão do Claude",
+  "388e5dd30091597e": "uma montagem MCP do Claude",
+  "5b5dfa81612c8c9a": "as restrições de ferramentas do Claude",
+  "8c29a6e5cfadfba3": "a política do servidor MCP do Claude",
+  "0a15b1a746c80eca": "uma credencial de host do Claude",
+  "0867ac26565f2fca": ["Uma regra de permissão do Claude bloqueia ", ["tool"], "."],
+  "b6b6d5833f552e50": [
+    "O uso de ",
+    ["tool"],
+    " está bloqueado por uma regra com origem em ",
+    ["source"],
+    "."
+  ],
+  "6f862b1cadb27884": ["As regras de permissão do Claude não bloqueiam mais ", ["tools"], "."],
   "c2c58c0234355f79": "Subagente",
   "812f4df4864ba0f4": "Comando",
   "2f7cc468e7ae06d8": [["fileName"], " alterado"],
@@ -22011,7 +22032,14 @@
   "edb38fdc9f7c97fa": "Rascunho não enviado",
   "90a349d827d1dcf5": "Descartar rascunho",
   "8d20432f01f27297": [
-    ["count", "plural", { "one": [["count"], " concluída"], "other": [["count"], " concluídas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " concluída"],
+        "other": [["count"], " concluídas"]
+      }
+    ]
   ],
   "536f22b18be19223": [["count"], " precisam de você"],
   "849be05c37ee95a4": "Soltar pastas exige o app desktop",

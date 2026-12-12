@@ -664,13 +664,52 @@ function itemToolPresentation(
   );
 }
 
+const claudePermissionSources: ReadonlyMap<string, string> = new Map([
+  ["userSettings", msg("Claude user settings")],
+  ["projectSettings", msg("Claude project settings")],
+  ["localSettings", msg("Claude project-local settings")],
+  ["flagSettings", msg("Claude flag settings")],
+  ["policySettings", msg("Claude managed settings")],
+  ["cliArg", msg("Claude command-line arguments")],
+  ["command", msg("a Claude command")],
+  ["session", msg("the Claude session")],
+  ["mcpMount", msg("a Claude MCP mount")],
+  ["toolsNarrowing", msg("Claude tool restrictions")],
+  ["mcpServerPolicy", msg("Claude MCP server policy")],
+  ["hostCredential", msg("a Claude host credential")],
+]);
+
+export function systemNoticeText(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "system_notice" }>,
+  resolve: M,
+): string {
+  const permissions = item.claudeToolPermissions;
+  if (permissions === undefined) return item.message;
+  const lines = permissions.denied.map(({ tool, source }) => {
+    if (source === undefined)
+      return resolve(msg`${{ tool }} is denied by a Claude permission rule.`);
+    const label = claudePermissionSources.get(source);
+    return resolve(
+      msg`${{ tool }} is denied by ${{ source: label === undefined ? source : resolve(label) }}.`,
+    );
+  });
+  if (permissions.restored.length > 0) {
+    lines.push(
+      resolve(
+        msg`Claude permission rules no longer deny ${{ tools: permissions.restored.join(", ") }}.`,
+      ),
+    );
+  }
+  return lines.join(" ") || item.message;
+}
+
 function itemSummary(
   item: OrchestrationV2TurnItem,
   toolPresentation: T3McpToolPresentation | null,
   resolve: M,
 ): string {
   if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return item.message;
+  if (item.type === "system_notice") return systemNoticeText(item, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve);
   const title =
     (item.type === "dynamic_tool"
@@ -793,7 +832,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
-      return item.message || null;
+      return systemNoticeText(item, resolve) || null;
     case "error":
       return item.failure.message;
     case "compaction":
@@ -1105,11 +1144,13 @@ function toFeedActivity(
   const getFullDetail = memoizeValue(() =>
     item.type === "proposed_plan"
       ? item.markdown
-      : readPaths
-        ? readPaths.join("\n") || null
-        : item.type === "notification"
-          ? item.detail?.trim() || null
-          : formatItemFullDetail(row, item),
+      : item.type === "system_notice" && item.claudeToolPermissions !== undefined
+        ? summary
+        : readPaths
+          ? readPaths.join("\n") || null
+          : item.type === "notification"
+            ? item.detail?.trim() || null
+            : formatItemFullDetail(row, item),
   );
   const getCopyText = memoizeValue(() =>
     item.type === "proposed_plan"
