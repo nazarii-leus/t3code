@@ -3886,6 +3886,7 @@
   "6d49600afc9dede2": "Aucun message en attente dans cette file.",
   "509a461bc24d0107": "Pièces jointes",
   "7ac271fd763812bc": "Message en file d’attente",
+  "a506df3b710a0a94": "En attente à cause de la limite de boucle des agents",
   "202218c66cf95127": "Envoyé par T3 Code",
   "79dc8f0e03d92a29": "En cours de modification",
   "a4a5a4c55a65e00d": ["Actions pour le message en file d’attente ", ["number"]],

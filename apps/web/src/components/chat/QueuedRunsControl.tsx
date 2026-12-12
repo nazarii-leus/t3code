@@ -158,6 +158,7 @@ export function QueuedRunsControl({
       message,
       runId: run.id,
       messageId: run.userMessageId,
+      holdReason: run.queueHoldReason,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
@@ -180,6 +181,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
+      holdReason: undefined,
       startsOwnTurn: false,
       stopBlocksPromotion: false,
       serverIndex: null,
@@ -322,6 +324,9 @@ export function QueuedRunsControl({
               aria-current={isEditing ? "true" : undefined}
               className="group/queued flex w-full flex-col items-end gap-1"
             >
+              {item.holdReason !== undefined ? (
+                <span className="text-xs text-muted-foreground">{gt`Held by the agent loop limit`}</span>
+              ) : null}
               <QueuedMessage
                 environmentId={props.environmentId}
                 message={item.message}

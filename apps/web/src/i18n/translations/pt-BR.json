@@ -10757,6 +10757,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Mensagem ", ["position"], " de ", ["total"], " na fila, não enviada"],
+  "a506df3b710a0a94": "Em espera devido ao limite de ciclos entre agentes",
   "6c0182b471cc57c5": ["Iniciar um turno com esta mensagem (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Pular a compactação e enviar esta mensagem (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Mover este comando para o início da fila (", ["shortcut"], ")"],
@@ -18023,6 +18024,9 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Misto",
+  "2834b7caf610247a": "Quando uma cadeia de mensagens entre agentes atinge esse comprimento, o próximo turno aguarda sua liberação.",
+  "6d19f06536c7079d": "Restaurar o limite padrão de ciclos entre agentes",
+  "9e9244ca1fd9ee18": "Limite de ciclos entre agentes",
   "3c308ae0ad70a2b1": "Clique com o botão direito em uma thread para abri-la em sua própria janela.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
   "53d1365efb943e75": "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Entre no T3 Connect para usar links de convidado.",
@@ -22010,7 +22014,14 @@
   "edb38fdc9f7c97fa": "Rascunho não enviado",
   "90a349d827d1dcf5": "Descartar rascunho",
   "8d20432f01f27297": [
-    ["count", "plural", { "one": [["count"], " concluída"], "other": [["count"], " concluídas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " concluída"],
+        "other": [["count"], " concluídas"]
+      }
+    ]
   ],
   "536f22b18be19223": [["count"], " precisam de você"],
   "849be05c37ee95a4": "Soltar pastas exige o app desktop",

@@ -11724,6 +11724,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Wiadomość w kolejce ", ["position"], " z ", ["total"], ", niewysłana"],
+  "a506df3b710a0a94": "Wstrzymano z powodu limitu pętli agentów",
   "6c0182b471cc57c5": ["Rozpocznij turę tą wiadomością (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Pomiń kompaktowanie i wyślij tę wiadomość (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Przenieś to polecenie na początek kolejki (", ["shortcut"], ")"],
@@ -19428,6 +19429,9 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Mieszane",
+  "2834b7caf610247a": "Gdy łańcuch wiadomości między agentami osiągnie tę długość, następna tura będzie czekać na Twoje wznowienie.",
+  "6d19f06536c7079d": "Przywróć domyślny limit pętli agentów",
+  "9e9244ca1fd9ee18": "Limit pętli agentów",
   "3c308ae0ad70a2b1": "Kliknij wątek prawym przyciskiem myszy, aby otworzyć go w osobnym oknie.",
   "d5955ff43dc976f4": "Osobne okna wątków",
   "53d1365efb943e75": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do T3 Connect, aby korzystać z linków gości.",

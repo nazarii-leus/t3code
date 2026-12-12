@@ -10835,6 +10835,7 @@
     ["total"],
     ", nicht gesendet"
   ],
+  "a506df3b710a0a94": "Wegen des Agenten-Schleifenlimits zurückgehalten",
   "6c0182b471cc57c5": ["Eine Runde mit dieser Nachricht starten (", ["shortcut"], ")"],
   "26b4f468ec940d81": [
     "Komprimierung überspringen und diese Nachricht senden (",
@@ -18087,6 +18088,9 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Gemischt",
+  "2834b7caf610247a": "Wenn eine Kette von Agentennachrichten diese Länge erreicht, wartet der nächste Durchlauf auf deine Freigabe.",
+  "6d19f06536c7079d": "Agenten-Schleifenlimit auf Standard zurücksetzen",
+  "9e9244ca1fd9ee18": "Agenten-Schleifenlimit",
   "3c308ae0ad70a2b1": "Klicke mit der rechten Maustaste auf einen Thread, um ihn in einem eigenen Fenster zu öffnen.",
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
   "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
@@ -22089,7 +22093,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " abgeschlossen"], "other": [["count"], " abgeschlossen"] }
+      {
+        "one": [["count"], " abgeschlossen"],
+        "other": [["count"], " abgeschlossen"]
+      }
     ]
   ],
   "536f22b18be19223": [["count"], " brauchen dich"],

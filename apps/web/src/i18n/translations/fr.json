@@ -10804,6 +10804,7 @@
     ["total"],
     ", non envoyé"
   ],
+  "a506df3b710a0a94": "En attente à cause de la limite de boucle des agents",
   "6c0182b471cc57c5": ["Démarrer un tour avec ce message (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Passer le compactage et envoyer ce message (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Placer cette commande en tête de la file d’attente (", ["shortcut"], ")"],
@@ -18083,6 +18084,9 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Mixte",
+  "2834b7caf610247a": "Lorsqu’une chaîne de messages entre agents atteint cette longueur, le tour suivant attend que vous le libériez.",
+  "6d19f06536c7079d": "Rétablir la limite de boucle des agents par défaut",
+  "9e9244ca1fd9ee18": "Limite de boucle des agents",
   "3c308ae0ad70a2b1": "Faites un clic droit sur un fil pour l’ouvrir dans sa propre fenêtre.",
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
   "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
@@ -22113,7 +22117,14 @@
   "edb38fdc9f7c97fa": "Brouillon non envoyé",
   "90a349d827d1dcf5": "Abandonner le brouillon",
   "8d20432f01f27297": [
-    ["count", "plural", { "one": [["count"], " terminée"], "other": [["count"], " terminées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminée"],
+        "other": [["count"], " terminées"]
+      }
+    ]
   ],
   "536f22b18be19223": [["count"], " ont besoin de vous"],
   "849be05c37ee95a4": "Déposer des dossiers nécessite l’app de bureau",

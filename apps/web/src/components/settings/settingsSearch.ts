@@ -573,6 +573,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sub-session child sessions levels nested agents limit")],
   },
   {
+    id: "agent-loop-limit",
+    title: msg("Agent loop limit"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
