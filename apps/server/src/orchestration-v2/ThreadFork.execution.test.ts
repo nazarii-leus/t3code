@@ -810,7 +810,7 @@ it.effect("closing a side chat deletes it only while unused; a deleted parent ta
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
-it.effect("archiving a parent archives its finished side chats; unarchiving brings them back", () =>
+it.effect("working side chats block their parent's archive until their work ends", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -934,24 +934,56 @@ it.effect("archiving a parent archives its finished side chats; unarchiving brin
     assert.isNull(yield* archivedAt(parentId));
     yield* TestClock.adjust("1 second");
 
-    yield* archive("side-chat-archive-parent", parentId);
-    assert.isNotNull(yield* archivedAt(parentId));
-    assert.isNotNull(yield* archivedAt(finished));
-    // Archive refuses a thread still at work, so the cascade leaves it active and working.
+    const refusal = yield* archive("side-chat-archive-running", parentId).pipe(Effect.flip);
+    assert.include(String(refusal.cause), `Thread ${busy} is still running.`);
+    assert.isNull(yield* archivedAt(parentId));
+    assert.isNull(yield* archivedAt(finished));
     const keptBusy = yield* orchestrator.getThreadProjection(busy);
     assert.isNull(keptBusy.thread.archivedAt);
     assert.equal(keptBusy.runs.find((run) => run.id === queuedRunId)?.status, "queued");
     assert.isNotEmpty(keptBusy.providerSessions);
     assert.deepEqual(yield* archivedAt(archivedFirst), childArchivedAt);
-    assert.isNull(yield* archivedAt(delegating));
 
+    yield* eventSink.write({
+      events: keptBusy.runs.map((run) => ({
+        id: EventId.make(`${run.id}:ended`),
+        type: "run.updated" as const,
+        threadId: busy,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "cancelled" as const, completedAt: now },
+      })),
+    });
+    const stillBusy = yield* archive("side-chat-archive-delegating", parentId).pipe(Effect.flip);
+    assert.include(String(stillBusy.cause), `Thread ${delegating} has running delegated tasks.`);
+    assert.isNull(yield* archivedAt(parentId));
+    const {
+      subagents: [task],
+    } = yield* orchestrator.getThreadProjection(delegating);
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${taskId}:finished`),
+          type: "subagent.updated",
+          threadId: delegating,
+          occurredAt: now,
+          payload: { ...task!, status: "completed", completedAt: now },
+        },
+      ],
+    });
+
+    yield* archive("side-chat-archive-parent", parentId);
+    for (const id of [parentId, busy, finished, delegating]) {
+      assert.isNotNull(yield* archivedAt(id));
+    }
     yield* orchestrator.dispatch({
       type: "thread.unarchive",
       commandId: CommandId.make("side-chat-archive-unarchive-parent"),
       threadId: parentId,
     });
-    assert.isNull(yield* archivedAt(parentId));
-    assert.isNull(yield* archivedAt(finished));
+    for (const id of [parentId, busy, finished, delegating]) {
+      assert.isNull(yield* archivedAt(id));
+    }
     assert.deepEqual(yield* archivedAt(archivedFirst), childArchivedAt);
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );

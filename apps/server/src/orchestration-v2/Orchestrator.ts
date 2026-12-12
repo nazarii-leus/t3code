@@ -2417,12 +2417,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const rootId = lineage.rootThreadId;
     const family = check.families.get(rootId) ?? (yield* liveNestedChildren(threadId));
     check.families.set(rootId, family);
-    // Side chats go on working on their own; archive leaves a busy one active.
     for (const childId of family.get(threadId) ?? []) {
       const thread = yield* findThread(childId);
-      if (thread === null || thread.lineage.sideChat === true) {
-        continue;
-      }
+      if (thread === null) continue;
       const blocker = yield* archiveBlocker(childId, check);
       if (blocker !== null) return blocker;
     }

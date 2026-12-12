@@ -8649,6 +8649,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   it.effect("archives a parent's finished subagents with it and brings back only those", () =>
     Effect.gen(function* () {
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
       const fixture = yield* archiveFixture("archive-cascade");
       const threadId = fixture.id("parent");
       yield* fixture.create(threadId);
@@ -8682,6 +8683,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNotNull(yield* fixture.archivedAt(threadId));
       assert.isNotNull(yield* fixture.archivedAt(first));
       assert.isNotNull(yield* fixture.archivedAt(second));
+      assert.isTrue((yield* maintenance.rebuild).valid);
 
       // Archived again on its own, the second child no longer belongs to the parent's archive.
       yield* lifecycle("thread.unarchive", second, "second-unarchive");
@@ -8690,6 +8692,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNull(yield* fixture.archivedAt(threadId));
       assert.isNull(yield* fixture.archivedAt(first));
       assert.isNotNull(yield* fixture.archivedAt(second));
+      assert.isTrue((yield* maintenance.rebuild).valid);
     }),
   );
 
