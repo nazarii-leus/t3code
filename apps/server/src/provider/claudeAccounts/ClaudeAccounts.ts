@@ -192,7 +192,6 @@ const accountHasRoom = (
   models: ReadonlyArray<string>,
 ) =>
   account.state === "ready" &&
-  (account.usageLimits?.windows.length ?? 0) > 0 &&
   !limitInForce(limitedUntil[account.id], now) &&
   !exhaustedWindow(account.usageLimits, now, models) &&
   (account.models === null || models.every((model) => account.models?.includes(model)));
@@ -221,6 +220,7 @@ export const pickAccountSwitchTarget = (input: {
         (account) =>
           !account.active &&
           account.autoSwitch &&
+          (account.usageLimits?.windows.length ?? 0) > 0 &&
           accountHasRoom(account, input.limitedUntil, input.now, input.modelsInUse),
       )
       // An account whose last check failed has room only as far as an older reading says.
@@ -1076,6 +1076,7 @@ export const makeClaudeAccounts = Effect.fn("ClaudeAccounts.make")(function* (
         const nameOfId = (id: string | null | undefined) =>
           before.accounts.find((entry) => entry.id === id)?.name ?? "Claude";
         const current = yield* Ref.get(index);
+        // Right after a switch, the active probe may still be waiting for its first reading.
         if (
           active &&
           failedId &&

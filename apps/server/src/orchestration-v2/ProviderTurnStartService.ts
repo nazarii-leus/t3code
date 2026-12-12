@@ -1282,13 +1282,22 @@ export const layer: Layer.Layer<
           const now = yield* DateTime.now;
           const exhausted = exhaustedUsageWindow(provider, DateTime.toEpochMillis(now), model);
           if (exhausted) {
-            yield* instance.accounts.switchForLimit({
+            const switched = yield* instance.accounts.switchForLimit({
               failedAt: provider.usageLimits?.checkedAt ?? DateTime.formatIso(now),
               windowId: exhausted.id,
               windowLabel: exhausted.label,
               resetAt: exhausted.resetsAt ?? null,
               modelsInUse: [model],
             });
+            if (switched !== undefined) {
+              yield* Effect.logInfo("orchestration-v2.turn-start.usage-limit-account-switch", {
+                threadId,
+                runId: run.id,
+                instanceId,
+                windowId: exhausted.id,
+                ...switched,
+              });
+            }
           }
         }
       }
