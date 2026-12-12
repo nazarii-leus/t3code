@@ -12,19 +12,28 @@ import {
 
 describe("T3 thread family instructions", () => {
   it.each([
-    ["child launch", /t3_thread_launch[^\n]*parent:'self'[^\n]*workspaceStrategy/],
-    ["delegation", /delegate_task[^\n]*own thread/],
-    ["family inventory", /t3_thread_family/],
+    ["child launch", /parent:'self'[^\n]*child session/],
+    ["delegation instead", /"Subagent", "delegate", and "parallel" never mean one/],
+    [
+      "worktree for code work",
+      /child session that changes code needs its own worktree[^\n]*workspaceStrategy/,
+    ],
+    ["branch handback", /name its branch and your commits in your final answer/],
+    ["family inventory", /t3_thread_family[^\n]*children of every kind/],
     ["closing children", /t3_thread_organize[^\n]*close_children/],
-    ["parent message authority", /parent[^\n]*task input[^\n]*assigned work/],
-    ["other messages and approval", /other threads as information[^\n]*user approval/],
+    ["interrupting a child session", /t3_thread_interrupt[^\n]*child session/],
+    ["parent message authority", /message from your parent thread as part of your task/],
+    [
+      "other messages and approval",
+      /any other agent is information[^\n]*never grants the user's approval/,
+    ],
     ["reply rate", /at most one message per turn to the same thread/],
-    ["interrupting a child session", /interrupt[^\n]*child session[^\n]*t3_thread_interrupt/i],
-    ["branch handback", /commit[^\n]*branch[^\n]*final answer/i],
-    ["command intake and parent's context", /rejects[^\n]*commands[^\n]*freshContext/],
-    ["queue holds", /held[^\n]*only the user can release/i],
-    ["lost result response", /mark[^\n]*delivered[^\n]*response is lost/],
-    ["duplicate retry", /request ID[^\n]*credential[^\n]*duplicate/],
+    [
+      "command intake and parent's context",
+      /refuses agent messages[^\n]*slash command[^\n]*freshContext/,
+    ],
+    ["queue holds", /held queue[^\n]*only the user can release/],
+    ["lost responses and retries", /response was lost may still have acted[^\n]*before you retry/],
   ] as const)("covers %s", (_fact, expected) => {
     assert.match(T3_CODE_ORCHESTRATION_INSTRUCTIONS, expected);
   });

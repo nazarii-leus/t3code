@@ -39,10 +39,11 @@ import * as Digest from "effect/crypto/Digest";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
-  description: "Organize a thread in the sidebar or close its finished children.",
+  description:
+    "Pin, snooze, settle, archive, mark unread, file a thread in a sidebar folder, or close its finished children. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    threadId: Schema.optional(ThreadId).annotate({ description: "Defaults to this thread." }),
+    threadId: Schema.optional(ThreadId),
     action: Schema.Literals([
       "pin",
       "unpin",
@@ -60,9 +61,9 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "move_project",
     ]).annotate({
       description:
-        "`close_children` archives eligible direct child threads and hides task-only entries. `archive` requires no unfinished work and takes eligible local threads for finished delegated tasks, provider subagents and side chats. `unarchive` restores only threads still archived by the same action. Use `settle` for this thread. It applies at turn end if the turn succeeds and the queue is empty. `move` takes threads listed under it. `detach` makes a child session or fork independent.",
+        "`close_children` archives the thread's finished direct child threads, hides its finished task entries, and says why any child was skipped. `archive` is refused while the thread has work left; it also archives the local threads of its finished delegated tasks and provider subagents, and its side chats with no work left. `unarchive` restores only the threads still archived by that action. `move` also moves the threads listed under it; `unfile` takes it out of its folder. `detach` makes a child session or fork an ordinary thread.",
     }),
-    snoozedUntil: Schema.optional(IsoDateTime).annotate({ description: "Required for `snooze`." }),
+    snoozedUntil: Schema.optional(IsoDateTime),
     folder: Schema.optional(Schema.String).annotate({
       description: "Required for `move`, e.g. `Top/Sub`. Up to four levels.",
     }),

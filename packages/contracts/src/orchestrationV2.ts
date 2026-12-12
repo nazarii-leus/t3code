@@ -760,19 +760,21 @@ export function withMessageSenderNote(
   text: string,
   /** Whether the receiver's final answer goes back to the sending thread on its own. */
   answerGoesBack?: boolean,
+  /** Whether the sending thread is the receiver's parent, whose messages are part of its task. */
+  fromParent?: boolean,
 ): string {
   const agent = message.createdBy === "agent";
   const answer =
     answerGoesBack === true
-      ? " Answer in your final response. T3 Code sends it back automatically."
+      ? " Answer it in your final response, which T3 Code sends back to that thread."
       : answerGoesBack === false
-        ? " T3 Code sends no automatic reply. Use t3_thread_send only if a reply is needed."
+        ? " Your final response does not go back to that thread; use t3_thread_send only if the message asks for a reply."
         : "";
   const note =
     agent && message.linkedSender !== undefined
       ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
       : agent && message.senderThreadId !== undefined
-        ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.${answer}]`
+        ? `[T3 Code: the agent in ${fromParent === true ? "your parent thread" : "T3 thread"} ${JSON.stringify(message.senderThreadId)} sent this message, not the user.${answer}]`
         : message.scheduledTaskId !== undefined
           ? `[T3 Code: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
           : agent && message.creationSource === "mcp"

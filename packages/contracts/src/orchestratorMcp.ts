@@ -176,7 +176,7 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
   typeof OrchestratorMcpTerminalDelegatedTaskStatus.Type;
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
-  task: OrchestratorMcpPrompt.annotate({ description: "Task brief. Keep secrets out." }),
+  task: OrchestratorMcpPrompt,
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),
@@ -289,7 +289,7 @@ export const OrchestratorMcpThreadFolder = Schema.NullOr(Schema.String).annotate
 
 export const OrchestratorMcpThreadReply = Schema.Boolean.annotate({
   description:
-    "Request a result card for the turn that reads this message. Defaults to true for your own child session. Omit across linked environments.",
+    "Get the receiver's final answer to this message back in your thread, once, when the turn that reads it ends; the receiver is told so. Default: on for your own child session, off otherwise. Refused for a thread on a linked environment.",
 });
 
 export const OrchestratorMcpThreadParent = Schema.Literal("self").annotate({
@@ -666,10 +666,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
-  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])).annotate({
-    description:
-      "Default `auto` starts, steers or queues as available. `queue` asks for a new turn, `steer` updates the running turn, and `restart` interrupts and restarts it.",
-  }),
+  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:

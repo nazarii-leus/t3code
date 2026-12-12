@@ -118,6 +118,11 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
     const transcript = yield* decodeProviderReplayNdjson(
       text
         .replaceAll(queuedFollowupResult, followupResult)
+        // The recording predates the note naming a delegated task's parent as its sender.
+        .replaceAll(
+          'the agent in T3 thread \\"thread:mcp-orchestrator-parent\\"',
+          'the agent in your parent thread \\"thread:mcp-orchestrator-parent\\"',
+        )
         .replace(
           /"name":"Replay fixture: delegated_task_status"/g,
           () => `"name":${JSON.stringify(threadNames.shift())}`,

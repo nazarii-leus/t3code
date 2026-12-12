@@ -125,28 +125,27 @@ it("advertises that t3_thread_launch takes a model without its provider instance
   });
 });
 
-it("keeps family tool descriptions short and puts action details on the relevant fields", () => {
+it("describes the family tools and which threads archive and unarchive take", () => {
   const { t3_thread_family: family, create_threads: batch } = OrchestratorToolkit.tools;
   const launch = ProjectToolkit.tools.t3_thread_launch;
   const organize = ThreadToolkit.tools.t3_thread_organize;
   expect(family.description).toMatch(
     /child sessions.*forks.*delegated tasks.*provider subagents.*linked tasks/,
   );
-  expect(family.description).not.toContain("unreadResult");
-  expect(batch.description).not.toContain("parent:'self'");
-  expect(launch.description).not.toContain("clientRequestId");
-
+  expect(batch.description).toContain("your child sessions with `parent:'self'`");
   expect(advertisedOptions(launch, ["parent"])).toMatchObject({
     description: expect.stringMatching(
       /destination environment.*depth limit.*Delegated tasks and provider subagents/,
     ),
   });
   expect(advertisedOptions(launch, ["workspaceStrategy"])).toMatchObject({
-    description: expect.stringContaining("share the caller's worktree"),
+    description: expect.stringContaining(
+      "A child session (`parent:'self'`) in your project defaults to your worktree",
+    ),
   });
   expect(advertisedOptions(organize, ["action"])).toMatchObject({
     description: expect.stringMatching(
-      /close_children.*archive.*finished delegated tasks, provider subagents and side chats.*unarchive.*same action/,
+      /close_children.*archive.*finished delegated tasks and provider subagents, and its side chats with no work left.*unarchive.*still archived by that action/,
     ),
   });
 });

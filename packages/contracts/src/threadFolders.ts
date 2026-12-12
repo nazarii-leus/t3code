@@ -96,6 +96,13 @@ export function subSessionParentOf(thread: {
     : threadParentTagOf(thread.tags);
 }
 
+/** The thread whose messages are part of this thread's task: a sub-session's or a delegated task's parent. */
+export function taskParentOf(thread: Parameters<typeof threadDrawnParentOf>[0]): string | null {
+  return thread.lineage.relationshipToParent === "subagent"
+    ? thread.lineage.parentThreadId
+    : subSessionParentOf(thread);
+}
+
 type FiledThread = Parameters<typeof threadDrawnParentOf>[0] & { readonly id: string };
 
 /**

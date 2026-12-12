@@ -6,6 +6,7 @@ import {
   drawnDescendantsInFolder,
   effectiveThreadFolder,
   subSessionParentOf,
+  taskParentOf,
   matchKnownThreadFolder,
   moveSidebarTopFolder,
   otherThreadFolders,
@@ -416,6 +417,13 @@ describe("a thread's folder and what moves with it", () => {
     expect(subSessionParentOf(thread("task", ["parent:lead"], "subagent", "child"))).toBeNull();
     expect(subSessionParentOf(thread("fork", ["parent:lead"], "fork", "child"))).toBeNull();
     expect(subSessionParentOf(thread("free", ["parent:none"]))).toBeNull();
+  });
+
+  it("knows whose messages are part of a thread's task", () => {
+    expect(taskParentOf(thread("child", ["parent:lead"]))).toBe("lead");
+    expect(taskParentOf(thread("task", ["parent:lead"], "subagent", "child"))).toBe("child");
+    expect(taskParentOf(thread("fork", ["parent:lead"], "fork", "child"))).toBeNull();
+    expect(taskParentOf(thread("top", []))).toBeNull();
   });
 });
 
