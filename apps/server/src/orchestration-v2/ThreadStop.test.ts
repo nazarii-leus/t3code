@@ -830,23 +830,20 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
     });
     assert.deepEqual((yield* threadState(threadId)).runs, ["interrupted", "queued:held"]);
 
-    // An agent's message starts on the idle thread, but the hold is the user's.
     yield* agentSend("agent nudge");
     assert.deepEqual((yield* threadState(threadId)).runs, [
       "interrupted",
       "queued:held",
-      "starting",
+      "queued:held",
     ]);
-    const nudge = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+    const held = (yield* orchestrator.getThreadProjection(threadId)).runs.filter(
+      (run) => run.status === "queued",
+    );
+    assert.deepEqual(
+      held.map((run) => run.queueHoldReason),
+      ["stopped", "stopped"],
+    );
     const now = yield* DateTime.now;
-    yield* projections.apply({
-      id: EventId.make("event:stop-release:nudge-completed"),
-      type: "run.updated",
-      threadId,
-      runId: nudge.id,
-      occurredAt: now,
-      payload: { ...nudge, status: "completed", completedAt: now },
-    });
 
     // A scheduled task the user created is not the user coming back.
     yield* orchestrator.dispatch({
@@ -865,7 +862,7 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
     assert.deepEqual((yield* threadState(threadId)).runs, [
       "interrupted",
       "queued:held",
-      "completed",
+      "queued:held",
       "starting",
     ]);
     yield* projections.apply({
@@ -884,7 +881,7 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
     assert.deepEqual((yield* threadState(threadId)).runs, [
       "interrupted",
       "queued",
-      "completed",
+      "queued",
       "completed",
       "starting",
       "queued",

@@ -9287,6 +9287,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const heldRun = heldRuns.find((run) => run.queueHoldReason === "stopped") ?? heldRuns[0];
     const queuesBehindHold =
       !sentByUserFromClient &&
+      command.scheduledTaskId === undefined &&
       (command.creationSource === "mcp" || heldRun?.queueHoldReason === "stopped") &&
       command.usageLimitContinuationOfRunId === undefined &&
       command.restartContinuationOfRunId === undefined &&
@@ -14869,8 +14870,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !preparationOwnsQueue ||
         run.status !== "queued" ||
         run.queueHeld !== true ||
-        queueHoldReason === AGENT_LOOP_LIMIT_REASON ||
-        queueHoldReason === "stopped"
+        queueHoldReason === AGENT_LOOP_LIMIT_REASON
       )
         continue;
       yield* emitEvent({
