@@ -37,11 +37,25 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ManagedRelayDpopSigner from "../relay/managedRelay.ts";
-import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
+import {
+  currentSession,
+  EnvironmentRpcUnavailableError,
+  request,
+  requestInSession,
+  type EnvironmentRpcInput,
+} from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentShellState } from "./shell.ts";
-import { threadChildrenReadTarget } from "./threadSubagents.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
+
+const readThreadChildren = Effect.fn("ThreadChildren.read")(function* (
+  input: EnvironmentRpcInput<typeof ORCHESTRATION_V2_WS_METHODS.getThreadChildren>,
+) {
+  const session = yield* currentSession();
+  const config = yield* session.initialConfig;
+  if (config.environment.capabilities.threadFamilyPresence !== true) return "unsupported" as const;
+  return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.getThreadChildren, input);
+});
 
 export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
@@ -298,34 +312,18 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
-    threadChildren: createEnvironmentRpcQueryAtomFamily(runtime, {
+    threadChildren: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-children",
-      tag: ORCHESTRATION_V2_WS_METHODS.getThreadChildren,
-      execute: (input) =>
-        request(ORCHESTRATION_V2_WS_METHODS.getThreadChildren, input).pipe(
-          Effect.catchCause((cause) => {
-            const [reason] = cause.reasons;
-            const unknownTag = `Unknown request tag: ${ORCHESTRATION_V2_WS_METHODS.getThreadChildren}`;
-            // Older hosts have no children RPC. Their loaded shells and projections still work.
-            if (cause.reasons.length === 1 && reason?._tag === "Die") {
-              const defect = reason.defect;
-              if (
-                defect === unknownTag ||
-                (defect instanceof Error && defect.message === unknownTag)
-              ) {
-                return Effect.succeed([]);
-              }
-            }
-            return Effect.failCause(cause);
-          }),
-        ),
+      execute: readThreadChildren,
       staleTimeMs: 0,
       idleTtlMs: 0,
       refreshTrigger: ({ environmentId, input }, query) => {
         if (shellState === undefined) return undefined;
         const state = shellState(environmentId);
         return Atom.make((get) => {
+          const entries = AsyncResult.getOrElse(get.once(query), () => null);
           const { generation, removedAt } = get(state);
+          if (entries === "unsupported") return generation;
           const { byId, byParent } = get(shellFamilyIndex(environmentId));
           const family = new Set([input.threadId]);
           let level = [input.threadId];
@@ -342,9 +340,11 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
           }
           // The last read also knows omitted shells and children behind archived ancestors.
           // Read it without subscribing: an RPC answer must not trigger another RPC.
-          for (const entry of AsyncResult.getOrElse(get.once(query), () => [])) {
-            if (entry.environmentId === undefined && entry.threadId !== null) {
-              family.add(entry.threadId);
+          if (entries !== null) {
+            for (const entry of entries) {
+              if (entry.environmentId === undefined && entry.threadId !== null) {
+                family.add(entry.threadId);
+              }
             }
           }
           const changes = [];
@@ -432,10 +432,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
           ({ hasChildren }) => hasChildren,
         );
       }
-      return AsyncResult.map(
-        get(atoms.threadChildren(threadChildrenReadTarget(ref))),
-        (rows) => rows.length > 0,
-      );
+      return AsyncResult.success(false);
     });
   });
   return {

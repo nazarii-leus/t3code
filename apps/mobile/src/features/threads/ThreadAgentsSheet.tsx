@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
@@ -22,7 +23,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { use, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -47,10 +48,12 @@ import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentQuery } from "../../state/query";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import { agentsFamilyEntries, showAgentsLauncher } from "./threadAgentsPresentation";
 
 type AgentsTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -126,7 +129,7 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   const familyRead = useEnvironmentQuery(
     target === null || loaded ? null : orchestrationEnvironment.threadFamilyLauncher(target),
   );
-  return loaded || familyRead.data === true || familyRead.error !== null;
+  return showAgentsLauncher(loaded, familyRead);
 }
 
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
@@ -144,18 +147,32 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.familyDescendantsAtom(target));
-  const children = useEnvironmentQuery(
+  const shellFamily = threadFamilyRead(
+    useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
+  );
+  const childrenRead = useEnvironmentQuery(
     orchestrationEnvironment.threadChildren(threadChildrenReadTarget(target)),
   );
-  const childrenFailed = children.error !== null && !children.isPending;
-  const loadingChildren = children.isPending && children.data === null;
+  const {
+    children,
+    failed: childrenFailed,
+    loading,
+    hasArchived,
+    unsupported,
+  } = agentsFamilyEntries(childrenRead);
+  const familyFailed = childrenFailed || shellFamily === "failed";
+  const retryFamily = () => {
+    if (childrenFailed) childrenRead.refresh();
+    if (shellFamily === "failed") {
+      threadFamilies.refresh(appAtomRegistry, target.environmentId, target.threadId);
+    }
+  };
   const [showArchived, setShowArchived] = useState(false);
-  const hasArchived = children.data?.some((entry) => entry.archived === true) === true;
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
-    children: children.data ?? undefined,
+    children: children ?? undefined,
     includeArchived: showArchived,
     resolve: messages,
   });
@@ -164,6 +181,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     ...[...overview.workflowMemberDescendants.values()].flat(),
   ]);
   const hasLiveAgent = overview.liveCount > 0;
+  const loadingFamily = loading || (overview.rows.length === 0 && shellFamily === "pending");
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
     void Haptics.selectionAsync();
@@ -255,26 +273,28 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
           onValueChange={setShowArchived}
         />
       ) : null}
-      {childrenFailed || loadingChildren ? (
+      {familyFailed || loadingFamily || unsupported ? (
         <View className="items-center gap-2 pt-6">
           <Text className="text-center text-sm text-foreground-muted">
-            {childrenFailed ? (
+            {familyFailed ? (
               overview.rows.length === 0 ? (
                 <T>Could not load family entries.</T>
               ) : (
                 <T>Some family entries could not be loaded.</T>
               )
+            ) : unsupported ? (
+              messages(msg("This host does not support the full family list."))
             ) : (
               <T>Loading…</T>
             )}
           </Text>
-          {childrenFailed ? (
-            <Button label={gt`Retry`} size="compact" tone="secondary" onPress={children.refresh} />
+          {familyFailed ? (
+            <Button label={gt`Retry`} size="compact" tone="secondary" onPress={retryFamily} />
           ) : null}
         </View>
       ) : null}
       {overview.rows.length === 0 ? (
-        !childrenFailed && !loadingChildren ? (
+        !familyFailed && !loadingFamily && !unsupported ? (
           <Text className="pt-6 text-center text-sm text-foreground-muted">
             <T>No entries shown</T>
           </Text>

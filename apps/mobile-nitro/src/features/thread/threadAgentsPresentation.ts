@@ -11,12 +11,42 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import type { OrchestrationV2Subagent, ServerProvider } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadFamilyEntry,
+  ServerProvider,
+} from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { resolveSelectableModel } from "@t3tools/shared/model";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
+
+export function showAgentsLauncher(
+  loaded: boolean,
+  read: AsyncResult.AsyncResult<boolean, unknown>,
+) {
+  return loaded || AsyncResult.getOrElse(read, () => false);
+}
+
+export function agentsFamilyEntries(
+  read: AsyncResult.AsyncResult<
+    ReadonlyArray<OrchestrationV2ThreadFamilyEntry> | "unsupported",
+    unknown
+  >,
+) {
+  const data = AsyncResult.getOrElse(read, () => null);
+  const unsupported = data === "unsupported";
+  const children = unsupported ? null : data;
+  return {
+    children,
+    unsupported,
+    failed: AsyncResult.isFailure(read) && !read.waiting,
+    loading: read.waiting && data === null,
+    hasArchived: children?.some((entry) => entry.archived === true) === true,
+  };
+}
 
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
 

@@ -2,6 +2,7 @@ import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   formatSubagentDisplayTitle,
   subagentDetailPreview,
@@ -67,6 +68,7 @@ import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { Switch } from "../settings/controls.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
+import { agentsFamilyEntries, showAgentsLauncher } from "./threadAgentsPresentation.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 
@@ -132,9 +134,7 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       ? NO_FAMILY_READ
       : orchestrationEnvironment.threadFamilyLauncher(threadRef),
   );
-  return (
-    loaded || AsyncResult.getOrElse(familyRead, () => false) || AsyncResult.isFailure(familyRead)
-  );
+  return showAgentsLauncher(loaded, familyRead);
 }
 
 /**
@@ -436,14 +436,27 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.familyDescendantsAtom(threadRef));
+  const shellFamily = threadFamilyRead(
+    useAtomValue(threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId)),
+  );
   const childrenAtom = orchestrationEnvironment.threadChildren(threadChildrenReadTarget(threadRef));
   const childrenRead = useAtomValue(childrenAtom);
   const retryChildren = useAtomRefresh(childrenAtom);
-  const children = AsyncResult.getOrElse(childrenRead, () => null);
-  const childrenFailed = AsyncResult.isFailure(childrenRead) && !childrenRead.waiting;
-  const loadingChildren = childrenRead.waiting && children === null;
+  const {
+    children,
+    failed: childrenFailed,
+    loading,
+    hasArchived,
+    unsupported,
+  } = agentsFamilyEntries(childrenRead);
+  const familyFailed = childrenFailed || shellFamily === "failed";
+  const retryFamily = () => {
+    if (childrenFailed) retryChildren();
+    if (shellFamily === "failed") {
+      threadFamilies.refresh(appAtomRegistry, threadRef.environmentId, threadRef.threadId);
+    }
+  };
   const [showArchived, setShowArchived] = useState(false);
-  const hasArchived = children?.some((entry) => entry.archived === true) === true;
   const overview = useMemo(
     () =>
       deriveThreadSubagentsOverview({
@@ -462,6 +475,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, reachSubagents);
   const live = overview.liveCount > 0;
+  const loadingFamily = loading || (overview.rows.length === 0 && shellFamily === "pending");
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     if (!live) return;
@@ -558,22 +572,24 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             <Switch value={showArchived} onChange={setShowArchived} />
           </View>
         ) : null}
-        {childrenFailed || loadingChildren ? (
+        {familyFailed || loadingFamily || unsupported ? (
           <View layout={{ alignItems: "center", gap: 8, paddingTop: 24 }}>
             <Text fontSize={14} color={theme.muted} textAlign="center">
-              {childrenFailed
+              {familyFailed
                 ? overview.rows.length === 0
                   ? m(msg("Could not load family entries."))
                   : m(msg("Some family entries could not be loaded."))
-                : m(msg("Loading…"))}
+                : unsupported
+                  ? m(msg("This host does not support the full family list."))
+                  : m(msg("Loading…"))}
             </Text>
-            {childrenFailed ? (
-              <Button label={m(msg("Retry"))} tone="secondary" compact onPress={retryChildren} />
+            {familyFailed ? (
+              <Button label={m(msg("Retry"))} tone="secondary" compact onPress={retryFamily} />
             ) : null}
           </View>
         ) : null}
         {overview.rows.length === 0 ? (
-          !childrenFailed && !loadingChildren ? (
+          !familyFailed && !loadingFamily && !unsupported ? (
             <Text
               key="empty"
               fontSize={14}

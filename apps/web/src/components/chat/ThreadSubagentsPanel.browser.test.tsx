@@ -11,7 +11,11 @@ import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   shells: [] as unknown[],
-  children: (_includeArchived: boolean): unknown[] => [],
+  children: (_includeArchived: boolean): unknown[] | "unsupported" => [],
+  childrenError: null as string | null,
+  family: "settled" as "settled" | "failed",
+  refreshChildren: vi.fn(),
+  refreshFamily: vi.fn(),
 }));
 
 vi.mock(import("../../state/entities"), () => ({
@@ -42,7 +46,8 @@ vi.mock(import("../../state/query"), async (original) => ({
     data: atom?.children === undefined ? null : state.children(atom.children.includeArchived),
     isSuccess: atom?.children !== undefined,
     isPending: false,
-    error: null,
+    error: state.childrenError,
+    refresh: state.refreshChildren,
   })) as never,
 }));
 vi.mock(import("@effect/atom-react"), async (original) => ({
@@ -51,8 +56,15 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 }));
 vi.mock(import("@t3tools/client-runtime/state/threads"), async (original) => ({
   ...(await original()),
-  threadFamilyRead: () => "settled",
+  threadFamilyRead: () => state.family,
 }));
+vi.mock(import("../../state/threads"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    threadFamilies: { ...actual.threadFamilies, refresh: state.refreshFamily },
+  };
+});
 vi.mock(import("../ThreadRouteView"), () => ({ useOpenThreadFamily: (() => {}) as never }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -70,6 +82,35 @@ import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 
 const environmentId = EnvironmentId.make("environment");
 const parentId = ThreadId.make("parent");
+
+it("shows when the host does not support family entries", async () => {
+  state.children = () => "unsupported";
+  await using screen = await render(
+    <ThreadSubagentsPanel threadRef={scopeThreadRef(environmentId, parentId)} />,
+  );
+  await expect
+    .element(screen.getByText("This host does not support the full family list."))
+    .toBeVisible();
+  await expect.element(screen.getByText("No entries shown")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+});
+
+it("retries both failed family reads", async () => {
+  state.children = () => [];
+  state.childrenError = "Children read failed";
+  state.family = "failed";
+  try {
+    await using screen = await render(
+      <ThreadSubagentsPanel threadRef={scopeThreadRef(environmentId, parentId)} />,
+    );
+    await screen.getByRole("button", { name: "Retry" }).click();
+    expect(state.refreshChildren).toHaveBeenCalledOnce();
+    expect(state.refreshFamily).toHaveBeenCalledOnce();
+  } finally {
+    state.childrenError = null;
+    state.family = "settled";
+  }
+});
 
 const shell = (
   id: string,

@@ -11,11 +11,38 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
-import type { OrchestrationV2Subagent, ServerProvider } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadFamilyEntry,
+  ServerProvider,
+} from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+
+export function showAgentsLauncher(
+  loaded: boolean,
+  read: { readonly data: boolean | null; readonly error: string | null },
+) {
+  return loaded || read.data === true;
+}
+
+export function agentsFamilyEntries(read: {
+  readonly data: ReadonlyArray<OrchestrationV2ThreadFamilyEntry> | "unsupported" | null;
+  readonly isPending: boolean;
+  readonly error: string | null;
+}) {
+  const unsupported = read.data === "unsupported";
+  const children = unsupported ? null : read.data;
+  return {
+    children,
+    unsupported,
+    failed: read.error !== null && !read.isPending,
+    loading: read.isPending && read.data === null,
+    hasArchived: children?.some((entry) => entry.archived === true) === true,
+  };
+}
 
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
 
