@@ -1570,3 +1570,44 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
     expect(killed).toBe(false);
   }),
 );
+
+it.effect("finds held queue work by run id and implicitly after recovery", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:held-after-recovery");
+    const projectId = ProjectId.make("project:held-after-recovery");
+    const heldId = RunId.make("run:held-after-recovery");
+    const record = {
+      thread: { id: threadId, projectId, deletedAt: null },
+      runs: [
+        { id: RunId.make("run:ended"), ordinal: 1, status: "completed" },
+        { id: heldId, ordinal: 2, status: "queued", queueHeld: true, queueHoldReason: "recovery" },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(
+        ThreadManagementService.layer.pipe(
+          Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+          Layer.provide(
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              getThreadEventSequence: () => Effect.succeed(0),
+              getThreadRecords: () => Effect.succeed(record),
+              runContinuationPending: () => Effect.succeed(false),
+              streamStoredEventsFrom: () => Stream.empty,
+            }),
+          ),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(layerReceiptsTest),
+        ),
+      ),
+    );
+    for (const runId of [undefined, heldId]) {
+      const result = yield* service.waitForThread({
+        threadId,
+        projectId,
+        timeoutMs: 1,
+        ...(runId === undefined ? {} : { runId }),
+      });
+      expect(result).toMatchObject({ run: { id: heldId }, held: "recovery", timedOut: false });
+    }
+  }),
+);

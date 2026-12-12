@@ -794,6 +794,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
 });
 
 it("readThread and sendToThread reach threads in other projects", async () => {
+  const sentCommands = new Set<string>();
   let parentShell: OrchestrationV2ThreadShell | null = null;
   let foreignAsks = false;
   let parentRuns: ReadonlyArray<unknown> = [
@@ -894,11 +895,15 @@ it("readThread and sendToThread reach threads in other projects", async () => {
                     threadId: input.threadId,
                   }),
                 ),
-          sendToThread: () =>
-            Effect.succeed({
-              run: { id: "run-foreign", status: "queued" },
-              delivery: "started",
-            } as unknown as ThreadManagementService.ThreadManagementSendResult),
+          hasReceipt: (commandId) => Effect.succeed(sentCommands.has(commandId)),
+          sendToThread: (input) =>
+            Effect.sync(() => {
+              sentCommands.add(input.commandId);
+              return {
+                run: { id: "run-foreign", status: "queued" },
+                delivery: "started",
+              } as unknown as ThreadManagementService.ThreadManagementSendResult;
+            }),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -938,23 +943,33 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     // The sender's wish for the answer is kept in the state folder before the message goes.
     const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(NodeServices.layer));
     const stateDir = yield* fs.makeTempDirectory({ prefix: "t3-reply-" });
-    const sent = yield* service
-      .sendToThread(makeScope(), { threadId: foreignThreadId, message: "hi", reply: true })
-      .pipe(
-        Effect.provide(
-          ServerConfig.layerTest(process.cwd(), stateDir).pipe(
-            Layer.provideMerge(NodeServices.layer),
-          ),
+    const send = { threadId: foreignThreadId, message: "hi", clientRequestId: "keep-reply" };
+    const [sent, replay] = yield* Effect.gen(function* () {
+      const sent = yield* service.sendToThread(makeScope(), { ...send, reply: true });
+      const replay = yield* service.sendToThread(makeScope(), { ...send, reply: false });
+      return [sent, replay] as const;
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), stateDir).pipe(
+          Layer.provideMerge(NodeServices.layer),
         ),
-      );
+      ),
+    );
     expect(sent.threadId).toBe(foreignThreadId);
     expect(sent.receiverWaitsForUser).toBeUndefined();
+    expect(replay.messageId).toBe(sent.messageId);
     const recorded = (yield* fs.readDirectory(stateDir, { recursive: true })).find((file) =>
       file.endsWith("reply-requests.jsonl"),
     );
-    expect(yield* fs.readFileString(`${stateDir}/${recorded}`)).toBe(
-      `{"messageId":"${sent.messageId}","receiver":"${foreignThreadId}","sender":"${parentThreadId}","reply":true}\n`,
-    );
+    const lines = (yield* fs.readFileString(`${stateDir}/${recorded}`)).trim().split("\n");
+    const preferences = lines.map((line) => JSON.parse(line) as { reply: boolean });
+    expect(preferences.map((preference) => preference.reply)).toEqual([true]);
+    expect(preferences[0]).toMatchObject({
+      messageId: sent.messageId,
+      receiver: foreignThreadId,
+      sender: parentThreadId,
+      senderRunId: "run-parent-live",
+    });
     // A wish that cannot be kept stops the send, so no answer is promised that will not come.
     const blockedDir = yield* fs.makeTempDirectory({ prefix: "t3-reply-blocked-" });
     const refused = yield* Effect.gen(function* () {

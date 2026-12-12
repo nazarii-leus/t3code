@@ -7,7 +7,11 @@ import * as Path from "effect/Path";
 import { expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
-import { makeAnswerBackCheck, recordReplyRequest } from "./ReplyRequests.ts";
+import {
+  makeAnswerBackCheck,
+  makeReplyRequestReader,
+  recordReplyRequest,
+} from "./ReplyRequests.ts";
 
 const withStateDir = (stateDir: string) =>
   Effect.provide(
@@ -40,21 +44,50 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("keeps the newest wishes once the file grows long", () =>
+it.effect("keeps pending true and false preferences beyond 512 KiB and a restart", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-reply-requests-" });
-    const old = `${JSON.stringify({ messageId: "old", receiver: "b", sender: "a", reply: true })}\n`;
-    const file = yield* Effect.gen(function* () {
+    const old = [
+      { messageId: "old-true", receiver: "b", sender: "a", reply: true },
+      { messageId: "old-false", receiver: "b", sender: "lead", reply: false },
+    ];
+    const stateDir = yield* Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const file = path.join(config.stateDir, "reply-requests.jsonl");
-      yield* fs.writeFileString(file, old.repeat(10_000));
+      const lines = [
+        ...old,
+        ...Array.from({ length: 10_000 }, (_, i) => ({ ...old[0]!, messageId: `other-${i}` })),
+      ];
+      yield* fs.writeFileString(
+        file,
+        lines.map((request) => JSON.stringify(request)).join("\n") + "\n",
+      );
       yield* recordReplyRequest({ messageId: "new", receiver: "b", sender: "a", reply: true });
-      return file;
+      return config.stateDir;
     }).pipe(withStateDir(baseDir));
-    const lines = (yield* fs.readFileString(file)).trim().split("\n");
-    expect(lines.length).toBe(1_000);
-    expect(lines.at(-1)).toContain('"messageId":"new"');
+    const requests = yield* makeReplyRequestReader(fs, path, stateDir);
+    expect(old.map(({ messageId }) => requests.byMessage.get(messageId)?.reply)).toEqual([
+      true,
+      false,
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the first reply setting for a replay of the same message", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-reply-requests-" });
+    const first = { messageId: "send", receiver: "child", sender: "lead", reply: false };
+    const stateDir = yield* Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      yield* recordReplyRequest(first);
+      yield* recordReplyRequest({ ...first, reply: true });
+      return config.stateDir;
+    }).pipe(withStateDir(baseDir));
+    const requests = yield* makeReplyRequestReader(fs, path, stateDir);
+    expect(requests.byMessage.get(first.messageId)).toEqual(first);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

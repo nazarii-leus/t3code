@@ -1,4 +1,5 @@
 import {
+  AGENT_LOOP_LIMIT_REASON,
   CommandId,
   linkOriginIsFenced,
   MessageId,
@@ -756,7 +757,7 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
-        ...(run?.queueHoldReason === undefined || run.queueHeld !== true
+        ...(run?.queueHoldReason !== AGENT_LOOP_LIMIT_REASON || run.queueHeld !== true
           ? {}
           : { holdReason: run.queueHoldReason }),
         placement: {

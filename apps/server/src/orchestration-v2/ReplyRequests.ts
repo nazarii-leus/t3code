@@ -5,8 +5,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { subSessionParentOf } from "@t3tools/contracts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { RunId, subSessionParentOf } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 
@@ -15,6 +14,7 @@ const ReplyRequest = Schema.Struct({
   messageId: Schema.String,
   receiver: Schema.String,
   sender: Schema.String,
+  senderRunId: Schema.optional(RunId),
   /** True: the answer goes back to the sender as a card. False: not even to the receiver's parent. */
   reply: Schema.Boolean,
 });
@@ -24,11 +24,8 @@ const encodeLine = Schema.encodeEffect(ReplyRequestLine);
 const decodeLine = Schema.decodeUnknownOption(ReplyRequestLine);
 
 const FILE = "reply-requests.jsonl";
-const TRIM_AT_BYTES = 512 * 1024;
-const KEPT_LINES = 1_000;
-
-// One writer at a time, so a trim never replaces the file under another wish's append.
 const writing = Semaphore.makeUnsafe(1);
+const writers = new WeakMap<FileSystem.FileSystem, Map<string, Set<string>>>();
 
 /**
  * Keeps a sender's wish where T3 keeps its state, so it outlives a restart. False when it could
@@ -43,31 +40,28 @@ export const recordReplyRequest = Effect.fn("ReplyRequests.record")(function* (
   const path = yield* Effect.serviceOption(Path.Path);
   if (Option.isNone(config) || Option.isNone(fs) || Option.isNone(path)) return true;
   const file = path.value.join(config.value.stateDir, FILE);
-  // Only recent wishes still wait for an answer, so a long file keeps its newest lines.
-  const trim = fs.value.stat(file).pipe(
-    Effect.flatMap((info) =>
-      Number(info.size) <= TRIM_AT_BYTES
-        ? Effect.void
-        : fs.value.readFileString(file).pipe(
-            Effect.flatMap((text) =>
-              writeFileStringAtomically({
-                filePath: file,
-                contents: `${text.split("\n").filter(Boolean).slice(-KEPT_LINES).join("\n")}\n`,
-              }).pipe(
-                Effect.provideService(FileSystem.FileSystem, fs.value),
-                Effect.provideService(Path.Path, path.value),
-              ),
-            ),
-          ),
-    ),
-    Effect.catchCause((cause) =>
-      Effect.logWarning("trimming the reply requests failed", { cause }),
-    ),
-  );
-  return yield* encodeLine(request).pipe(
-    Effect.flatMap((line) => fs.value.writeFileString(file, `${line}\n`, { flag: "a" })),
-    Effect.andThen(trim),
-    Effect.as(true),
+  let readers = writers.get(fs.value);
+  if (readers === undefined) {
+    readers = new Map();
+    writers.set(fs.value, readers);
+  }
+  return yield* Effect.gen(function* () {
+    let written = readers.get(file);
+    if (written === undefined) {
+      const loaded = yield* makeReplyRequestReader(fs.value, path.value, config.value.stateDir);
+      written = new Set(loaded.byMessage.keys());
+      readers.set(file, written);
+    }
+    if (written.has(request.messageId)) return true;
+    const line = yield* encodeLine(request);
+    yield* Effect.gen(function* () {
+      const handle = yield* fs.value.open(file, { flag: "a", mode: 0o600 });
+      yield* handle.writeAll(new TextEncoder().encode(`\n${line}\n`));
+      yield* handle.sync;
+    }).pipe(Effect.scoped);
+    written.add(request.messageId);
+    return true;
+  }).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("recording a reply request failed", {
         messageId: request.messageId,
@@ -80,11 +74,10 @@ export const recordReplyRequest = Effect.fn("ReplyRequests.record")(function* (
 
 export interface ReplyRequests {
   readonly byMessage: ReadonlyMap<string, ReplyRequest>;
-  /** Threads that were sent a message whose sender wants the answer. */
-  readonly receivers: ReadonlySet<string>;
+  readonly sendersByReceiver: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
-const NONE: ReplyRequests = { byMessage: new Map(), receivers: new Set() };
+const NONE: ReplyRequests = { byMessage: new Map(), sendersByReceiver: new Map() };
 
 /** Reads the wishes, parsing the file again only when it changed. */
 export const makeReplyRequestReader = (
@@ -107,12 +100,21 @@ export const makeReplyRequestReader = (
     // A line cut short by a crash, or an empty one, is skipped.
     for (const line of (yield* fs.readFileString(file)).split("\n")) {
       const request = decodeLine(line);
-      if (Option.isSome(request)) byMessage.set(request.value.messageId, request.value);
+      if (Option.isSome(request) && !byMessage.has(request.value.messageId)) {
+        byMessage.set(request.value.messageId, request.value);
+      }
     }
-    const receivers = new Set(
-      [...byMessage.values()].flatMap((request) => (request.reply ? [request.receiver] : [])),
-    );
-    cached = { key, requests: { byMessage, receivers } };
+    const sendersByReceiver = new Map<string, Set<string>>();
+    for (const request of byMessage.values()) {
+      if (!request.reply) continue;
+      let senders = sendersByReceiver.get(request.receiver);
+      if (senders === undefined) {
+        senders = new Set();
+        sendersByReceiver.set(request.receiver, senders);
+      }
+      senders.add(request.sender);
+    }
+    cached = { key, requests: { byMessage, sendersByReceiver } };
     return cached.requests;
   }).pipe(Effect.orElseSucceed(() => NONE));
 };

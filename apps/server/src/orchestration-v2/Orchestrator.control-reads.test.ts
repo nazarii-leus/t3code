@@ -1368,6 +1368,7 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
             childThreadId: task.childThreadId!,
           },
           outcome: "updated",
+          ...(task.runId === null ? {} : { sourceRunId: task.runId }),
           summary: 'Delegated task "Research the sources" has a question',
         },
       ],
@@ -3042,4 +3043,72 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
     });
     assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reconciles an unanswered delegated question at startup", () =>
+  Effect.gen(function* () {
+    const parentId = ThreadId.make("thread:reconcile-question-parent");
+    const childId = ThreadId.make("thread:reconcile-question-child");
+    const taskId = NodeId.make("task:reconcile-question");
+    const runId = RunId.make("run:reconcile-question-child");
+    const nodeId = NodeId.make("node:reconcile-question-child");
+    const requestId = RuntimeRequestId.make("request:reconcile-question");
+    const request = {
+      id: requestId,
+      nodeId,
+      kind: "user_input",
+      status: "pending",
+      responseCapability: { type: "message" },
+    } as const;
+    const child = { id: childId, lineage: { parentThreadId: parentId } };
+    const woke = yield* Deferred.make<CommandId>();
+    const layerReactor = DelegatedTaskQuestionReactor.layer.pipe(
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.never,
+          dispatch: (command) =>
+            Deferred.succeed(woke, command.commandId).pipe(Effect.as({} as never)),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          listActiveSubagentThreadIds: () => Effect.succeed([childId]),
+          getThread: () => Effect.succeed(child as never),
+          getRuntimeRequest: () => Effect.succeed(request as never),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              (threadId === childId
+                ? {
+                    thread: child,
+                    runtimeRequests: [request],
+                    nodes: [{ id: nodeId, runId }],
+                    runs: [{ id: runId, delegatedTaskId: taskId }],
+                  }
+                : {
+                    thread: { id: parentId, archivedAt: null, deletedAt: null },
+                    runs: [],
+                    subagents: [
+                      {
+                        id: taskId,
+                        origin: "app_owned",
+                        threadId: parentId,
+                        childThreadId: childId,
+                        status: "running",
+                        prompt: "Research",
+                      },
+                    ],
+                  }) as never,
+            ),
+        }),
+      ),
+    );
+    const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor.pipe(
+      Effect.provide(layerReactor),
+    );
+    yield* reactor.start();
+    assert.equal(
+      yield* Deferred.await(woke),
+      CommandId.make(`server:delegated-task-question:${parentId}:${requestId}`),
+    );
+  }),
 );

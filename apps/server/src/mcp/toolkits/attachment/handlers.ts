@@ -1,4 +1,9 @@
-import { type ChatAttachment, MessageId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  AGENT_LOOP_LIMIT_REASON,
+  type ChatAttachment,
+  MessageId,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
 import * as PendingUploadOwners from "../../../assets/PendingUploadOwners.ts";
@@ -134,7 +139,8 @@ export const layer = McpToolAccess.toLayer(
               messageId,
               runId: result.run.id,
               status: result.run.status,
-              ...(result.run.queueHoldReason === undefined || result.run.queueHeld !== true
+              ...(result.run.queueHoldReason !== AGENT_LOOP_LIMIT_REASON ||
+              result.run.queueHeld !== true
                 ? {}
                 : { holdReason: result.run.queueHoldReason }),
             };

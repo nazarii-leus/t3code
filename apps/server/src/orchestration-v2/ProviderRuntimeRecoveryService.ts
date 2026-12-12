@@ -601,6 +601,7 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            queueHoldReason: run.queueHeld === true ? (run.queueHoldReason ?? "held") : "recovery",
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
