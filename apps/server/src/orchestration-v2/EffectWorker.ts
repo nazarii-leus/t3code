@@ -180,7 +180,30 @@ export const layerExecutor: Layer.Layer<
               registry,
               instances,
             }).pipe(
-              Effect.tapError(() => (willRetry ? Effect.void : updateTask)),
+              Effect.tapError((cause) =>
+                Effect.logWarning("Failed to recover a run stopped by a usage limit", {
+                  threadId: effect.threadId,
+                  runId: sourceRunId,
+                  cause,
+                }).pipe(
+                  Effect.andThen(
+                    willRetry
+                      ? Effect.void
+                      : updateTask.pipe(
+                          Effect.catchCause((cause) =>
+                            Effect.logWarning(
+                              "Failed to update the delegated task after usage-limit recovery",
+                              {
+                                threadId: effect.threadId,
+                                runId: sourceRunId,
+                                cause,
+                              },
+                            ),
+                          ),
+                        ),
+                  ),
+                ),
+              ),
               Effect.andThen(updateTask),
               Effect.mapError(
                 (cause) =>

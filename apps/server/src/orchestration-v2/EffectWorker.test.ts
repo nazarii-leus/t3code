@@ -89,6 +89,7 @@ function layerExecutorFor(input: {
   readonly events: Ref.Ref<ReadonlyArray<string>>;
   readonly failFirstStart?: Ref.Ref<boolean>;
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
+  readonly projections?: Partial<ProjectionStore.ProjectionStoreV2["Service"]>;
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
@@ -176,7 +177,7 @@ function layerExecutorFor(input: {
       Layer.mergeAll(
         layerDependencies,
         Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)(input.projections ?? {}),
         Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
@@ -543,6 +544,41 @@ it.effect("settles a delegated child once its restart continuation fails for goo
         Exit.isFailure(yield* Effect.exit(executor.execute(effect, { willRetry: false }))),
       );
       assert.deepEqual(yield* Ref.get(recovered), [threadId]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("preserves the recovery failure when updating the delegated task also fails", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const original = new ProjectionStore.ProjectionStoreReadError({ threadId });
+    const layer = layerExecutorFor({
+      events,
+      projections: { getLimitRecoveryCandidates: () => Effect.fail(original) },
+      threads: {
+        recoverDelegatedTask: () =>
+          Effect.fail(new Error("could not update the delegated task") as never),
+      },
+    });
+    const effect: EffectOutbox.OrchestrationEffectV2 = {
+      id: EffectOutbox.usageLimitSwitchEffectId(runId),
+      commandId: CommandId.make("command:limit-switch-failure"),
+      threadId,
+      request: { type: "usage-limit.switch", sourceRunId: runId },
+      status: "running",
+      attemptCount: 1,
+      availableAt: timestamp,
+      leaseOwner: "test-worker",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      completedAt: null,
+      lastError: null,
+    };
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      const failure = yield* executor.execute(effect, { willRetry: false }).pipe(Effect.flip);
+      assert.strictEqual(failure.cause, original);
     }).pipe(Effect.provide(layer));
   }),
 );

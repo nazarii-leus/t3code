@@ -269,6 +269,15 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
   }
 }
 
+export class OrchestratorChildResultRecipientArchivedError extends Schema.TaggedError<OrchestratorChildResultRecipientArchivedError>()(
+  "OrchestratorChildResultRecipientArchivedError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return "The result's recipient is archived.";
+  }
+}
+
 export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<OrchestratorThreadAlreadyExistsError>()(
   "OrchestratorThreadAlreadyExistsError",
   { commandId: CommandId, threadId: ThreadId },
@@ -463,6 +472,7 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
 
 export const OrchestratorV2Error = Schema.Union([
   OrchestratorDispatchError,
+  OrchestratorChildResultRecipientArchivedError,
   OrchestratorThreadAlreadyExistsError,
   OrchestratorCommandRejectedError,
   OrchestratorProjectionError,
@@ -521,8 +531,9 @@ export interface OrchestratorV2Shape {
     OrchestratorV2Error
   >;
   readonly runContinuationPending: (
-    run: Pick<OrchestrationV2Run, "id" | "status"> & Partial<Pick<OrchestrationV2Run, "threadId">>,
-  ) => Effect.Effect<boolean>;
+    run: Pick<OrchestrationV2Run, "id" | "status" | "threadId">,
+    options?: { readonly outboxOnly?: true },
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly awaitRunContinuation: (
     run: OrchestrationV2Run,
   ) => Effect.Effect<void, OrchestratorProjectionError>;
@@ -8286,10 +8297,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.commandId.startsWith("server:child-result:") &&
       projection.thread.archivedAt !== null
     ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "The result's recipient is archived.",
+      return yield* new OrchestratorChildResultRecipientArchivedError({
+        threadId: command.threadId,
       });
     }
     if (command.steerFollowUpOfRunId !== undefined) {
@@ -16773,13 +16782,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runContinuationPending = Effect.fn("Orchestrator.runContinuationPending")(function* (
     run: Parameters<OrchestratorV2Shape["runContinuationPending"]>[0],
     decisionAlreadyMade = false,
+    outboxOnly = false,
   ) {
     if (!decisionAlreadyMade && (yield* awaitsRestartContinuation(run))) return true;
     if (run.status !== "failed") return false;
     if (!decisionAlreadyMade && (yield* accountSwitchPending(run.id))) return true;
-    return run.threadId === undefined
-      ? false
-      : yield* runHasArmedLimitRecovery(run.threadId, run.id);
+    return !outboxOnly && (yield* runHasArmedLimitRecovery(run.threadId, run.id));
   });
 
   const childAwaitsRunContinuation = (
@@ -18493,9 +18501,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const reject = Effect.fn("Orchestrator.rejectCommandPlan")(function* (
       cause: OrchestratorV2Error,
     ) {
-      // Refusals depend on modes and settings the user can change; a recorded rejection would
-      // block the retry.
+      // A retry can succeed after work ends, a recipient reopens, or a user changes policy.
       if (
+        command.type === "thread.archive" ||
+        cause._tag === "OrchestratorChildResultRecipientArchivedError" ||
         cause._tag === "OrchestratorThreadAboveModeLimitError" ||
         cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
         cause._tag === "OrchestratorChildSessionRefusedError"
@@ -18935,8 +18944,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  const readTerminalAccountSwitch = Effect.fn("Orchestrator.readTerminalAccountSwitch")(function* <
+    A,
+  >(run: OrchestrationV2Run, read: Effect.Effect<A, EffectOutbox.EffectOutboxError>) {
+    return yield* read.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Failed to read the terminal run's account switch", {
+          threadId: run.threadId,
+          runId: run.id,
+          cause,
+        }),
+      ),
+      Effect.retry({ times: 2, schedule: Schedule.spaced("5 seconds") }),
+      Effect.option,
+    );
+  });
+
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
-    function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
+    function* (stored: OrchestrationV2StoredEvent, afterWait?: "checkpoint" | "account-switch") {
       if (stored.event.type !== "run.updated") return;
       const threadId = stored.event.threadId;
       const run = stored.event.payload;
@@ -18947,11 +18972,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {
-        if (run.status === "failed") {
-          // A queued message must not take the place of the run the account switch is resuming.
-          yield* effectOutbox
-            .awaitSettled(EffectOutbox.usageLimitSwitchEffectId(run.id))
-            .pipe(Effect.retry(Schedule.spaced("5 seconds")));
+        if (
+          run.status === "failed" &&
+          afterWait !== "account-switch" &&
+          Option.getOrElse(
+            yield* readTerminalAccountSwitch(run, accountSwitchPending(run.id)),
+            () => false,
+          )
+        ) {
+          // React after the switch decides, without blocking this thread's other run updates.
+          yield* reactAfterAccountSwitch(stored);
+          return;
         }
         // Before the parent hears of the failure: a pending continuation keeps the task open.
         if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
@@ -18993,7 +19024,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.andThen(
                 Effect.gen(function* () {
                   // A newer run that ended since has its own reaction decide on the queue.
-                  if (afterCaptureFailure) {
+                  if (afterWait !== undefined) {
                     const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
                     if (latestStartedRun(runs)?.id !== run.id) return;
                   }
@@ -19013,7 +19044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       yield* updateDelegatedParentTask(threadId, run.id);
     },
-    (effect, stored, _afterCaptureFailure?: boolean) =>
+    (effect, stored, _afterWait?: "checkpoint" | "account-switch") =>
       effect.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Failed to react to V2 run update", {
@@ -19040,7 +19071,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.andThen(effectOutbox.get(captureId)),
       Effect.flatMap((capture) =>
         Option.exists(capture, (effect) => effect.status === "failed")
-          ? threadReactions.run(threadId, handleRunUpdate(stored, true))
+          ? threadReactions.run(threadId, handleRunUpdate(stored, "checkpoint"))
           : Effect.void,
       ),
       Effect.catchCause((cause) =>
@@ -19051,6 +19082,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ),
       FiberMap.run(failedCaptureWaits, run.id, { onlyIfMissing: true }),
+      Effect.asVoid,
+    );
+  };
+
+  const accountSwitchWaits = yield* FiberMap.make<RunId>();
+  const reactAfterAccountSwitch = (stored: OrchestrationV2StoredEvent): Effect.Effect<void> => {
+    if (stored.event.type !== "run.updated") return Effect.void;
+    const { threadId, payload: run } = stored.event;
+    return readTerminalAccountSwitch(
+      run,
+      effectOutbox.awaitSettled(EffectOutbox.usageLimitSwitchEffectId(run.id)),
+    ).pipe(
+      Effect.andThen(threadReactions.run(threadId, handleRunUpdate(stored, "account-switch"))),
+      FiberMap.run(accountSwitchWaits, run.id, { onlyIfMissing: true }),
       Effect.asVoid,
     );
   };
@@ -19482,9 +19527,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cancelDelegatedTask,
     delegatedTaskResultPending,
     interruptRunFollowingRestart,
-    runContinuationPending: Effect.fn("OrchestratorV2.runContinuationPending")(function (run) {
-      return runContinuationPending(run).pipe(Effect.orElseSucceed(() => true));
-    }),
+    runContinuationPending: Effect.fn("OrchestratorV2.runContinuationPending")(
+      function (run, options) {
+        return runContinuationPending(run, false, options?.outboxOnly).pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: run.threadId, cause }),
+          ),
+        );
+      },
+    ),
     awaitRunContinuation: Effect.fn("OrchestratorV2.awaitRunContinuation")(
       function* (run) {
         yield* effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`);
