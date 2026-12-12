@@ -1555,7 +1555,10 @@ it.effect("a launch settings failure keeps its cause in the server log", () =>
       })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(services));
     expect(launched).toEqual([]);
-    expect(refused.at(-1)?.result).toMatchObject({ code: "orchestration_error" });
+    expect(refused.at(-1)?.result).toMatchObject({
+      code: "orchestration_error",
+      message: "Unable to read server settings.",
+    });
     expect(logs).toContainEqual(["mcp.thread-launch.settings-read-failed", { projectId, cause }]);
   }),
 );
