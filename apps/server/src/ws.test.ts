@@ -592,7 +592,10 @@ it.live.each(["legacy replay", "legacy live", "cold resume"] as const)(
                 : Effect.void,
             ),
             Stream.takeUntil((item) =>
-              mode === "legacy live" ? item.kind === "snapshot" : item.kind === "synchronized",
+              mode === "legacy live"
+                ? item.kind === "snapshot" ||
+                  (item.kind === "thread.updated" && item.thread.id === childId)
+                : item.kind === "synchronized",
             ),
             Stream.runCollect,
           ),
@@ -636,19 +639,33 @@ it.live.each(["legacy replay", "legacy live", "cold resume"] as const)(
           ),
         ),
       );
-      assert.deepEqual(
-        Array.from(items).flatMap((item) =>
-          item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined
-            ? [
-                [
-                  item.snapshot.snapshotSequence,
-                  ...item.snapshot.threads.map((thread) => [thread.id, thread.status]),
-                ],
-              ]
-            : [],
-        ),
-        [[taskSequence, [parentId, "running"], [childId, "completed"]]],
+      const snapshots = items.filter(
+        (item) => item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined,
       );
+      if (mode === "cold resume") {
+        assert.lengthOf(snapshots, 1);
+        assert.equal(snapshots[0]!.snapshot.snapshotSequence, taskSequence);
+        assert.deepEqual(
+          snapshots[0]!.snapshot.threads.map((thread) => [thread.id, thread.status]),
+          [
+            [parentId, "running"],
+            [childId, "completed"],
+          ],
+        );
+      } else {
+        assert.isEmpty(snapshots);
+        assert.sameDeepMembers(
+          items.flatMap((item) =>
+            item.kind === "thread.updated"
+              ? [[item.sequence, item.thread.id, item.thread.status]]
+              : [],
+          ),
+          [
+            [taskSequence, parentId, "running"],
+            [taskSequence, childId, "completed"],
+          ],
+        );
+      }
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
