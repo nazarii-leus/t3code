@@ -204,6 +204,7 @@ import {
   runtimeModeCeilingRefusal,
   threadsStartingWork,
 } from "./DispatchModeLimit.ts";
+import { AgentQueueActor, agentCommandRefusal, childRestartRefusal } from "./AgentMessagePolicy.ts";
 import {
   applyToProjection,
   emptyProjection,
@@ -8246,11 +8247,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const refuseAgentMessage = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  ) {
+    if (command.createdBy !== "agent") return;
+    const refusal = agentCommandRefusal(command.text);
+    if (refusal !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: refusal,
+      });
+    }
+    if (
+      command.senderThreadId !== undefined &&
+      (command.freshContext === true || command.dispatchMode.type === "restart_active")
+    ) {
+      const sender = yield* findThread(command.senderThreadId).pipe(mapDispatchError(command));
+      if (sender !== null && threadDrawnParentOf(sender) === command.threadId) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: childRestartRefusal,
+        });
+      }
+    }
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    yield* refuseAgentMessage(command);
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
       command.manualContinuationOfRunId,
@@ -13523,6 +13552,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const ensureAgentQueueOwnership = Effect.fnUntraced(function* (
+    command: Pick<OrchestrationV2Command, "type" | "commandId">,
+    message: OrchestrationV2ConversationMessage | undefined,
+  ) {
+    const actor = yield* AgentQueueActor;
+    if (actor === undefined) return;
+    const owns =
+      message?.createdBy === "agent" &&
+      (message.linkedSender === undefined
+        ? actor.threadId !== undefined && actor.threadId === message.senderThreadId
+        : actor.linkedSender?.environmentId === message.linkedSender.environmentId &&
+          actor.linkedSender.threadId === message.linkedSender.threadId);
+    if (!owns) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "An agent can only change a queued message it authored.",
+      });
+    }
+  });
+
   const dispatchQueuedMessagePromoteToSteer = Effect.fn(
     "Orchestrator.dispatchQueuedMessagePromoteToSteer",
   )(function* (
@@ -13573,6 +13623,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    yield* ensureAgentQueueOwnership(command, queuedMessage);
     if (
       queuedRootNode === undefined ||
       queuedAttempt === undefined ||
@@ -13850,6 +13901,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const movingMessage = projection.messages.find(
       (candidate) => candidate.id === moving.userMessageId,
     );
+    yield* ensureAgentQueueOwnership(command, movingMessage);
     if (
       movingMessage?.delegatedCompletion !== undefined ||
       movingMessage?.notification !== undefined
@@ -13945,6 +13997,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    yield* ensureAgentQueueOwnership(command, queuedMessage);
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
       yield* disposeDelegatedCompletionCohort({
@@ -14055,6 +14108,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    yield* ensureAgentQueueOwnership(command, queuedMessage);
     if (queuedMessage === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -14079,6 +14133,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: "A guest's message cannot be edited. Cancel it instead.",
       });
+    }
+    if (queuedMessage.createdBy === "agent") {
+      const refusal = agentCommandRefusal(command.text);
+      if (refusal !== undefined) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: refusal,
+        });
+      }
     }
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
     yield* ensureGoalCommandSupported(

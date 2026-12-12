@@ -114,6 +114,11 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import {
+  AgentQueueActor,
+  agentCommandRefusal,
+  childRestartRefusal,
+} from "../orchestration-v2/AgentMessagePolicy.ts";
+import {
   type ProjectionRecordField,
   type ProjectionRecordFilter,
   threadListStatus,
@@ -3676,6 +3681,10 @@ const make = Effect.gen(function* () {
             "Thread creation requires an active run owned by this MCP provider session.",
           );
         }
+        for (const request of input.threads) {
+          const refusal = agentCommandRefusal(request.prompt);
+          if (refusal !== undefined) return yield* failure("invalid_request", refusal);
+        }
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
@@ -4231,6 +4240,15 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
 
       const mode = input.mode ?? "auto";
+      const refusal = agentCommandRefusal(input.message);
+      if (refusal !== undefined) return yield* failure("invalid_request", refusal);
+      if (
+        parent !== undefined &&
+        (mode === "restart" || input.freshContext === true) &&
+        threadDrawnParentOf(parent.thread) === target.thread.id
+      ) {
+        return yield* failure("invalid_request", childRestartRefusal);
+      }
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
@@ -4463,6 +4481,12 @@ const make = Effect.gen(function* () {
           reason: agentStopReason(input.reason),
         })
         .pipe(
+          Effect.provideService(AgentQueueActor, {
+            ...(scope.thread === undefined ? {} : { threadId: scope.thread.threadId }),
+            ...(scope.client?.senderThread === undefined
+              ? {}
+              : { linkedSender: scope.client.senderThread }),
+          }),
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)

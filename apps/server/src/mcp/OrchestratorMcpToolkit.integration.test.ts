@@ -57,7 +57,10 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
-const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+const layerOrchestratorToolkit = Layer.merge(
+  McpHttpServer.layerOrchestratorToolkit,
+  McpHttpServer.layerThreadToolkit,
+).pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -496,6 +499,82 @@ describe("orchestrator MCP toolkit", () => {
             (run) => run.status === "running",
           ),
         ).toBe(true);
+
+        const childInvocation = {
+          ...invocation,
+          thread: { ...invocation.thread!, threadId: localChild(delegated.childThreadId) },
+        };
+        const target = { threadId: parentThreadId };
+        const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.find(
+          (run) => run.status === "running",
+        )!;
+        const humanMessageId = MessageId.make("message:mcp-replay-parent:user-command");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:mcp-replay-parent:user-command"),
+          ...target,
+          messageId: humanMessageId,
+          text: "/clear",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const humanQueue = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.find(
+          (run) => run.userMessageId === humanMessageId,
+        )!;
+        expect(humanQueue.status).toBe("queued");
+        const refusals = yield* Effect.forEach(
+          [
+            ...["/clear", " /clear", "$deploy"].map((message) => ({
+              name: "t3_thread_send",
+              input: { ...target, message, mode: "queue" },
+              error: /agent.*command/i,
+            })),
+            {
+              name: "t3_thread_send",
+              input: { ...target, message: "Use a fresh session", freshContext: true },
+              error: /child.*parent/i,
+            },
+            ...[
+              { action: "edit", text: "Replaced" },
+              { action: "reorder", beforeRunId: null },
+              { action: "promote_to_steer", targetRunId: parentRun.id },
+              { action: "cancel" },
+            ].map((action) => ({
+              name: "t3_queue",
+              input: { ...target, queuedRunId: humanQueue.id, ...action },
+              error: /only.*authored/i,
+            })),
+            {
+              name: "t3_thread_send",
+              input: { ...target, message: "Restart the parent", mode: "restart" },
+              error: /child.*parent/i,
+            },
+          ],
+          ({ name, input, error }) =>
+            invoke(name, input, childInvocation).pipe(
+              Effect.map((result) => ({ name, input, error, result })),
+            ),
+        );
+        for (const { name, input, error, result } of refusals) {
+          expect(result.isError, `${name} ${JSON.stringify(input)}`).toBe(true);
+          expect(JSON.stringify(result.content)).toMatch(error);
+        }
+        const editedCommand = yield* invoke("t3_queue", {
+          threadId: delegated.childThreadId,
+          queuedRunId: queuedFollowup.runId,
+          action: "edit",
+          text: "$deploy",
+        });
+        expect(editedCommand.isError).toBe(true);
+        expect(JSON.stringify(editedCommand.content)).toMatch(/agent.*command/i);
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("command:mcp-replay-parent:cancel-user-command"),
+          ...target,
+          runId: humanQueue.id,
+        });
 
         const recordReadCountBefore = threadRecordReads.length;
         const pendingStatusCall = yield* invoke("task_status", {
