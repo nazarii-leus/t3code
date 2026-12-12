@@ -4890,8 +4890,8 @@ describe("OrchestratorMcpService thread stop", () => {
             Stream.runDrain,
             Effect.forkScoped,
           );
-        const send = (from: ThreadId, to: ThreadId, text: string) =>
-          service.sendToThread(scope(from), { threadId: to, message: text, reply: false });
+        const send = (from: ThreadId, to: ThreadId, text: string, reply = false) =>
+          service.sendToThread(scope(from), { threadId: to, message: text, reply });
         const complete = Effect.fnUntraced(function* (id: ThreadId) {
           const ended = yield* waitFor(id, "completed");
           yield* finish.get(id)!;
@@ -4908,16 +4908,18 @@ describe("OrchestratorMcpService thread stop", () => {
         ] as const) {
           const receiving = yield* waitFor(to, "running");
           if (expectedHop === 2) {
+            const sender = yield* orchestrator.getThreadProjection(from);
             yield* recordReplyRequest({
               messageId: MessageId.make("agent-attachment"),
               receiver: to,
               sender: from,
+              senderRunId: sender.runs.find((run) => run.status === "running")!.id,
               reply: true,
             });
           }
           const sent =
             expectedHop === 1
-              ? yield* send(from, to, "Continue the chain")
+              ? yield* send(from, to, "Continue the chain", true)
               : yield* ThreadMessageIntake.sendToThread({
                   projectId,
                   threadId: to,
@@ -4947,38 +4949,41 @@ describe("OrchestratorMcpService thread stop", () => {
           yield* complete(from);
         }
 
-        const afterSequence = yield* orchestrator.getThreadEventSequence(third);
-        yield* complete(third);
-        const ended = yield* orchestrator
-          .streamStoredEventsFrom({ threadId: third, afterSequence })
-          .pipe(
-            Stream.filter(
-              ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
-            ),
-            Stream.runHead,
-          );
-        const waitingForCard = yield* waitFor(second, "running");
-        yield* Effect.gen(function* () {
-          const reactor = yield* ChildResults.ChildResultReactor;
-          yield* reactor.handle(Option.getOrThrow(ended).event);
-        }).pipe(
-          Effect.provide(
-            ChildResults.layer.pipe(
-              Layer.provide(
-                Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                  getThreadShell: () => Effect.succeed(null),
-                  findThread: (id) =>
-                    orchestrator.getThreadProjection(id).pipe(
-                      Effect.map(({ thread }) => thread),
-                      Effect.orDie,
-                    ),
-                  getThreadRecords: (id, fields, filter) =>
-                    orchestrator.getThreadRecords(id, fields, filter).pipe(Effect.orDie),
-                }),
+        const completeAndReply = Effect.fnUntraced(function* (child: ThreadId) {
+          const afterSequence = yield* orchestrator.getThreadEventSequence(child);
+          yield* complete(child);
+          const ended = yield* orchestrator
+            .streamStoredEventsFrom({ threadId: child, afterSequence })
+            .pipe(
+              Stream.filter(
+                ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
+              ),
+              Stream.runHead,
+            );
+          yield* Effect.gen(function* () {
+            const reactor = yield* ChildResults.ChildResultReactor;
+            yield* reactor.handle(Option.getOrThrow(ended).event);
+          }).pipe(
+            Effect.provide(
+              ChildResults.layer.pipe(
+                Layer.provide(
+                  Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                    getThreadShell: () => Effect.succeed(null),
+                    findThread: (id) =>
+                      orchestrator.getThreadProjection(id).pipe(
+                        Effect.map(({ thread }) => thread),
+                        Effect.orDie,
+                      ),
+                    getThreadRecords: (id, fields, filter) =>
+                      orchestrator.getThreadRecords(id, fields, filter).pipe(Effect.orDie),
+                  }),
+                ),
               ),
             ),
-          ),
-        );
+          );
+        });
+        const waitingForCard = yield* waitFor(second, "running");
+        yield* completeAndReply(third);
         yield* worker.drain();
         yield* Fiber.join(waitingForCard);
         expect((yield* orchestrator.getThreadProjection(second)).messages.at(-1)).toMatchObject({
@@ -5041,6 +5046,22 @@ describe("OrchestratorMcpService thread stop", () => {
         expect(launched.runs[0]).toMatchObject({
           status: "queued",
           queueHoldReason: "agent loop limit",
+        });
+
+        yield* completeAndReply(second);
+        const firstProjection = yield* orchestrator.getThreadProjection(first);
+        const card = firstProjection.messages.find(
+          (message) =>
+            message.notification?.source.kind === "subagent" &&
+            message.notification.source.childThreadId === second,
+        );
+        expect(card).toMatchObject({ agentHop: 4 });
+        expect(
+          yield* service.waitForThread(scope(first), { threadId: first, runId: card!.runId! }),
+        ).toMatchObject({
+          status: "queued",
+          timedOut: false,
+          held: { reason: "agent loop limit" },
         });
 
         const next = yield* waitFor(first, "running");

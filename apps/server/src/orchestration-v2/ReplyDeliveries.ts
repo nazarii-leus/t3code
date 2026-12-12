@@ -208,7 +208,6 @@ export const makeReplyAcknowledger = Effect.gen(function* () {
               ...(previous?.hasReceipt === true ? { hasReceipt: true } : {}),
             });
             if (key !== undefined) yield* withdrawQueuedReply(access, requester, key);
-            yield* store.remove(reply);
           }),
         );
       }

@@ -356,21 +356,32 @@ const make = Effect.gen(function* () {
     );
     return yield* Effect.filter(replies, (reply) =>
       withDiscoveryRetries(
-        deliveries.lock(
-          reply,
-          Effect.gen(function* () {
-            if ((yield* deliveries.settled(reply)) !== undefined) return false;
-            const pending = yield* deliveries.pendingFor(reply);
-            if (
-              pending === undefined ||
-              (pending.continuationEventRunId !== undefined &&
-                reply.continuationEventRunId === undefined)
-            ) {
-              yield* deliveries.stage(reply);
-            }
+        Effect.gen(function* () {
+          // A replay of already-durable work must not wait on delivery or withdrawal.
+          if ((yield* deliveries.settled(reply)) !== undefined) return false;
+          const existing = yield* deliveries.pendingFor(reply);
+          if (
+            existing !== undefined &&
+            (existing.continuationEventRunId === undefined ||
+              reply.continuationEventRunId !== undefined)
+          )
             return true;
-          }),
-        ),
+          return yield* deliveries.lock(
+            reply,
+            Effect.gen(function* () {
+              if ((yield* deliveries.settled(reply)) !== undefined) return false;
+              const pending = yield* deliveries.pendingFor(reply);
+              if (
+                pending === undefined ||
+                (pending.continuationEventRunId !== undefined &&
+                  reply.continuationEventRunId === undefined)
+              ) {
+                yield* deliveries.stage(reply);
+              }
+              return true;
+            }),
+          );
+        }),
         threadId,
         runId,
         "staging a child session's reply failed",
@@ -429,7 +440,7 @@ const make = Effect.gen(function* () {
     if (priorKey !== undefined) {
       yield* deliveries.settle(reply, { state: "admitted", key: priorKey });
     } else {
-      const admitted = yield* engine
+      const outcome = yield* engine
         .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`server:child-result:${reply.key}`),
@@ -449,12 +460,23 @@ const make = Effect.gen(function* () {
           creationSource: "server",
         })
         .pipe(
-          Effect.as(true),
+          Effect.as("admitted" as const),
           Effect.catchTags({
-            OrchestratorChildResultRecipientArchivedError: () => Effect.succeed(false),
+            OrchestratorChildResultRecipientArchivedError: () => Effect.succeed("parked" as const),
+            OrchestratorCommandPreviouslyRejectedError: (cause) =>
+              Effect.logWarning("child session reply has a rejected command receipt", {
+                threadId: reply.source,
+                runId: reply.runId,
+                to: reply.requester,
+                cause,
+              }).pipe(Effect.as("discard" as const)),
           }),
         );
-      if (!admitted) return "parked" as const;
+      if (outcome === "parked") return "parked" as const;
+      if (outcome === "discard") {
+        yield* deliveries.remove(reply);
+        return "done" as const;
+      }
       if (
         (yield* queuedReplyRun(projections.getThreadRecords, reply.requester, reply.key)) !==
         undefined
@@ -476,7 +498,9 @@ const make = Effect.gen(function* () {
         if (!wake && retry !== undefined && retry.at > (yield* Clock.currentTimeMillis)) return;
         const result = yield* deliveries.pendingFor(reply).pipe(
           Effect.flatMap((pending) =>
-            pending === undefined ? Effect.succeed("done" as const) : deliver(pending),
+            pending === undefined
+              ? Effect.succeed("done" as const)
+              : deliver(pending).pipe(Effect.timeout("30 seconds")),
           ),
           Effect.catchCause((cause) =>
             Effect.logWarning("bringing a child session's result to a thread failed", {

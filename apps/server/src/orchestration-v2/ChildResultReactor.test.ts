@@ -102,7 +102,8 @@ const harness = (
     leadDeleted?: () => boolean;
     onDispatch?: (
       command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
+    onRunEvent?: (sequence: number) => Effect.Effect<void>;
     onRemoved?: Effect.Effect<void>;
     onSettledRemoved?: Effect.Effect<void>;
     requesterRuns?: Array<Run>;
@@ -202,6 +203,10 @@ const harness = (
                 (stored) =>
                   ({ sequence: stored.sequence, event: event(stored.id, stored.status) }) as never,
               ),
+          ).pipe(
+            Stream.mapEffect((stored: OrchestrationV2StoredEvent) =>
+              (options.onRunEvent?.(stored.sequence) ?? Effect.void).pipe(Effect.as(stored)),
+            ),
           );
         },
       }),
@@ -1332,5 +1337,53 @@ it.effect("keeps a read-before-admission marker through cleanup and replay", () 
     yield* reactor.ended("r1", "completed");
     expect(reactor.dispatched).toEqual([]);
     expect(yield* fs.readDirectory(`${stateDir}/userdata/child-replies/settled`)).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("advances past a replay while dispatch for its pending card is still in flight", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
+    const runs = [run("r1", "completed")];
+    const messages = [fromLead("m1", "r1"), answer("r1", "Codeword HERON.")];
+    yield* harness(runs, messages, { stateDir }).follow;
+    const dispatching = yield* Deferred.make<void>();
+    const reactor = harness(runs, messages, {
+      stateDir,
+      events: [
+        { sequence: 10, id: "r1", status: "completed" },
+        { sequence: 20, id: "r1", status: "completed" },
+      ],
+      onDispatch: () => Deferred.succeed(dispatching, undefined).pipe(Effect.andThen(Effect.never)),
+      onRunEvent: (sequence) => (sequence === 20 ? Deferred.await(dispatching) : Effect.void),
+    });
+    yield* reactor.follow;
+    expect(yield* fs.readFileString(`${stateDir}/userdata/child-result-cursor`)).toBe("20\n");
+    expect(yield* fs.readDirectory(`${stateDir}/userdata/child-replies/pending`)).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("discards a pending card when its command has a permanent rejection receipt", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
+    const reactor = harness(
+      [run("r1", "completed")],
+      [fromLead("m1", "r1"), answer("r1", "Codeword HERON.")],
+      {
+        stateDir,
+        onDispatch: (command) =>
+          Effect.fail(
+            new Orchestrator.OrchestratorCommandPreviouslyRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              detail: "The command was permanently refused.",
+            }),
+          ),
+      },
+    );
+    yield* reactor.ended("r1", "completed");
+    expect(reactor.dispatched).toEqual([]);
+    expect(yield* fs.readDirectory(`${stateDir}/userdata/child-replies/pending`)).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

@@ -9278,12 +9278,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
-    const heldRun = projection.runs.find(
+    const heldRuns = projection.runs.filter(
       (candidate) =>
         candidate.status === "queued" &&
         candidate.queueHeld === true &&
         candidate.queueHoldReason !== AGENT_LOOP_LIMIT_REASON,
     );
+    const heldRun = heldRuns.find((run) => run.queueHoldReason === "stopped") ?? heldRuns[0];
     const queuesBehindHold =
       !sentByUserFromClient &&
       (command.creationSource === "mcp" || heldRun?.queueHoldReason === "stopped") &&
@@ -15521,7 +15522,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         continue;
       }
-      if (run.queueHeld === true) continue;
+      if (
+        run.queueHeld === true &&
+        (run.queueHoldReason === "stopped" || run.queueHoldReason === AGENT_LOOP_LIMIT_REASON)
+      )
+        continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: thread.id,
