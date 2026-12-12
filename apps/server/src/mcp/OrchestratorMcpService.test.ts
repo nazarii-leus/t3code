@@ -539,6 +539,7 @@ describe("OrchestratorMcpService", () => {
       const taskId = NodeId.make("node:mcp-next-task");
       let finished = false;
       let firstRun = false;
+      let acknowledged = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         ({
@@ -555,11 +556,12 @@ describe("OrchestratorMcpService", () => {
               model: "gpt-5.6-terra",
               status: finished ? "completed" : "running",
               result: finished ? "done" : null,
-              completionDelivery: { state: "pending" },
+              completionDelivery: { state: acknowledged ? "acknowledged" : "pending" },
             },
           ],
         }) as unknown as OrchestrationV2ThreadProjection;
       const childRun = () => ({
+        ...(acknowledged ? { outputSchema: { type: "object" } } : {}),
         id: RunId.make("run:mcp-next-child"),
         ordinal: 1,
         status: finished && !firstRun ? ("completed" as const) : ("running" as const),
@@ -604,7 +606,7 @@ describe("OrchestratorMcpService", () => {
             Effect.succeed({
               threadId: childThreadId,
               run: childRun() as unknown as OrchestrationV2ThreadProjection["runs"][number],
-              timedOut: !finished || firstRun,
+              timedOut: !finished || firstRun || acknowledged,
             }),
           dispatch: () => Effect.succeed({} as never),
         }),
@@ -662,6 +664,15 @@ describe("OrchestratorMcpService", () => {
         assert.isTrue(followUp.timedOut);
         assert.notProperty(followUp, "next");
         firstRun = false;
+
+        acknowledged = true;
+        const owesOutput = yield* service.waitForThread(scope, {
+          threadId: childThreadId,
+          untilOutput: true,
+        });
+        assert.isTrue(owesOutput.timedOut);
+        assert.notProperty(owesOutput, "next");
+        acknowledged = false;
 
         const completed = yield* service.taskStatus(scope, taskId);
         assert.equal(completed.status, "completed");
@@ -4889,6 +4900,20 @@ describe("OrchestratorMcpService thread stop", () => {
             );
         assert.deepEqual(yield* interruptMessages(threadId), [stop.message]);
         assert.deepEqual(yield* interruptMessages(childThreadId), [stop.message]);
+        const sent = yield* service.sendToThread(client, {
+          threadId,
+          message: "Another queued message",
+          mode: "queue",
+          clientRequestId: "send-after-stop",
+        });
+        assert.deepInclude(sent, { status: "queued", held: { reason: "stopped" } });
+        const wait = yield* service.waitForThread(client, {
+          threadId,
+          runId: sent.runId,
+          timeoutMs: 1,
+        });
+        assert.deepInclude(wait, { status: "queued", held: { reason: "stopped" } });
+        assert.notProperty(wait, "next");
       }).pipe(Effect.provide(layerTest));
     }),
   );

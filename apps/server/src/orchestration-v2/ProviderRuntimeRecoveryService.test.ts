@@ -709,7 +709,10 @@ it.effect.each([
     } else {
       if (!resent) {
         assert.equal(runEvent?.type === "run.updated" ? runEvent.payload.queuePosition : null, 1);
-        assert.equal(runEvent?.type === "run.updated" ? runEvent.payload.queueHeld : false, true);
+        assert.deepInclude(runEvent?.type === "run.updated" ? runEvent.payload : null, {
+          queueHeld: true,
+          queueHoldReason: "recovery",
+        });
       }
       if (status === "running") {
         assert.deepInclude(

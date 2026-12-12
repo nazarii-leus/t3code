@@ -43,6 +43,7 @@ import {
   OrchestrationV2DelegatedFrom,
   ORCHESTRATION_V2_THREAD_CHILDREN_MAX_DEPTH,
   OrchestrationV2ThreadFamilyEntry,
+  OrchestrationV2QueueHoldReason,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
@@ -681,6 +682,10 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
+const OrchestratorMcpThreadQueueHold = Schema.Struct({
+  reason: OrchestrationV2QueueHoldReason,
+});
+
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   threadId: ThreadId,
   link: Schema.optional(Schema.String),
@@ -691,6 +696,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
   /** The receiver waits for the user's answer, so the message is read after it. */
   receiverWaitsForUser: Schema.optional(Schema.Literal(true)),
+  held: Schema.optional(OrchestratorMcpThreadQueueHold),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
@@ -721,6 +727,7 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,
   timedOut: Schema.Boolean,
+  held: Schema.optional(OrchestratorMcpThreadQueueHold),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
   /** With untilDelegatedWorkSettled, once settled: the run whose reply is the thread's result. */
   resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),

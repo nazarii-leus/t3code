@@ -211,6 +211,7 @@ export interface ThreadManagementWaitResult {
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
+  readonly held?: NonNullable<OrchestrationV2Run["queueHoldReason"]>;
   /** With `untilDelegatedWorkSettled`, once settled: the run with the thread's final answer. */
   readonly resultRun?: OrchestrationV2Run;
 }
@@ -1221,9 +1222,20 @@ const make = Effect.gen(function* () {
       return yield* readRunsWith([requested.id, movedTo]);
     });
     const runs = yield* readRuns;
+    const latest = latestUnheldRun(runs);
     const selectedRun =
       input.runId === undefined
-        ? (latestUnheldRun(runs) ?? undefined)
+        ? latest !== null && !isTerminalRunStatus(latest.status)
+          ? latest
+          : (runs.reduce<OrchestrationV2Run | null>(
+              (held, run) =>
+                run.status === "queued" &&
+                run.queueHeld === true &&
+                (held === null || run.ordinal > held.ordinal)
+                  ? run
+                  : held,
+              null,
+            ) ?? latest)
         : runs.find((candidate) => candidate.id === input.runId);
     if (input.runId !== undefined && selectedRun === undefined) {
       return yield* new ThreadManagementRunNotFoundError({
@@ -1231,7 +1243,7 @@ const make = Effect.gen(function* () {
         runId: input.runId,
       });
     }
-    if (selectedRun === undefined) {
+    if (selectedRun == null) {
       return { threadId: input.threadId, run: null, timedOut: false };
     }
     // Follow runs continued after a restart or usage limit until the work they were asked for ends.
@@ -1264,7 +1276,16 @@ const make = Effect.gen(function* () {
         run.status === "completed" &&
         run.outputSchema !== undefined &&
         run.output === undefined;
-      return { run, pending, settled: isTerminalRunStatus(run.status) && !pending && !owesOutput };
+      const held =
+        run.status === "queued" && run.queueHeld === true
+          ? (run.queueHoldReason ?? "held")
+          : undefined;
+      return {
+        run,
+        pending,
+        held,
+        settled: isTerminalRunStatus(run.status) && !pending && !owesOutput,
+      };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const delegatedWorkResult = Effect.gen(function* () {
@@ -1362,7 +1383,7 @@ const make = Effect.gen(function* () {
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const current = yield* outcome(runs);
-      if (!current.settled || !untilDelegatedWorkSettled) {
+      if (current.held !== undefined || !current.settled || !untilDelegatedWorkSettled) {
         return { ...current, resultRun: undefined };
       }
       // A named run removed before it started has no work; another run's reply is not its answer.
@@ -1375,14 +1396,15 @@ const make = Effect.gen(function* () {
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
       threadId: input.threadId,
       run: current.run,
-      timedOut: !current.settled,
+      timedOut: !current.settled && current.held === undefined,
+      ...(current.held === undefined ? {} : { held: current.held }),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     const refresh = readRuns.pipe(Effect.flatMap(evaluate));
     const refreshFailure = (current: Effect.Success<ReturnType<typeof evaluate>>) =>
       current.settled && current.run.status === "failed" ? refresh : Effect.succeed(current);
     const initial = yield* evaluate(runs).pipe(Effect.flatMap(refreshFailure));
-    if (initial.settled) return settledResult(initial);
+    if (initial.settled || initial.held !== undefined) return settledResult(initial);
 
     const changes = Stream.mergeAll(
       (
@@ -1429,7 +1451,7 @@ const make = Effect.gen(function* () {
             : Stream.make(current),
         { concurrency: "unbounded" },
       ),
-      Stream.filter((current) => current.settled),
+      Stream.filter((current) => current.settled || current.held !== undefined),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
     );

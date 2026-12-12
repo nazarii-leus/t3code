@@ -4334,6 +4334,9 @@ const make = Effect.gen(function* () {
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: result.run.status,
         delivery: result.delivery,
+        ...(result.run.status === "queued" && result.run.queueHeld === true
+          ? { held: { reason: result.run.queueHoldReason ?? "held" } }
+          : {}),
         ...((yield* receiverWaitsForUser(target.thread.id)) ? { receiverWaitsForUser: true } : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
@@ -4360,6 +4363,7 @@ const make = Effect.gen(function* () {
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
       const ownedTask =
         result.timedOut &&
+        result.held === undefined &&
         status !== "waiting" &&
         parent !== undefined &&
         taskId !== undefined &&
@@ -4369,7 +4373,9 @@ const make = Effect.gen(function* () {
             task.origin === "app_owned" &&
             task.threadId === parent.thread.id &&
             task.childThreadId === input.threadId &&
-            task.completionDelivery?.state !== "disposed" &&
+            (task.completionDelivery == null ||
+              task.completionDelivery.state === "pending" ||
+              task.completionDelivery.state === "claimed") &&
             (result.run?.delegatedTaskId !== undefined || task.result === null),
         );
       // A child waiting on a question or approval needs an answer, not a wake.
@@ -4388,6 +4394,7 @@ const make = Effect.gen(function* () {
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
+        ...(result.held === undefined ? {} : { held: { reason: result.held } }),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}
