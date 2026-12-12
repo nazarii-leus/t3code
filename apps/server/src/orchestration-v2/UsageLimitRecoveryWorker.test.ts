@@ -94,6 +94,62 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   return candidate;
 };
 
+it.effect("backs off a failing recovery step without delaying other threads", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const bad = failedThread(HOUR_MS, 0);
+    const good = { ...bad, id: ThreadId.make("thread:healthy") };
+    const attempts: Array<[ThreadId, number]> = [];
+    let armed = false;
+    const layer = UsageLimitRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Scheduler.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getLimitRecoveryCandidates: () =>
+              Effect.sync(() => (armed ? [bad] : [bad, good]) as never),
+            getLimitRecoveryWakeAt: () => Effect.succeed(null),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            autoArmLimitRecovery: ({ threadId }) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((time) => {
+                  attempts.push([threadId, time - nowMs]);
+                  if (threadId === good.id) {
+                    armed = true;
+                    return Effect.void;
+                  }
+                  return Effect.fail(new Error("cannot arm recovery") as never);
+                }),
+              ),
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+            runContinuationPending: () => Effect.succeed(false),
+          }),
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed({ autoResumeLimitedThreads: true } as never),
+            streamChanges: Stream.never,
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      yield* TestClock.adjust("25 seconds");
+      assert.deepEqual(attempts, [
+        [bad.id, 0],
+        [good.id, 0],
+      ]);
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(attempts, [
+        [bad.id, 0],
+        [good.id, 0],
+        [bad.id, 30_000],
+      ]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {
     const thread = failedThread(5 * 24 * HOUR_MS, 4 * 24 * HOUR_MS);

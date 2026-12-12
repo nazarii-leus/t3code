@@ -1260,7 +1260,8 @@ const make = Effect.gen(function* () {
       targetRunId = current.id;
       const run = latestRestartContinuation(runs, current, { includeUsageLimit: true });
       const pending =
-        isTerminalRunStatus(run.status) && (yield* orchestrator.runContinuationPending(run));
+        isTerminalRunStatus(run.status) &&
+        (yield* orchestrator.runContinuationPending(run).pipe(Effect.mapError(loadError)));
       const owesOutput =
         input.untilOutput === true &&
         run.status === "completed" &&
@@ -1356,7 +1357,7 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(loadError))
           : (yield* Effect.forEach(
               records.runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
-              orchestrator.runContinuationPending,
+              (run) => orchestrator.runContinuationPending(run).pipe(Effect.mapError(loadError)),
             )).includes(true);
       return pending ? undefined : resultRun;
     });

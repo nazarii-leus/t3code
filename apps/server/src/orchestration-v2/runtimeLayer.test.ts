@@ -7420,21 +7420,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect("persists rejected command receipts across retries", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const command = {
-        type: "thread.archive" as const,
-        commandId: CommandId.make("runtime-layer-rejected-command"),
-        threadId: ThreadId.make("runtime-layer-missing-thread"),
-      };
+  it.effect.each(["thread.archive", "thread.unarchive"] as const)(
+    "applies the rejection receipt policy to %s retries",
+    (type) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const command = {
+          type,
+          commandId: CommandId.make(`runtime-layer-rejected-command:${type}`),
+          threadId: ThreadId.make("runtime-layer-missing-thread"),
+        };
 
-      const first = yield* orchestrator.dispatch(command).pipe(Effect.flip);
-      const retry = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+        const first = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+        const retry = yield* orchestrator.dispatch(command).pipe(Effect.flip);
 
-      assert.equal(first._tag, "OrchestratorProjectionError");
-      assert.equal(retry._tag, "OrchestratorCommandPreviouslyRejectedError");
-    }),
+        assert.equal(first._tag, "OrchestratorProjectionError");
+        assert.equal(
+          retry._tag,
+          type === "thread.archive"
+            ? "OrchestratorProjectionError"
+            : "OrchestratorCommandPreviouslyRejectedError",
+        );
+      }),
   );
 
   it.effect(
@@ -9040,7 +9047,161 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.include(yield* Fiber.join(archive), "unfinished work");
         assert.isNull(yield* fixture.archivedAt(root));
         assert.lengthOf((yield* fixture.projection(leaf)).runs, 1);
+        yield* fixture.completeRun(leaf);
+        yield* fixture.archive(root);
+        assert.isNotNull(yield* fixture.archivedAt(root));
       }),
+  );
+
+  it.effect("accepts the same child result after its archived recipient reopens", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("archive-result-recipient");
+      const recipient = fixture.id("recipient");
+      const child = fixture.id("child");
+      yield* fixture.create(recipient);
+      yield* fixture.create(child);
+      yield* fixture.archive(recipient);
+      const card = {
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:child-result:${child}:run`),
+        threadId: recipient,
+        messageId: MessageId.make(`message:child-result:${child}:run`),
+        text: "Result from the child.",
+        notification: {
+          source: { kind: "subagent", childThreadId: child },
+          outcome: "completed",
+          summary: "Child result",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      } as const;
+      const refused = yield* fixture.orchestrator.dispatch(card).pipe(Effect.flip);
+      assert.include(
+        String("cause" in refused ? refused.cause : refused.message),
+        "The result's recipient is archived.",
+      );
+      yield* fixture.orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make(`${recipient}:unarchive`),
+        threadId: recipient,
+      });
+      yield* fixture.orchestrator.dispatch(card);
+      assert.isTrue((yield* fixture.orchestrator.dispatch(card)).replayed);
+      assert.lengthOf((yield* fixture.projection(recipient)).messages, 1);
+    }),
+  );
+
+  it.effect("reports a failed continuation read when waiting for a terminal run", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("continuation-read-fails");
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const threadId = fixture.id("thread");
+      yield* fixture.create(threadId);
+      yield* fixture.send(threadId, "first");
+      yield* fixture.completeRun(threadId);
+      const run = (yield* fixture.projection(threadId)).runs[0]!;
+      const failedId = `effect:restart-continuation:${run.id}`;
+      const get = outbox.get;
+      const spy = vi
+        .spyOn(outbox, "get")
+        .mockImplementation((id) =>
+          id === failedId
+            ? Effect.fail(new EffectOutbox.EffectOutboxError({ operation: "get", effectId: id }))
+            : get(id),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+      const result = yield* threads
+        .waitForThread({
+          projectId: (yield* fixture.projection(threadId)).thread.projectId,
+          threadId,
+          runId: run.id,
+          timeoutMs: 1_000,
+        })
+        .pipe(Effect.result, Effect.forkChild);
+      yield* TestClock.adjust("2 seconds");
+      const outcome = yield* Fiber.join(result);
+      assert.equal(outcome._tag, "Failure");
+      if (outcome._tag === "Failure") {
+        assert.equal(outcome.failure._tag, "ThreadManagementProjectionLoadError");
+      }
+    }),
+  );
+
+  it.effect("still starts queued work when the terminal switch wait cannot be read", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("failed-terminal-switch-read");
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = fixture.id("thread");
+      yield* fixture.create(threadId);
+      yield* fixture.send(threadId, "first");
+      yield* fixture.send(threadId, "next", { type: "queue_after_active" });
+      const { runs } = yield* fixture.projection(threadId);
+      const [run, queued] = runs;
+      if (run === undefined || queued === undefined) return assert.fail("Expected two runs");
+      const attempted = yield* Queue.unbounded<void>();
+      const switchId = EffectOutbox.usageLimitSwitchEffectId(run.id);
+      const get = outbox.get;
+      let failures = 0;
+      const fail = Effect.suspend(() => {
+        if (failures++ >= 3) return get(switchId);
+        return Queue.offer(attempted, undefined).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new EffectOutbox.EffectOutboxError({
+                operation: "get",
+                effectId: switchId,
+              }),
+            ),
+          ),
+        );
+      });
+      const getSpy = vi
+        .spyOn(outbox, "get")
+        .mockImplementation((id) => (id === switchId ? fail : get(id)));
+      // Both the old wait path and the explicit status read encounter the same outbox failure.
+      const awaitSettled = outbox.awaitSettled;
+      const waitSpy = vi
+        .spyOn(outbox, "awaitSettled")
+        .mockImplementation((id) =>
+          id === switchId ? fail.pipe(Effect.asVoid) : awaitSettled(id),
+        );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          waitSpy.mockRestore();
+          getSpy.mockRestore();
+        }),
+      );
+      const now = yield* DateTime.now;
+      yield* fixture.write([
+        {
+          id: EventId.make(`${run.id}:failed`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+        },
+      ]);
+      const sink = yield* EventSink.EventSinkV2;
+      const started = sink.stream({ threadId }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === queued.id &&
+            event.payload.status !== "queued",
+        ),
+        Stream.runHead,
+      );
+      const waiting = yield* started.pipe(Effect.forkChild);
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        yield* Queue.take(attempted);
+        if (attempt < 2) yield* TestClock.adjust("5 seconds");
+      }
+      assert.isTrue(Option.isSome(yield* Fiber.join(waiting)));
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("checks working child sessions beneath an archived intermediate", () =>

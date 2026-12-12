@@ -26,6 +26,8 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
+const RECOVERY_RETRY_DELAY_MS = 30_000;
+
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
 export function limitRecoveryCommand(
@@ -342,6 +344,7 @@ const makeSweep = Effect.gen(function* () {
   const instances = yield* Effect.serviceOption(ProviderInstanceRegistry.ProviderInstanceRegistry);
   const services = { projections, threads, settings, registry, instances };
   const due = DueHint.make();
+  let failedSteps = new Map<ThreadId, { runId: RunId | null; retryAt: number }>();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
@@ -363,17 +366,27 @@ const makeSweep = Effect.gen(function* () {
       switchAccounts: preferences.switchAccountsAtUsageLimits,
     });
     let acted = false;
+    let retryAt = Infinity;
+    const nextFailedSteps = new Map<ThreadId, { runId: RunId | null; retryAt: number }>();
     for (const thread of candidates) {
-      if (
-        thread.latestRunId !== null &&
-        (yield* orchestrator.runContinuationPending({ id: thread.latestRunId, status: "failed" }))
-      ) {
-        // Recheck on the next tick if the switch is declined without a run event.
-        acted = true;
+      const delayed = failedSteps.get(thread.id);
+      if (delayed?.runId === thread.latestRunId && delayed.retryAt > nowMs) {
+        nextFailedSteps.set(thread.id, delayed);
+        retryAt = Math.min(retryAt, delayed.retryAt);
         continue;
       }
       acted =
         (yield* Effect.gen(function* () {
+          if (
+            thread.latestRunId !== null &&
+            (yield* orchestrator.runContinuationPending(
+              { id: thread.latestRunId, status: "failed", threadId: thread.id },
+              { outboxOnly: true },
+            ))
+          ) {
+            // Recheck on the next tick if the switch is declined without a run event.
+            return true;
+          }
           // Fresh failures are decided by the outbox. Reconcile older failures and recheck
           // armed resets when provider usage changes.
           if ((yield* trySwitch(thread, preferences, nowMs, services)).switched) return true;
@@ -387,18 +400,22 @@ const makeSweep = Effect.gen(function* () {
           yield* applyRecoveryCommand(command, services);
           return true;
         }).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
+          Effect.catchCause((cause) => {
+            const nextRetryAt = nowMs + RECOVERY_RETRY_DELAY_MS;
+            nextFailedSteps.set(thread.id, { runId: thread.latestRunId, retryAt: nextRetryAt });
+            retryAt = Math.min(retryAt, nextRetryAt);
+            return Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
               threadId: thread.id,
+              runId: thread.latestRunId,
               cause,
-            }).pipe(Effect.as(true)),
-          ),
+            }).pipe(Effect.as(false));
+          }),
         )) || acted;
     }
-    // A sweep that acted, or failed to, re-checks on the next tick.
+    failedSteps = nextFailedSteps;
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
-    yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
+    yield* due.record(readVersion, Math.min(wakeAt ?? Infinity, retryAt), nowMs);
   });
 });
 

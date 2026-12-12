@@ -261,7 +261,11 @@ const makeLayer = (
 // A delegated child that fails on a usage limit is armed to continue at the reset.
 // Once its parent cancels the task, nothing is waiting for that continuation.
 it.effect.each([
-  { cancel: "after its limit", cancelStatus: "cancel_requested", resumed: false },
+  {
+    cancel: "after failure, checking the reported reset time",
+    cancelStatus: "cancel_requested",
+    resumed: false,
+  },
   { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
   { cancel: "never", cancelStatus: null, resumed: true },
   { cancel: "when it can switch", cancelStatus: null, resumed: true },
@@ -611,16 +615,17 @@ it.effect.each([
         }
         yield* worker.drain();
 
-        if (cancel === "after its limit") {
+        if (cancel === "after failure, checking the reported reset time") {
           const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
           assert.deepEqual(
             tasks.map((row) => [row.id, row.result]),
             [[task.id, null]],
           );
         }
-        if (cancel === "after its limit") cancelled = yield* cancelTask;
+        if (cancel === "after failure, checking the reported reset time")
+          cancelled = yield* cancelTask;
         assert.equal(cancelled, cancelStatus);
-        if (cancel === "after its limit") {
+        if (cancel === "after failure, checking the reported reset time") {
           const stopped = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
           assert.include(stopped.result ?? "", "stopped at a usage limit");
           assert.include(
