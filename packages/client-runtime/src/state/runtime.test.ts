@@ -2254,6 +2254,9 @@ describe("environment query lifecycle", () => {
         let entries = [entry];
         const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, {
           rpcSession: {
+            initialConfig: Effect.succeed({
+              environment: { capabilities: { threadFamilyPresence: true } },
+            }),
             client: {
               [ORCHESTRATION_V2_WS_METHODS.getThreadChildren]: () =>
                 Effect.sync(() => {
@@ -2345,19 +2348,26 @@ describe("environment query lifecycle", () => {
   );
 
   it.effect(
-    "falls back to loaded shells only when the server does not implement the children read",
+    "reports unsupported children reads without probing the server and preserves supported failures",
     () =>
       Effect.gen(function* () {
         const unknownTag = `Unknown request tag: ${ORCHESTRATION_V2_WS_METHODS.getThreadChildren}`;
         const readFailure = new OrchestrationV2GetShellSnapshotError({ message: unknownTag });
-        let unsupported = true;
-        const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, {
-          rpcSession: {
+        const getChildren = vi.fn((supported: boolean) =>
+          supported ? Effect.fail(readFailure) : Effect.die(unknownTag),
+        );
+        const session = (threadFamilyPresence: boolean) =>
+          ({
+            initialConfig: Effect.succeed({
+              environment: { capabilities: { threadFamilyPresence } },
+            }),
             client: {
               [ORCHESTRATION_V2_WS_METHODS.getThreadChildren]: () =>
-                unsupported ? Effect.die(unknownTag) : Effect.fail(readFailure),
+                getChildren(threadFamilyPresence),
             },
-          } as unknown as RpcSession.RpcSession,
+          }) as unknown as RpcSession.RpcSession;
+        const { runtime, supervisorSession } = yield* makeEnvironmentQueryHarness(Effect.void, {
+          rpcSession: session(false),
         });
         const query = createOrchestrationEnvironmentAtoms(runtime).threadChildren(
           threadChildrenReadTarget({
@@ -2366,11 +2376,13 @@ describe("environment query lifecycle", () => {
           }),
         );
         const registry = yield* mountEnvironmentQuery(query);
-        expect(yield* readEnvironmentQuery(registry, query)).toEqual([]);
+        expect(yield* readEnvironmentQuery(registry, query)).toBe("unsupported");
+        expect(getChildren).not.toHaveBeenCalled();
 
-        unsupported = false;
+        yield* SubscriptionRef.set(supervisorSession, Option.some(session(true)));
         registry.refresh(query);
         expect(yield* Effect.flip(readEnvironmentQuery(registry, query))).toBe(readFailure);
+        expect(getChildren).toHaveBeenCalledExactlyOnceWith(true);
       }),
   );
 

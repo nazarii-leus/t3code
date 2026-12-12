@@ -9370,10 +9370,10 @@
   "d1b05dce314d9c1e": "Thread „dieser Thread“ loslösen?",
   "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
   "6695b76e97426e7a": "Dadurch wird der Thread aus deinem Bereich „Angeheftet“ entfernt.",
-  "432e0a6abc880184": [
-    "T3 Code konnte nicht prüfen, was auf ",
+  "27464c7301fd2f77": [
+    "T3 Code konnte die vollständigen Auswirkungen auf ",
     ["environment"],
-    " sonst noch gelöscht wird."
+    " nicht prüfen. Beim Löschen können auch Verläufe von Subagenten und Nebenchats gelöscht und laufende oder ausstehende Arbeiten gestoppt werden."
   ],
   "7afed12dc03908c8": [
     [
@@ -11464,6 +11464,7 @@
   ],
   "92347683e33e9f02": "An diesen Rechner weiterleiten, für jede App hier",
   "3c7763243445b28d": "Server stoppen",
+  "3ad1526acdf69c9c": "Dieser Host unterstützt die vollständige Liste untergeordneter Einträge nicht.",
   "ab3eb29c2afd79f9": "Eingabe erforderlich",
   "512c0fd8ae5f4b68": "Archiviert",
   "b27e930ba50ceb72": "Archivierte anzeigen",

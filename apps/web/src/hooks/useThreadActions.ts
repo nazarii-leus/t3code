@@ -1215,13 +1215,14 @@ export function useThreadActions() {
       threadIds.set(environmentId, ids);
     }
     const total = { subagents: 0, sideChats: 0, working: 0, childSessions: 0, forks: 0 };
+    const previewDeadline = AbortSignal.timeout(500);
     const unchecked = await Promise.all(
       [...threadIds].map(async ([environmentId, ids]) => {
         if (readEnvironmentPreviewsThreadDeletion(environmentId)) {
-          const preview = await loadThreadDeletionPreview({
-            environmentId,
-            input: { threadIds: [...ids] },
-          });
+          const preview = await loadThreadDeletionPreview(
+            { environmentId, input: { threadIds: [...ids] } },
+            { signal: previewDeadline },
+          );
           if (preview._tag === "Success") {
             for (const key of Object.keys(total) as Array<keyof typeof total>) {
               total[key] += preview.value[key];
@@ -1236,7 +1237,9 @@ export function useThreadActions() {
           return parent !== null && ids.has(parent as ThreadId);
         }).length;
         return [
-          m(msg`T3 Code could not check what else this deletes on ${{ environment }}.`),
+          m(
+            msg`T3 Code could not check the full impact on ${{ environment }}. This deletion may also clear subagent histories and side chats, and stop unfinished work.`,
+          ),
           ...(count === 0
             ? []
             : [

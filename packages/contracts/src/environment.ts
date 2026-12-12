@@ -160,7 +160,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadArchiveGuard: Schema.optionalKey(Schema.Boolean),
   /** Answers `orchestration.getThreadDeletionPreview`. */
   threadDeletionPreview: Schema.optionalKey(Schema.Boolean),
-  /** Answers `orchestration.getThreadFamilyPresence`. */
+  /** Answers `orchestration.getThreadFamilyPresence` and `orchestration.getThreadChildren`. */
   threadFamilyPresence: Schema.optionalKey(Schema.Boolean),
   /** Absent on older servers and on Windows hosts, which cannot stop a discovered server. */
   localServerStop: Schema.optionalKey(Schema.Boolean),

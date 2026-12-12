@@ -9275,7 +9275,11 @@
   "d1b05dce314d9c1e": "¿Desfijar el hilo \"este hilo\"?",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
   "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",
-  "432e0a6abc880184": ["T3 Code no pudo comprobar qué más se eliminará en ", ["environment"], "."],
+  "27464c7301fd2f77": [
+    "T3 Code no pudo comprobar el alcance total de la eliminación en ",
+    ["environment"],
+    ". Esta acción también puede borrar historiales de subagentes y chats secundarios, y detener el trabajo pendiente."
+  ],
   "7afed12dc03908c8": [
     [
       "count",
@@ -11314,6 +11318,7 @@
   ],
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
   "3c7763243445b28d": "Detener servidor",
+  "3ad1526acdf69c9c": "Este servidor no admite la lista completa de sesiones y agentes relacionados.",
   "ab3eb29c2afd79f9": "Necesita respuesta",
   "512c0fd8ae5f4b68": "Archivado",
   "b27e930ba50ceb72": "Mostrar archivados",

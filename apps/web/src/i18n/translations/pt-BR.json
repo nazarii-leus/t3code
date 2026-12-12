@@ -9304,10 +9304,10 @@
   "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
   "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
-  "432e0a6abc880184": [
-    "O T3 Code não conseguiu verificar o que mais será excluído em ",
+  "27464c7301fd2f77": [
+    "O T3 Code não conseguiu verificar todos os efeitos da exclusão em ",
     ["environment"],
-    "."
+    ". A exclusão também pode apagar o histórico de subagentes e conversas paralelas, além de interromper trabalhos ainda não concluídos."
   ],
   "7afed12dc03908c8": [
     [
@@ -11354,6 +11354,7 @@
   ],
   "92347683e33e9f02": "Encaminhar para esta máquina, para qualquer app aqui",
   "3c7763243445b28d": "Parar servidor",
+  "3ad1526acdf69c9c": "Este servidor não oferece a lista completa de sessões e agentes relacionados.",
   "ab3eb29c2afd79f9": "Precisa de resposta",
   "512c0fd8ae5f4b68": "Arquivado",
   "b27e930ba50ceb72": "Mostrar arquivados",

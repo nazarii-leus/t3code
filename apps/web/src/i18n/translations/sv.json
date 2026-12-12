@@ -9220,10 +9220,10 @@
   "d1b05dce314d9c1e": "Lossa tråden ”den här tråden”?",
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
   "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
-  "432e0a6abc880184": [
-    "T3 Code kunde inte kontrollera vad mer som tas bort i ",
+  "27464c7301fd2f77": [
+    "T3 Code kunde inte kontrollera alla följder av raderingen på ",
     ["environment"],
-    "."
+    ". Raderingen kan även ta bort underagenters historik och sidokonversationer och avbryta oavslutat arbete."
   ],
   "7afed12dc03908c8": [
     [
@@ -11279,6 +11279,7 @@
   ],
   "92347683e33e9f02": "Vidarebefordra till den här datorn, för alla appar här",
   "3c7763243445b28d": "Stoppa server",
+  "3ad1526acdf69c9c": "Den här värden stöder inte hela listan över relaterade sessioner och agenter.",
   "ab3eb29c2afd79f9": "Behöver svar",
   "512c0fd8ae5f4b68": "Arkiverat",
   "b27e930ba50ceb72": "Visa arkiverade",

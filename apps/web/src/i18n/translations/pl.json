@@ -10211,10 +10211,10 @@
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
   "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
-  "432e0a6abc880184": [
-    "T3 Code nie mógł sprawdzić, co jeszcze zostanie usunięte w środowisku ",
+  "27464c7301fd2f77": [
+    "T3 Code nie mógł sprawdzić wszystkich skutków usunięcia na hoście ",
     ["environment"],
-    "."
+    ". Usunięcie może też wyczyścić historie podagentów i czaty poboczne oraz zatrzymać niedokończoną pracę."
   ],
   "7afed12dc03908c8": [
     [
@@ -12334,6 +12334,7 @@
   ],
   "92347683e33e9f02": "Przekieruj na ten komputer, dla dowolnej aplikacji tutaj",
   "3c7763243445b28d": "Zatrzymaj serwer",
+  "3ad1526acdf69c9c": "Ten host nie obsługuje pełnej listy powiązanych sesji i agentów.",
   "ab3eb29c2afd79f9": "Wymaga odpowiedzi",
   "512c0fd8ae5f4b68": "Zarchiwizowane",
   "b27e930ba50ceb72": "Pokaż zarchiwizowane",

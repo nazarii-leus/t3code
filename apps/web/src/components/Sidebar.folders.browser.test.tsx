@@ -1677,10 +1677,10 @@ describe("sidebar folders", () => {
         "1 fork stays, as a thread of its own.",
       ].join("\n"),
     );
-    expect(preview).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: { threadIds: ["thread-1"] },
-    });
+    expect(preview).toHaveBeenCalledWith(
+      { environmentId: ENV, input: { threadIds: ["thread-1"] } },
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   it("counts the child sessions it knows in the delete dialog of a server without the preview", async () => {
@@ -1697,7 +1697,7 @@ describe("sidebar folders", () => {
       [
         'Delete thread "Parent"?',
         "This permanently clears conversation history for this thread.",
-        "T3 Code could not check what else this deletes on local.",
+        "T3 Code could not check the full impact on local. This deletion may also clear subagent histories and side chats, and stop unfinished work.",
         "This device found 1 child session that will stay on local.",
       ].join("\n"),
     );
@@ -1718,7 +1718,7 @@ describe("sidebar folders", () => {
       [
         'Delete thread "Parent"?',
         "This permanently clears conversation history for this thread.",
-        "T3 Code could not check what else this deletes on local.",
+        "T3 Code could not check the full impact on local. This deletion may also clear subagent histories and side chats, and stop unfinished work.",
         "This device found 1 child session that will stay on local.",
       ].join("\n"),
     );

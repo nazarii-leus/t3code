@@ -826,7 +826,7 @@ it("a delegated thread names its source by the environment's current name in bot
 });
 
 it.each([true, false])(
-  "chooses the family launcher read for presence capability %s",
+  "uses the family launcher only on hosts with presence capability %s",
   async (threadFamilyPresence) => {
     const thread = threadWithHistory(`thread-family-presence-${threadFamilyPresence}`, 1);
     using _environment = installFakeEnvironment([thread], { threadFamilyPresence });
@@ -867,24 +867,28 @@ it.each([true, false])(
     await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
     act(() => useRightPanelStore.getState().show(scopeThreadRef(ENVIRONMENT_ID, thread.id)));
 
-    await expect.element(page.getByRole("button", { name: /^Subagents/ })).toBeVisible();
+    const launcher = page.getByRole("button", { name: /^Subagents/ });
     if (threadFamilyPresence) {
+      await expect.element(launcher).toBeVisible();
       expect(readPresence).toHaveBeenCalledWith({ threadId: thread.id });
       expect(readChildren).not.toHaveBeenCalled();
+      await launcher.click();
+      await expect.element(page.getByRole("button", { name: "Show archived" })).toBeVisible();
     } else {
+      await expect.element(page.getByRole("heading", { name: "Open a surface" })).toBeVisible();
+      await expect.element(launcher).not.toBeInTheDocument();
       expect(readPresence).not.toHaveBeenCalled();
-      expect(readChildren).toHaveBeenCalledWith(
-        expect.objectContaining({ threadId: thread.id, includeArchived: true }),
-      );
+      expect(readChildren).not.toHaveBeenCalled();
     }
-    await page.getByRole("button", { name: /^Subagents/ }).click();
-    await expect.element(page.getByRole("button", { name: "Show archived" })).toBeVisible();
   },
 );
 
-it("keeps the family launcher on a failed children read and retries that read", async () => {
+it("keeps the web family launcher on a failed presence read and retries a failed panel read", async () => {
   const thread = threadWithHistory("thread-archived-family", 1);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installFakeEnvironment([thread], { threadFamilyPresence: true });
+  using _presence = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadFamilyPresence, () =>
+    Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "Failed to read presence" })),
+  );
   let fail = true;
   const readChildren = vi.fn((input: { readonly includeArchived: boolean }) => {
     if (fail || !input.includeArchived) {

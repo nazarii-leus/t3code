@@ -9334,10 +9334,10 @@
   "d1b05dce314d9c1e": "Désépingler le fil « ce fil » ?",
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
   "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
-  "432e0a6abc880184": [
-    "T3 Code n’a pas pu vérifier les autres éléments qui seront supprimés sur ",
+  "27464c7301fd2f77": [
+    "T3 Code n’a pas pu vérifier toutes les conséquences de la suppression sur ",
     ["environment"],
-    "."
+    ". Cette suppression peut aussi effacer l’historique des sous-agents et les discussions secondaires, et arrêter les travaux inachevés."
   ],
   "7afed12dc03908c8": [
     [
@@ -11402,6 +11402,7 @@
   ],
   "92347683e33e9f02": "Rediriger vers cette machine, pour toute app ici",
   "3c7763243445b28d": "Arrêter le serveur",
+  "3ad1526acdf69c9c": "Cet hôte ne prend pas en charge la liste complète des sessions et agents associés.",
   "ab3eb29c2afd79f9": "Réponse requise",
   "512c0fd8ae5f4b68": "Archivé",
   "b27e930ba50ceb72": "Afficher les archivés",

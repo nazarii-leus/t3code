@@ -32,7 +32,7 @@ import {
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
   BotIcon,
@@ -855,13 +855,18 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const currentShell = useQuietThreadShell(threadRef);
   const familyShells = useFamilyDescendantShells(threadRef);
   const [showArchived, setShowArchived] = useState(false);
-  const children = useEnvironmentQuery(threadChildrenRead(threadRef));
-  const childrenFailed = children.error !== null && !children.isPending;
-  const familyFailed = childrenFailed || familyReadState === "failed";
-  const loadingChildren = children.isPending && children.data === null;
-  const retryFamily = childrenFailed
-    ? children.refresh
-    : () => threadFamilies.refresh(appAtomRegistry, environmentId, threadId);
+  const childrenRead = useEnvironmentQuery(threadChildrenRead(threadRef));
+  const children = childrenRead.data === "unsupported" ? null : childrenRead.data;
+  const childrenUnsupported = childrenRead.data === "unsupported";
+  const childrenFailed = childrenRead.error !== null && !childrenRead.isPending;
+  const shellFamilyFailed = familyReadState === "failed";
+  const familyFailed = childrenFailed || shellFamilyFailed;
+  const loadingChildren = childrenRead.isPending && childrenRead.data === null;
+  const retryFamily = () => {
+    if (childrenFailed) childrenRead.refresh();
+    if (shellFamilyFailed) threadFamilies.refresh(appAtomRegistry, environmentId, threadId);
+  };
+  const unsupportedMessage = m(msg("This host does not support the full family list."));
   const providersByEnvironment = useEnvironmentProviders();
   const hiddenKeys = useHiddenThreadKeys();
   const allProjects = useProjects();
@@ -882,7 +887,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     currentThreadId: threadId,
     projection,
     shells: familyShells,
-    children: children.data ?? undefined,
+    children: children ?? undefined,
     includeArchived: showArchived,
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
@@ -915,7 +920,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   };
 
   // Offered only when the family read lists an archived child, which an older server never does.
-  const hasArchived = children.data?.some((entry) => entry.archived === true) === true;
+  const hasArchived = children?.some((entry) => entry.archived === true) === true;
   const archivedToggle = hasArchived ? (
     <Toggle
       size="segmented"
@@ -947,7 +952,13 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           <>
             <BotIcon aria-hidden className="size-6 text-muted-foreground/60" />
             <p className="text-sm font-medium">
-              {familyFailed ? <T>Could not load family entries.</T> : <T>No entries shown</T>}
+              {familyFailed ? (
+                <T>Could not load family entries.</T>
+              ) : childrenUnsupported ? (
+                unsupportedMessage
+              ) : (
+                <T>No entries shown</T>
+              )}
             </p>
             {familyFailed ? (
               <Button size="xs" variant="outline" onClick={retryFamily}>
@@ -992,11 +1003,13 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                   <SubagentRowItem key={row.key} row={row} />
                 ))}
               </ul>
-              {familyFailed || loadingChildren ? (
+              {familyFailed || loadingChildren || childrenUnsupported ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span>
                     {familyFailed ? (
                       <T>Some family entries could not be loaded.</T>
+                    ) : childrenUnsupported ? (
+                      unsupportedMessage
                     ) : (
                       <T>Loading…</T>
                     )}
