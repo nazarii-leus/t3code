@@ -6,6 +6,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import { agentCommandRefusal } from "../../../orchestration-v2/AgentMessagePolicy.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
 import { dispatchFailure, newCommandId, readThread, unavailable } from "../../threadAccess.ts";
@@ -80,6 +81,13 @@ export const layer = McpToolAccess.toLayer(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
+            const refusal = agentCommandRefusal(input.message);
+            if (refusal !== undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: refusal,
+              });
+            }
             const { caller, projection } = yield* readThread(
               input.threadId,
               ["messages"],
@@ -126,6 +134,9 @@ export const layer = McpToolAccess.toLayer(
               messageId,
               runId: result.run.id,
               status: result.run.status,
+              ...(result.run.queueHoldReason === undefined || result.run.queueHeld !== true
+                ? {}
+                : { holdReason: result.run.queueHoldReason }),
             };
           }),
       ),

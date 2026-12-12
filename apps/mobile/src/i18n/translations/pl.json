@@ -4012,6 +4012,7 @@
   "6d49600afc9dede2": "Brak wiadomości czekających w tej kolejce.",
   "509a461bc24d0107": "Załączniki",
   "7ac271fd763812bc": "Wiadomość w kolejce",
+  "a506df3b710a0a94": "Wstrzymano z powodu limitu pętli agentów",
   "202218c66cf95127": "Wysłane przez T3 Code",
   "79dc8f0e03d92a29": "Edytowanie",
   "a4a5a4c55a65e00d": ["Działania dla wiadomości w kolejce ", ["number"]],

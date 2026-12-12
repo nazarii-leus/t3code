@@ -3844,6 +3844,7 @@
   "6d49600afc9dede2": "Keine wartenden Nachrichten in dieser Warteschlange.",
   "509a461bc24d0107": "Anhänge",
   "7ac271fd763812bc": "Eingereihte Nachricht",
+  "a506df3b710a0a94": "Wegen des Agenten-Schleifenlimits zurückgehalten",
   "202218c66cf95127": "Von T3 Code gesendet",
   "79dc8f0e03d92a29": "Wird bearbeitet",
   "a4a5a4c55a65e00d": ["Aktionen für eingereihte Nachricht ", ["number"]],

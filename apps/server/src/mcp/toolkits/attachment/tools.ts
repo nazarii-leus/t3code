@@ -8,6 +8,7 @@ import {
   ThreadId,
   OrchestrationV2RunStatus,
   OrchestratorMcpFailure,
+  AGENT_LOOP_LIMIT_REASON,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -65,6 +66,7 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
     messageId: MessageId,
     runId: RunId,
     status: OrchestrationV2RunStatus,
+    holdReason: Schema.optional(Schema.Literal(AGENT_LOOP_LIMIT_REASON)),
   }),
 })
   .annotate(Tool.Destructive, true)

@@ -10739,6 +10739,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Mensaje en cola ", ["position"], " de ", ["total"], ", sin enviar"],
+  "a506df3b710a0a94": "En espera por el límite de bucles de agentes",
   "6c0182b471cc57c5": ["Iniciar un turno con este mensaje (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Omitir la compactación y enviar este mensaje (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Mover este comando al principio de la cola (", ["shortcut"], ")"],
@@ -18004,6 +18005,9 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Mixto",
+  "2834b7caf610247a": "Cuando una cadena de mensajes entre agentes alcanza esta longitud, el siguiente turno espera a que lo autorices.",
+  "6d19f06536c7079d": "Restablecer el límite de bucles de agentes",
+  "9e9244ca1fd9ee18": "Límite de bucles de agentes",
   "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
   "53d1365efb943e75": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en T3 Connect para usar enlaces de invitado.",

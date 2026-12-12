@@ -3863,6 +3863,7 @@
   "6d49600afc9dede2": "Nenhuma mensagem aguardando nesta fila.",
   "509a461bc24d0107": "Anexos",
   "7ac271fd763812bc": "Mensagem na fila",
+  "a506df3b710a0a94": "Em espera devido ao limite de ciclos entre agentes",
   "202218c66cf95127": "Enviado pelo T3 Code",
   "79dc8f0e03d92a29": "Editando",
   "a4a5a4c55a65e00d": ["Ações da mensagem da fila ", ["number"]],

@@ -212,6 +212,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
+                  {run.queueHoldReason !== undefined ? (
+                    <Text fontSize={11} color={theme.muted}>
+                      {m(msg("Held by the agent loop limit"))}
+                    </Text>
+                  ) : null}
                   {attribution === "t3code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                       {m(msg("Sent by T3 Code"))}

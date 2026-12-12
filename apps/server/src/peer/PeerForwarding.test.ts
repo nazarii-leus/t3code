@@ -343,6 +343,12 @@ const makeLaptop = Effect.gen(function* () {
                     : { runtimeMode: "full-access" },
                 ),
           ),
+        getThreadRecords: (_threadId, _fields, filter) =>
+          Effect.succeed({
+            runs: [{ id: filter?.runIds?.[0], userMessageId: "source-message" }],
+          } as never),
+        getMessagesById: (_threadId, messageIds) =>
+          Effect.succeed(new Map([[messageIds[0], { agentHop: 9 }]]) as never),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.succeed({
             thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
@@ -460,6 +466,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
       });
       expect(sent.isError).toBe(false);
       expect(sent.structuredContent).toMatchObject({ threadId: boxThread, delivery: "started" });
+      expect((yield* Ref.get(seen)).sends[0]?.agentHop).toBe(10);
       // The box records which thread here sent it.
       expect((yield* Ref.get(seen)).sends[0]?.linkedSender).toEqual({
         environmentId: laptop.environmentId,
@@ -643,6 +650,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
+      expect(launched?.initialMessage?.agentHop).toBe(10);
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
 

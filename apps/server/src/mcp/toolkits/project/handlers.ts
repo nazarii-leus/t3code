@@ -33,6 +33,7 @@ import * as ThreadImportService from "../../../orchestration-v2/ThreadImportServ
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import { agentCommandRefusal } from "../../../orchestration-v2/AgentMessagePolicy.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -253,6 +254,10 @@ const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
   (input, { runtimeMode, interactionMode, linkOrigin }) =>
     Effect.gen(function* () {
+      const refusal = agentCommandRefusal(input.message);
+      if (refusal !== undefined) {
+        return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: refusal });
+      }
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
@@ -688,6 +693,12 @@ const launchesThread = McpToolAccess.startsThreads(
               initialMessage: {
                 messageId,
                 ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+                ...(scope.client?.senderThread === undefined
+                  ? {}
+                  : { linkedSender: scope.client.senderThread }),
+                ...(scope.client?.senderAgentHop === undefined
+                  ? {}
+                  : { agentHop: scope.client.senderAgentHop }),
                 text: input.message ?? "",
                 attachments,
                 ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
@@ -745,6 +756,9 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(run?.queueHoldReason === undefined || run.queueHeld !== true
+          ? {}
+          : { holdReason: run.queueHoldReason }),
         placement: {
           // A child with no folder of its own is in its parent's.
           folder:

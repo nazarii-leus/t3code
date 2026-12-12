@@ -354,6 +354,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       onPressPreview={setPreviewFile}
                     />
                     <View className="min-w-0 flex-1 gap-0.5">
+                      {run.queueHoldReason !== undefined ? (
+                        <Text className="text-xs text-muted-foreground">{gt`Held by the agent loop limit`}</Text>
+                      ) : null}
                       {message ? (
                         <QueuedRunSender environmentId={target.environmentId} message={message} />
                       ) : null}

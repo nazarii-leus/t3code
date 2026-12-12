@@ -55,6 +55,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** The hop of a message forwarded for the linked sender's current run. */
+  readonly senderAgentHop?: number | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -79,6 +81,7 @@ export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
  * it. Read only from a linked client.
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
+export const SENDER_AGENT_HOP_HEADER = "t3-sender-agent-hop";
 
 /**
  * `T3-Link-Label: <URI-encoded name>`: a linked environment's current name. The

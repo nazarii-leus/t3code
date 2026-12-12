@@ -10575,6 +10575,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Queued message ", ["position"], " of ", ["total"], ", not sent"],
+  "a506df3b710a0a94": "Held by the agent loop limit",
   "6c0182b471cc57c5": ["Start a turn with this message (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Skip compaction and send this message (", ["shortcut"], ")"],
   "bba3fea528c14d4f": ["Move this command to the front of the queue (", ["shortcut"], ")"],
@@ -17803,6 +17804,9 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Mixed",
+  "2834b7caf610247a": "When a chain of agent messages reaches this length, the next turn waits for you to release it.",
+  "6d19f06536c7079d": "Reset agent loop limit to default",
+  "9e9244ca1fd9ee18": "Agent loop limit",
   "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
   "d5955ff43dc976f4": "Thread pop-out windows",
   "53d1365efb943e75": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",

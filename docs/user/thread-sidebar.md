@@ -85,7 +85,9 @@ Folders of your own can hold threads from any project, for example Team, Custome
 - **Create**: The **+** button at the top creates a new thread, a thread in one of your folders, a child session of the open thread, a folder, or a project; from a thread in a folder, a new thread starts in that folder. Shift+click starts a thread in the current project at once. **New thread in folder…** in the command palette lists every folder. `mod+alt+c` (on the focused row, else the open thread), the chat header's **⋯** menu and the command palette start a child session, and `mod+shift+n` starts a thread in the open thread's folder (in the folder's project) or, outside folders, in its project.
 - **Filters**: The counters under the search field (Needs you, Failed, Unread, Running; those at zero are hidden) filter the folders to those threads, with the rows above them. A row that stops matching stays until the filter ends, unless it is settled or snoozed meanwhile. `F8` and `Shift+F8` go to the next and previous thread that needs you, then to failed ones, then to unread ones.
 
-Folder order, icons, projects and contexts are saved with the environment, so agents see them too: they can file the threads they start, and manage folders with `t3_folder`. Two threads whose agents send each other 20 messages without a word from you stop and ask you first. Folder names match regardless of case, accents, hyphens and spaces, so "Customers/Bruggen" files into an existing "Customers/Brüggen".
+Folder order, icons, projects and contexts are saved with the environment, so agents see them too: they can file the threads they start, and manage folders with `t3_folder`. Folder names match regardless of case, accents, hyphens and spaces, so "Customers/Bruggen" files into an existing "Customers/Brüggen".
+
+When a chain of agent messages reaches **Settings → Labs → Agent loop limit** (20 by default), the receiving thread holds the message in its queue for you. You can review it and resume the queue, or send a message of your own to start a new chain.
 
 ## Settle, snooze, and archive
 

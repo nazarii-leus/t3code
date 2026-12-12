@@ -28,6 +28,7 @@ import {
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
+  AGENT_LOOP_LIMIT_REASON,
 } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as DocumentText from "../../../provider/DocumentText.ts";
@@ -210,6 +211,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    holdReason: Schema.optional(Schema.Literal(AGENT_LOOP_LIMIT_REASON)),
     /** Where it went and why its project: named, the folder's, or the caller's (origin). */
     placement: Schema.optional(
       Schema.Struct({

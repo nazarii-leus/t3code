@@ -10692,6 +10692,7 @@
     ]
   ],
   "6b837ae5c11a4055": ["Köat meddelande ", ["position"], " av ", ["total"], ", inte skickat"],
+  "a506df3b710a0a94": "Pausad på grund av gränsen för agentslingor",
   "6c0182b471cc57c5": ["Starta en omgång med det här meddelandet (", ["shortcut"], ")"],
   "26b4f468ec940d81": [
     "Hoppa över komprimering och skicka det här meddelandet (",
@@ -17912,6 +17913,9 @@
   "2f81d645a8eefaba": "Reset child session depth to default",
   "0ae5f091b6b444ad": "Child session depth",
   "bb45f1f3e73b1a88": "Blandat",
+  "2834b7caf610247a": "När en kedja av agentmeddelanden når den här längden väntar nästa tur tills du släpper fram den.",
+  "6d19f06536c7079d": "Återställ gränsen för agentslingor till standardvärdet",
+  "9e9244ca1fd9ee18": "Gräns för agentslingor",
   "3c308ae0ad70a2b1": "Högerklicka på en tråd för att öppna den i ett eget fönster.",
   "d5955ff43dc976f4": "Fristående trådfönster",
   "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",

@@ -1,3 +1,4 @@
+import { agentCommandRefusal, nextAgentHopForRun } from "../orchestration-v2/AgentMessagePolicy.ts";
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
@@ -183,6 +184,14 @@ const make = Effect.gen(function* () {
           "t3_thread_send cannot request a reply across linked environments. Omit reply to send the message.",
       });
     }
+    const deliversMessage = toolName === "t3_thread_send" || toolName === "t3_thread_launch";
+    const text = toolName === "t3_queue" && args.action === "edit" ? args.text : args.message;
+    if (deliversMessage || (toolName === "t3_queue" && args.action === "edit")) {
+      const refusal = agentCommandRefusal(typeof text === "string" ? text : undefined);
+      if (refusal !== undefined) {
+        return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: refusal });
+      }
+    }
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
@@ -203,12 +212,28 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    let agentHop: number | undefined;
+    if (deliversMessage && caller !== undefined) {
+      const runId = caller.activeRunId ?? caller.latestRunId;
+      if (runId !== null) {
+        const { runs } = yield* threads
+          .getThreadRecords(caller.id, ["runs"], { runIds: [runId] })
+          .pipe(Effect.mapError(unavailable));
+        const source = runs[0];
+        if (source !== undefined) {
+          agentHop = yield* nextAgentHopForRun(threads.getMessagesById, caller.id, source).pipe(
+            Effect.mapError(unavailable),
+          );
+        }
+      }
+    }
     return yield* peers.call({
       environmentId,
       tool: toolName,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(agentHop === undefined ? {} : { agentHop }),
       success: success as Schema.Decoder<A>,
     });
   });

@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -48,6 +49,9 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as ChildResults from "../orchestration-v2/ChildResultReactor.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { recordReplyRequest } from "../orchestration-v2/ReplyRequests.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -63,6 +67,8 @@ import {
   OrchestratorThreadAboveModeLimitError,
 } from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -4680,8 +4686,11 @@ describe("OrchestratorMcpService thread stop", () => {
     issuedAt: 1,
   };
 
-  // A provider whose turns run until they are interrupted.
-  const liveAdapter = (cwd: string): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+  // A provider whose turns run until the test completes or interrupts them.
+  const liveAdapter = (
+    cwd: string,
+    finish?: Map<ThreadId, Effect.Effect<void>>,
+  ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
@@ -4726,22 +4735,37 @@ describe("OrchestratorMcpService thread stop", () => {
               updatedAt: now,
             }),
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-          startTurn: (turn) =>
-            Queue.offer(events, {
+          startTurn: (turn) => {
+            const providerTurn = {
+              id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+              providerThreadId: turn.providerThread.id,
+              nodeId: turn.rootNodeId,
+              runAttemptId: turn.attemptId,
+              nativeTurnRef: null,
+              ordinal: turn.providerTurnOrdinal,
+              status: "running" as const,
+              startedAt: now,
+              completedAt: null,
+            };
+            finish?.set(
+              turn.providerThread.appThreadId!,
+              Queue.offer(events, {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: providerTurn.providerThreadId,
+                providerTurnId: providerTurn.id,
+                status: "completed",
+                runOrdinal: turn.runOrdinal,
+                failure: null,
+                threadDisposition: "reusable",
+              }).pipe(Effect.asVoid),
+            );
+            return Queue.offer(events, {
               type: "provider_turn.updated",
               driver,
-              providerTurn: {
-                id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                providerThreadId: turn.providerThread.id,
-                nodeId: turn.rootNodeId,
-                runAttemptId: turn.attemptId,
-                nativeTurnRef: null,
-                ordinal: turn.providerTurnOrdinal,
-                status: "running",
-                startedAt: now,
-                completedAt: null,
-              },
-            }).pipe(Effect.asVoid),
+              providerTurn,
+            }).pipe(Effect.asVoid);
+          },
           steerTurn: () => Effect.die("unused"),
           interruptTurn: () => Effect.void,
           respondToRuntimeRequest: () => Effect.die("unused"),
@@ -4752,6 +4776,276 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   });
 
+  const layerLiveAdapter = (
+    cwd: string,
+    finish?: Map<ThreadId, Effect.Effect<void>>,
+    settings = ServerSettings.layerTest(),
+  ) => {
+    const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd, finish));
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+      { name: "mcp-thread-stop" },
+      layerAdapters,
+      { databaseLayer: layerDatabase, runEffectWorker: false, serverSettings: settings },
+    );
+    const layerThreads = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(layerOrchestrator),
+      Layer.provide(settings),
+      Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    );
+    return layerOrchestratorService.pipe(
+      Layer.provideMerge(layerThreads),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          ServerConfig.layerTest(cwd, { prefix: "mcp-agent-hops" }),
+          Layer.mock(DocumentText.DocumentText)({}),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+      Layer.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          layerAdapters,
+          settings,
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ),
+      ),
+    );
+  };
+
+  it.effect("holds a three-thread message cycle and starts a new chain with a user turn", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-agent-hops");
+      const finish = new Map<ThreadId, Effect.Effect<void>>();
+      const settings = ServerSettings.layerTest({ agentLoopLimit: 4 });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const projectId = ProjectId.make("project:mcp-agent-hops");
+        const ids = ["first", "second", "third"].map((id) => ThreadId.make(id));
+        const [first, second, third] = ids as [ThreadId, ThreadId, ThreadId];
+        for (const id of ids) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${id}`),
+            threadId: id,
+            projectId,
+            title: id,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        const scope = (id: ThreadId): McpInvocationScope => ({
+          ...client,
+          client: undefined,
+          requestNamespace: `provider:${id}`,
+          thread: {
+            threadId: id,
+            providerSessionId: `session:${id}`,
+            providerInstanceId: instanceId,
+          },
+        });
+        const startHumanTurn = (threadId: ThreadId, text: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`send:${threadId}:${text}`),
+            threadId,
+            messageId: MessageId.make(`message:${threadId}:${text}`),
+            text,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        const waitFor = (threadId: ThreadId, status: "running" | "completed") =>
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.threadId === threadId &&
+                event.type === "run.updated" &&
+                event.payload.status === status,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        const send = (from: ThreadId, to: ThreadId, text: string) =>
+          service.sendToThread(scope(from), { threadId: to, message: text, reply: false });
+        const complete = Effect.fnUntraced(function* (id: ThreadId) {
+          const ended = yield* waitFor(id, "completed");
+          yield* finish.get(id)!;
+          yield* Fiber.join(ended);
+        });
+        const start = yield* waitFor(first, "running");
+        yield* startHumanTurn(first, "Start a chain");
+        yield* worker.drain();
+        yield* Fiber.join(start);
+
+        for (const [from, to, expectedHop] of [
+          [first, second, 1],
+          [second, third, 2],
+        ] as const) {
+          const receiving = yield* waitFor(to, "running");
+          if (expectedHop === 2) {
+            yield* recordReplyRequest({
+              messageId: MessageId.make("agent-attachment"),
+              receiver: to,
+              sender: from,
+              reply: true,
+            });
+          }
+          const sent =
+            expectedHop === 1
+              ? yield* send(from, to, "Continue the chain")
+              : yield* ThreadMessageIntake.sendToThread({
+                  projectId,
+                  threadId: to,
+                  commandId: CommandId.make("agent-attachment"),
+                  messageId: MessageId.make("agent-attachment"),
+                  senderThreadId: from,
+                  text: "Continue the chain with a file",
+                  attachments: [
+                    {
+                      type: "file",
+                      id: ChatAttachmentId.make("stored-file"),
+                      name: "note.txt",
+                      mimeType: "text/plain",
+                      sizeBytes: 1,
+                    },
+                  ],
+                  mode: "auto",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                }).pipe(Effect.map((result) => ({ messageId: result.message.id })));
+          yield* worker.drain();
+          yield* Fiber.join(receiving);
+          const projection = yield* orchestrator.getThreadProjection(to);
+          expect(
+            projection.messages.find((message) => message.id === sent.messageId),
+          ).toMatchObject({ agentHop: expectedHop });
+          yield* complete(from);
+        }
+
+        const afterSequence = yield* orchestrator.getThreadEventSequence(third);
+        yield* complete(third);
+        const ended = yield* orchestrator
+          .streamStoredEventsFrom({ threadId: third, afterSequence })
+          .pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "completed",
+            ),
+            Stream.runHead,
+          );
+        const waitingForCard = yield* waitFor(second, "running");
+        yield* Effect.gen(function* () {
+          const reactor = yield* ChildResults.ChildResultReactor;
+          yield* reactor.handle(Option.getOrThrow(ended).event);
+        }).pipe(
+          Effect.provide(
+            ChildResults.layer.pipe(
+              Layer.provide(
+                Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                  findThread: (id) =>
+                    orchestrator.getThreadProjection(id).pipe(
+                      Effect.map(({ thread }) => thread),
+                      Effect.orDie,
+                    ),
+                  getThreadRecords: (id, fields, filter) =>
+                    orchestrator.getThreadRecords(id, fields, filter).pipe(Effect.orDie),
+                }),
+              ),
+            ),
+          ),
+        );
+        yield* worker.drain();
+        yield* Fiber.join(waitingForCard);
+        expect((yield* orchestrator.getThreadProjection(second)).messages.at(-1)).toMatchObject({
+          agentHop: 3,
+          notification: { source: { childThreadId: third } },
+        });
+
+        const held = yield* send(second, first, "Cycle back to the first thread");
+        expect(held).toMatchObject({
+          delivery: "queued",
+          status: "queued",
+          holdReason: "agent loop limit",
+        });
+        const projection = yield* orchestrator.getThreadProjection(first);
+        expect(projection.messages.find((message) => message.id === held.messageId)).toMatchObject({
+          agentHop: 4,
+        });
+        expect(projection.runs.find((run) => run.id === held.runId)).toMatchObject({
+          queueHeld: true,
+          queueHoldReason: "agent loop limit",
+        });
+
+        const launchId = ThreadId.make("held-launch");
+        const launch = yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:held-launch"),
+          threadId: launchId,
+          projectId,
+          title: "Held launch",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "agent",
+          creationSource: "mcp",
+          initialMessage: {
+            workspaceStrategy: { type: "root" },
+            messageId: MessageId.make("held-launch"),
+            senderThreadId: second,
+            text: "Start another thread",
+            attachments: [],
+          },
+        });
+        const newRun = launch.storedEvents.find(({ event }) => event.type === "run.created")!.event
+          .runId!;
+        const releasedWorkspace = yield* orchestrator.dispatch({
+          type: "prepared-run.release",
+          commandId: CommandId.make("release:held-launch"),
+          threadId: launchId,
+          runId: newRun,
+        });
+        expect(
+          releasedWorkspace.storedEvents.some(
+            ({ event }) => event.type === "run.updated" && event.payload.status === "queued",
+          ),
+        ).toBe(true);
+        const launched = yield* orchestrator.getThreadProjection(launchId);
+        expect(launched.messages[0]).toMatchObject({ agentHop: 4 });
+        expect(launched.runs[0]).toMatchObject({
+          status: "queued",
+          queueHoldReason: "agent loop limit",
+        });
+
+        const next = yield* waitFor(first, "running");
+        yield* startHumanTurn(first, "Start a new chain");
+        yield* worker.drain();
+        yield* Fiber.join(next);
+        const reset = yield* send(first, third, "Continue the new chain");
+        expect(reset.delivery).toBe("started");
+        expect(
+          (yield* orchestrator.getThreadProjection(third)).messages.find(
+            (message) => message.id === reset.messageId,
+          ),
+        ).toMatchObject({ agentHop: 1 });
+      }).pipe(Effect.provide(layerLiveAdapter(cwd, finish, settings)));
+    }),
+  );
+
   it.effect.each([
     {
       name: "a running turn with a queued message",
@@ -4761,34 +5055,7 @@ describe("OrchestratorMcpService thread stop", () => {
   ])("t3_thread_interrupt stop reports the run it interrupted on $name", ({ queued, stop }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-stop");
-      const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd));
-      const layerDatabase = SqlitePersistence.layerMemory;
-      const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-        { name: "mcp-thread-stop" },
-        layerAdapters,
-        { databaseLayer: layerDatabase, runEffectWorker: false },
-      );
-      const layerThreads = ThreadManagementService.layer.pipe(
-        Layer.provideMerge(layerOrchestrator),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      );
-      const layerTest = layerOrchestratorService.pipe(
-        Layer.provideMerge(layerThreads),
-        Layer.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerAdapters,
-            ServerSettings.layerTest(),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-            Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-          ),
-        ),
-      );
+      const layerTest = layerLiveAdapter(cwd);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -4892,40 +5159,6 @@ describe("OrchestratorMcpService thread stop", () => {
       }).pipe(Effect.provide(layerTest));
     }),
   );
-});
-
-describe("agentExchangeSinceUser", () => {
-  it("counts two threads' messages to each other since the user last wrote in either", () => {
-    const lead = ThreadId.make("lead");
-    const worker = ThreadId.make("worker");
-    const message = (minute: number, createdBy: string, senderThreadId?: ThreadId) => ({
-      role: "user",
-      createdBy,
-      createdAt: DateTime.makeUnsafe(`2026-12-10T00:${String(minute).padStart(2, "0")}:00Z`),
-      ...(senderThreadId === undefined ? {} : { senderThreadId }),
-    });
-    const intoWorker = [
-      message(1, "agent", lead),
-      message(3, "agent", lead),
-      message(5, "agent", lead),
-    ];
-    const intoLead = [
-      message(2, "agent", worker),
-      message(4, "user"),
-      message(6, "agent", worker),
-      // An app card has no sender and never counts.
-      message(7, "agent"),
-    ];
-    // The user wrote in the lead at minute 4: only minutes 5 and 6 count, from both sides.
-    assert.equal(
-      OrchestratorMcpService.agentExchangeSinceUser(intoLead, intoWorker, lead, worker),
-      2,
-    );
-    assert.equal(
-      OrchestratorMcpService.agentExchangeSinceUser(intoLead.slice(0, 1), intoWorker, lead, worker),
-      4,
-    );
-  });
 });
 
 describe("OrchestratorMcpService thread family", () => {

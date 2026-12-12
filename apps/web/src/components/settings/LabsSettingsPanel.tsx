@@ -5,6 +5,8 @@ import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
   DEFAULT_CHILD_SESSION_MAX_DEPTH,
+  DEFAULT_AGENT_LOOP_LIMIT,
+  MAX_AGENT_LOOP_LIMIT,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
@@ -42,6 +44,7 @@ export function LabsSettingsPanel() {
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
         <ChildSessionDepthRow />
+        <AgentLoopLimitRow />
         <ThreadGroupsRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
@@ -171,6 +174,53 @@ function ChildSessionDepthRow() {
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {CHILD_SESSION_DEPTHS.map((depth) => (
+              <SelectItem key={depth} hideIndicator value={String(depth)}>
+                {String(depth)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+const AGENT_LOOP_LIMITS = Array.from({ length: MAX_AGENT_LOOP_LIMIT }, (_, index) => index + 1);
+
+function AgentLoopLimitRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["agentLoopLimit"]);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("agent-loop-limit")}
+      settingKeys={["agentLoopLimit"]}
+      description={gt`When a chain of agent messages reaches this length, the next turn waits for you to release it.`}
+      resetAction={
+        mixed || settings.agentLoopLimit !== DEFAULT_AGENT_LOOP_LIMIT ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset agent loop limit to default`}
+            onClick={() => updateSettings({ agentLoopLimit: DEFAULT_AGENT_LOOP_LIMIT })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={mixed ? null : String(settings.agentLoopLimit)}
+          onValueChange={(value) => {
+            if (value !== null) updateSettings({ agentLoopLimit: Number(value) });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-24" aria-label={gt`Agent loop limit`}>
+            <SelectValue>
+              {(value: string | null) => (value === null ? gt`Mixed` : value)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {AGENT_LOOP_LIMITS.map((depth) => (
               <SelectItem key={depth} hideIndicator value={String(depth)}>
                 {String(depth)}
               </SelectItem>
