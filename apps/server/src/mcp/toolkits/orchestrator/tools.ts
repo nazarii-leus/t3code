@@ -261,7 +261,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadFamilyTool = Tool.make("t3_thread_family", {
   description:
-    "List a thread's child sessions, forks, delegated tasks, provider subagents, and linked tasks. Linked tasks use the local task record.",
+    "List a thread's child sessions, forks, delegated tasks, provider subagents, and linked tasks. Linked tasks use the local task record. `unreadResult`: the user has not opened it since it finished, or a task's result is still on its way; your own reads do not change it.",
   parameters: OrchestratorMcpThreadFamilyInput,
   success: OrchestratorMcpThreadFamilyResult,
   failure: OrchestratorMcpFailure,
@@ -276,6 +276,8 @@ const ThreadFamilyTool = Tool.make("t3_thread_family", {
 const threadReadDescription =
   "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`.";
 const threadReadLinkInstruction = "In your reply, name it as its `link` verbatim.";
+const threadReadParentNote =
+  "`parent` is the thread it is a child of, a child session's too; `parentThreadId` is set only for forks, tasks and provider subagents.";
 const threadReadDefinition = {
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadResult,
@@ -286,7 +288,7 @@ const threadReadDefinition = {
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   ...threadReadDefinition,
-  description: `${threadReadDescription} Reading a child's final result marks it delivered. ${threadReadLinkInstruction}`,
+  description: `${threadReadDescription} Reading a child's final result marks it delivered. ${threadReadParentNote} ${threadReadLinkInstruction}`,
 })
   .annotate(Tool.Title, "Read a T3 thread")
   .annotate(Tool.Strict, true)
@@ -296,7 +298,7 @@ const ThreadReadTool = Tool.make("t3_thread_read", {
 
 const ThreadReadOnlyTool = Tool.make("t3_thread_read_only", {
   ...threadReadDefinition,
-  description: `${threadReadDescription} Read-only: a child's final result read here is not marked delivered, so it still reaches you; \`t3_thread_read\` marks it. ${threadReadLinkInstruction}`,
+  description: `${threadReadDescription} Read-only: a child's final result read here is not marked delivered, so it still reaches you; \`t3_thread_read\` marks it. ${threadReadParentNote} ${threadReadLinkInstruction}`,
 })
   .annotate(Tool.Title, "Read a T3 thread without marking results delivered")
   .annotate(Tool.Strict, true)
