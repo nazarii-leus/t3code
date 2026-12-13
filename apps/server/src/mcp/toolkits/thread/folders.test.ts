@@ -30,6 +30,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 
 type Tagged = { id: string; tags: string[]; archived?: boolean; asks?: boolean };
+const pendingQuestion = { id: "pick", header: "Choice", question: "Which one?", options: [] };
 
 /** Agents' folder tools over threads and settings that keep what the tools change. */
 const machine = (input: {
@@ -144,7 +145,21 @@ const machine = (input: {
           : { closeFinishedChildren: input.closeFinishedChildren }),
         getThreadShell: (id) => Effect.sync(() => find(id)),
         getProjectThreadRecords: ({ threadId }) =>
-          Effect.sync(() => McpToolAccessTestkit.idleThreadProjection(find(threadId))),
+          Effect.sync(() => {
+            const projection = McpToolAccessTestkit.idleThreadProjection(find(threadId));
+            if (!input.threads.find((thread) => thread.id === threadId)?.asks) return projection;
+            return {
+              ...projection,
+              runtimeRequests: [{ id: "question", kind: "user_input", status: "pending" }],
+              turnItems: [
+                {
+                  type: "user_input_request",
+                  requestId: "question",
+                  questions: [pendingQuestion],
+                },
+              ],
+            } as unknown as typeof projection;
+          }),
         getShellSnapshot: () =>
           Effect.sync(
             () =>
@@ -380,6 +395,58 @@ it.effect("detaches a sub-session for its parent, but not while it waits on the 
     threads[1]!.asks = false;
     yield* call("t3_thread_organize", detach);
     expect(threads[1]!.tags).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("tells agents the user's child-session question is for the user", () => {
+  const { call, layer } = machine({
+    threads: [
+      { id: "lead", tags: [], asks: true },
+      { id: "child", tags: ["parent:lead"], asks: true },
+    ],
+    folders: [],
+  });
+  return Effect.gen(function* () {
+    const target = { threadId: "child" };
+    expect(yield* call("t3_pending_request", { ...target, action: "list" })).toEqual({
+      requestIds: ["question"],
+      requiresUser: true,
+    });
+    const request = { ...target, requestId: "question" };
+    expect(yield* call("t3_pending_request", { ...request, action: "read" })).toEqual({
+      requestId: "question",
+      questions: [pendingQuestion],
+      requiresUser: true,
+    });
+    expect(
+      yield* call("t3_pending_request", {
+        ...request,
+        action: "respond",
+        answers: { pick: "First" },
+      }),
+    ).toEqual({ refused: expect.stringContaining("question is for the user") });
+    expect(yield* call("t3_pending_request", { action: "list" })).toEqual({
+      requestIds: ["question"],
+    });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("reports a merge-back as pending after the dispatch commits", () => {
+  const { call, layer } = machine({
+    threads: [
+      { id: "lead", tags: [] },
+      { id: "fork", tags: [] },
+    ],
+    folders: [],
+  });
+  return Effect.gen(function* () {
+    expect(
+      yield* call("t3_thread_transfer", {
+        action: "merge_back",
+        threadId: "fork",
+        targetThreadId: "lead",
+      }),
+    ).toEqual({ sequence: 1, targetThreadId: "lead", status: "pending" });
   }).pipe(Effect.provide(layer));
 });
 

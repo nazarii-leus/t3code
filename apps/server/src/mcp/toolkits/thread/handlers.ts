@@ -310,7 +310,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 creationSource: "mcp",
               })
               .pipe(Effect.mapError(dispatchFailure));
-            return { sequence: result.sequence, targetThreadId };
+            return { sequence: result.sequence, targetThreadId, status: "pending" as const };
           }
           const targetThreadId = ThreadId.make(`${commandId}:fork`);
           const title = firstLineTitle(input.title);
@@ -382,11 +382,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             requestIds: projection.runtimeRequests
               .filter((request) => request.kind === "user_input" && request.status === "pending")
               .map((request) => request.id),
+            ...(subSessionParentOf(projection.thread) === null
+              ? {}
+              : { requiresUser: true as const }),
           };
         }
         const requestId = yield* required(input.requestId, "requestId");
-        const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
-        return { requestId, questions: item.questions };
+        const { projection, item } = yield* readQuestion({ threadId: input.threadId, requestId });
+        return {
+          requestId,
+          questions: item.questions,
+          ...(subSessionParentOf(projection.thread) === null
+            ? {}
+            : { requiresUser: true as const }),
+        };
       }),
     ),
     writesThread((input) =>
