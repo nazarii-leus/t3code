@@ -181,7 +181,7 @@ const make = Effect.gen(function* () {
     const { environmentId: _target, ...args } = encoded;
     const selfRefusal =
       toolName === "t3_thread_launch" && args.parent === "self"
-        ? 'parent: "self" works only in this environment: a thread on a linked environment cannot be a child session of this thread.'
+        ? 'parent: "self" works only in this environment: a thread on a linked environment cannot be a child session of this thread. Drop `parent` to start an ordinary thread there.'
         : toolName === "t3_thread_list" && args.subSessionOf === "self"
           ? 'subSessionOf: "self" names this thread, which is not on the linked environment. Pass a thread id from that environment.'
           : undefined;

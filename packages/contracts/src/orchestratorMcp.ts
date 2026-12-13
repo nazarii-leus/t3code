@@ -298,7 +298,7 @@ export const OrchestratorMcpThreadReply = Schema.Boolean.annotate({
 
 export const OrchestratorMcpThreadParent = Schema.Literal("self").annotate({
   description:
-    "Make this a child session of the calling thread, within the depth limit; not on a linked environment. Delegated tasks and provider subagents cannot set it.",
+    "Make this a child session of the calling thread, within the depth limit; the new thread must start in this environment. Delegated tasks and provider subagents cannot set it.",
 });
 
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
