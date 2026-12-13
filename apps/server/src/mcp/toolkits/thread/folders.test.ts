@@ -56,9 +56,13 @@ const machine = (input: {
   readonly moves?: Array<{ threadId: string; projectId: string }>;
   readonly moveRefusal?: string;
   readonly refuseRemoval?: (threadId: string) => boolean;
+  readonly refuseAddition?: (threadId: string) => boolean;
+  /** Give each folder write the next sequence instead of 1. */
+  readonly countSequence?: boolean;
 }) => {
   const asked: string[] = [];
   let onDispatch: Effect.Effect<unknown> = Effect.void;
+  let written = 0;
   const shellOf = (thread: Tagged) =>
     ({
       ...McpToolAccessTestkit.liveThreadShell(
@@ -209,6 +213,13 @@ const machine = (input: {
                   cause: "The thread's modes exceed the caller's.",
                 });
               }
+              if (command.tagged && input.refuseAddition?.(command.threadId)) {
+                return yield* new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "Could not add the folder tag.",
+                });
+              }
               if (!command.tagged && input.refuseRemoval?.(command.threadId)) {
                 return yield* new OrchestratorDispatchError({
                   commandId: command.commandId,
@@ -223,7 +234,8 @@ const machine = (input: {
             const during = onDispatch;
             onDispatch = Effect.void;
             yield* during;
-            return { sequence: 1 };
+            written += 1;
+            return { sequence: input.countSequence === true ? written : 1 };
           }) as never,
       }),
     ),
@@ -453,6 +465,41 @@ it.effect("reports a moved parent and refused descendant so the descendant can b
       yield* call("t3_thread_organize", { action: "move", threadId: "child", folder: "Team" }),
     ).toMatchObject({ rows: [{ threadId: "child", status: "moved", appliedTagChanges: 2 }] });
     expect(folders()).toEqual({ lead: "Team", child: "Team" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("fails a move whose thread could not be moved and leaves the threads under it", () => {
+  const threads: Tagged[] = [
+    { id: "lead", tags: ["in:Acme"] },
+    { id: "child", tags: ["parent:lead", "in:Acme"] },
+  ];
+  const { call, folders, layer } = machine({
+    threads,
+    folders: [],
+    refuseAddition: (threadId) => threadId === "lead",
+  });
+  return Effect.gen(function* () {
+    expect(yield* call("t3_thread_organize", { action: "move", folder: "Team" })).toEqual({
+      refused: expect.stringContaining("Could not add the folder tag."),
+    });
+    expect(folders()).toEqual({ lead: "Acme", child: "Acme" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("returns the sequence of the last folder write of a move", () => {
+  const threads: Tagged[] = [
+    { id: "lead", tags: ["in:Acme"] },
+    { id: "child", tags: ["parent:lead", "in:Acme"] },
+  ];
+  const { call, layer } = machine({ threads, folders: [], countSequence: true });
+  return Effect.gen(function* () {
+    expect(yield* call("t3_thread_organize", { action: "move", folder: "Team" })).toMatchObject({
+      sequence: 4,
+      rows: [
+        { threadId: "lead", status: "moved", appliedTagChanges: 2 },
+        { threadId: "child", status: "moved", appliedTagChanges: 2 },
+      ],
+    });
   }).pipe(Effect.provide(layer));
 });
 

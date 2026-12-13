@@ -579,45 +579,53 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const children = drawnDescendantsInFolder(shells, projection.thread.id, current);
         if (input.action === "move") {
           const limit = yield* DispatchModeLimit;
-          const outcomes = yield* Effect.forEach([projection.thread, ...children], (thread) =>
-            Effect.gen(function* () {
-              const refused = limit?.refused;
-              if (refused !== undefined) yield* Ref.set(refused, undefined);
-              const access = yield* assertSameLink(context, thread).pipe(
-                Effect.andThen(
-                  assertTargetWithinLimits(context.limits, thread, context.scope.client),
-                ),
-                Effect.result,
-              );
-              const outcome = Result.isFailure(access)
-                ? { sequence: 0, appliedTagChanges: 0, error: access.failure }
-                : yield* applyThreadFolder(threads, thread, folder);
-              const refusal = refused === undefined ? undefined : yield* Ref.get(refused);
-              const error =
-                refusal === undefined ? outcome.error : McpToolAccess.escalationDenied(refusal);
-              const { sequence, appliedTagChanges } = outcome;
-              return {
-                sequence,
-                row: {
-                  threadId: thread.id,
-                  appliedTagChanges,
-                  status:
-                    error === undefined
-                      ? appliedTagChanges === 0
-                        ? ("unchanged" as const)
-                        : ("moved" as const)
-                      : appliedTagChanges === 0
-                        ? ("failed" as const)
-                        : ("partially_moved" as const),
-                  ...(error === undefined
-                    ? {}
-                    : { error: { code: error.code, message: error.message } }),
-                },
-              };
-            }),
-          );
+          const moveRow = Effect.fn("mcp.t3Folder.moveRow")(function* (
+            thread: (typeof children)[number] | typeof projection.thread,
+          ) {
+            const refused = limit?.refused;
+            if (refused !== undefined) yield* Ref.set(refused, undefined);
+            const access = yield* assertSameLink(context, thread).pipe(
+              Effect.andThen(
+                assertTargetWithinLimits(context.limits, thread, context.scope.client),
+              ),
+              Effect.result,
+            );
+            const outcome = Result.isFailure(access)
+              ? { sequence: 0, appliedTagChanges: 0, error: access.failure }
+              : yield* applyThreadFolder(threads, thread, folder);
+            const refusal = refused === undefined ? undefined : yield* Ref.get(refused);
+            const error =
+              refusal === undefined ? outcome.error : McpToolAccess.escalationDenied(refusal);
+            const { sequence, appliedTagChanges } = outcome;
+            return {
+              sequence,
+              error,
+              row: {
+                threadId: thread.id,
+                appliedTagChanges,
+                status:
+                  error === undefined
+                    ? appliedTagChanges === 0
+                      ? ("unchanged" as const)
+                      : ("moved" as const)
+                    : appliedTagChanges === 0
+                      ? ("failed" as const)
+                      : ("partially_moved" as const),
+                ...(error === undefined
+                  ? {}
+                  : { error: { code: error.code, message: error.message } }),
+              },
+            };
+          });
+          // The threads under it follow only a thread that moved whole; one that could not move fails the call.
+          const first = yield* moveRow(projection.thread);
+          if (first.row.status === "failed" && first.error !== undefined) return yield* first.error;
+          const outcomes = [
+            first,
+            ...(first.error === undefined ? yield* Effect.forEach(children, moveRow) : []),
+          ];
           return {
-            sequence: outcomes[0]?.sequence ?? 0,
+            sequence: Math.max(...outcomes.map((outcome) => outcome.sequence)),
             rows: outcomes.map(({ row }) => row),
           };
         }
