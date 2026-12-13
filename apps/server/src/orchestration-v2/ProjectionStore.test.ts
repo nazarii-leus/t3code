@@ -3140,6 +3140,44 @@ it.effect("finds a family's fork through the root thread index", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("finds the children of a detached fork with inherited independence tags", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const rootId = ThreadId.make("thread:family-detached");
+    const forkId = ThreadId.make("thread:family-detached:fork");
+    const taskId = ThreadId.make("thread:family-detached:task");
+    yield* store.apply(recordsThreadCreated(rootId));
+    for (const [threadId, parentThreadId, relationshipToParent] of [
+      [forkId, rootId, "fork"],
+      [taskId, forkId, "subagent"],
+    ] as const) {
+      const created = recordsThreadCreated(threadId) as {
+        readonly payload: Record<string, unknown>;
+      };
+      yield* store.apply({
+        ...created,
+        payload: {
+          ...created.payload,
+          tags: ["parent:none"],
+          lineage: { parentThreadId, relationshipToParent, rootThreadId: rootId },
+        },
+      } as never);
+    }
+
+    assert.isFalse(yield* store.hasThreadFamilyChildren(rootId));
+    assert.isTrue(yield* store.hasThreadFamilyChildren(forkId));
+    const family = yield* store.getThreadChildren({
+      threadId: forkId,
+      depth: 1,
+      includeArchived: false,
+    });
+    assert.deepEqual(
+      family.map((entry) => entry.threadId),
+      [taskId],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads a cyclic tag family once", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
