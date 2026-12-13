@@ -3433,9 +3433,11 @@ const make = Effect.gen(function* () {
       // Cancelling stops the child and every task under it, each a write to a
       // thread its user may have raised above the parent's modes since it was
       // delegated. All of them are checked before anything is stopped.
+      const family: Array<ThreadId> = [];
       const assertStoppable = Effect.fn("OrchestratorMcpService.assertStoppable")(function* (
         threadId: ThreadId,
       ): Effect.fn.Return<void, OrchestratorMcpFailure> {
+        family.push(threadId);
         const shell = yield* threadManagement
           .getThreadShell(threadId)
           .pipe(Effect.mapError(threadManagementFailure));
@@ -3511,33 +3513,47 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        const stopped = yield* threadManagement
-          .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
-          .pipe(Effect.mapError(threadManagementFailure));
-        const parentMessageIds = new Set(
-          stopped.messages
-            .filter(
-              (message) =>
-                message.createdBy === "agent" && message.senderThreadId === scope.thread.threadId,
-            )
-            .map((message) => message.id),
-        );
-        for (const run of stopped.runs) {
-          if (run.status !== "queued" || !parentMessageIds.has(run.userMessageId)) continue;
-          // Stop holds the queue. Cancelling a task also drops the coordinator's queued prompts.
-          yield* threadManagement
-            .dispatch({
-              type: "queued-run.cancel",
-              commandId: stableCommandId({
-                scope,
-                requestKey: key,
-                operation: `cancel-task-queued-run:${run.id}`,
-              }),
-              threadId: childThreadId,
-              runId: run.id,
-            })
+        // Stop holds the queues. Cancelling a task also drops the prompts its coordinator or
+        // a thread of its family queued anywhere in the family; other input stays held.
+        const senders = new Set<ThreadId>([scope.thread.threadId, ...family]);
+        const remainingQueued: Array<{ threadId: ThreadId; runIds: Array<RunId> }> = [];
+        for (const threadId of family) {
+          const stopped = yield* threadManagement
+            .getThreadRecords(threadId, ["runs", "messages"], { messageRoles: ["user"] })
             .pipe(Effect.mapError(threadManagementFailure));
+          const familyMessageIds = new Set(
+            stopped.messages
+              .filter(
+                (message) =>
+                  message.createdBy === "agent" &&
+                  message.senderThreadId !== undefined &&
+                  senders.has(message.senderThreadId),
+              )
+              .map((message) => message.id),
+          );
+          const left: Array<RunId> = [];
+          for (const run of stopped.runs) {
+            if (run.status !== "queued") continue;
+            if (!familyMessageIds.has(run.userMessageId)) {
+              left.push(run.id);
+              continue;
+            }
+            yield* threadManagement
+              .dispatch({
+                type: "queued-run.cancel",
+                commandId: stableCommandId({
+                  scope,
+                  requestKey: key,
+                  operation: `cancel-task-queued-run:${run.id}`,
+                }),
+                threadId,
+                runId: run.id,
+              })
+              .pipe(Effect.mapError(threadManagementFailure));
+          }
+          if (left.length > 0) remainingQueued.push({ threadId, runIds: left });
         }
+        return remainingQueued;
       });
       // Checked above; a user raising one of these threads meanwhile is
       // caught again under that thread's lock, which leaves it running.
@@ -3588,12 +3604,13 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.mapError(threadManagementFailure));
       if (isTerminalTaskStatus(current.status)) {
         // The child can still run work for another turn, so it is stopped either way.
-        yield* stopWithinLimit;
+        const remainingQueued = yield* stopWithinLimit;
         const cancelled = yield* cancelOrphan;
         yield* disposeCompletionDelivery;
         return {
           taskId: input.taskId,
           status: cancelled ? "cancelled" : current.status,
+          ...(remainingQueued.length === 0 ? {} : { remainingQueued }),
         } satisfies OrchestratorMcpTaskCancelResult;
       }
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
@@ -3621,7 +3638,7 @@ const make = Effect.gen(function* () {
           `Delegated task ${input.taskId} has no interruptible child run.`,
         );
       }
-      yield* stopWithinLimit;
+      const remainingQueued = yield* stopWithinLimit;
       yield* disposeCompletionDelivery.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestrator-mcp.cancel-task.delivery-dispose-failed", {
@@ -3633,6 +3650,7 @@ const make = Effect.gen(function* () {
       return {
         taskId: input.taskId,
         status: "cancel_requested",
+        ...(remainingQueued.length === 0 ? {} : { remainingQueued }),
       };
     }),
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(

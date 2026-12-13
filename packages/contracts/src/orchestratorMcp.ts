@@ -279,6 +279,10 @@ export type OrchestratorMcpTaskCancelInput = typeof OrchestratorMcpTaskCancelInp
 export const OrchestratorMcpTaskCancelResult = Schema.Struct({
   taskId: NodeId,
   status: Schema.Literals(["cancel_requested", "completed", "failed", "cancelled", "interrupted"]),
+  /** Queued runs left held in the task's threads: input from the user or from threads outside the task. */
+  remainingQueued: Schema.optional(
+    Schema.Array(Schema.Struct({ threadId: ThreadId, runIds: Schema.Array(RunId) })),
+  ),
 });
 export type OrchestratorMcpTaskCancelResult = typeof OrchestratorMcpTaskCancelResult.Type;
 
