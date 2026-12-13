@@ -3979,6 +3979,10 @@ const make = Effect.gen(function* () {
           },
           { concurrency: 1 },
         );
+        // A batch that created nothing fails as a whole, as a single creation does.
+        const [first] = rows;
+        if (first?.status === "failed" && rows.every((row) => row.status === "failed"))
+          return yield* failure(first.error.code, first.error.message);
         return {
           rows,
           threads: rows.flatMap((row) => (row.thread === undefined ? [] : [row.thread])),

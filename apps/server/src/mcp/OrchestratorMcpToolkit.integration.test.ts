@@ -547,6 +547,11 @@ describe("orchestrator MCP toolkit", () => {
               error: /agent.*command/i,
             })),
             {
+              name: "create_threads",
+              input: { threads: [{ prompt: "$deploy" }] },
+              error: /agent.*command/i,
+            },
+            {
               name: "t3_thread_send_attachments",
               input: {
                 ...target,
@@ -598,20 +603,6 @@ describe("orchestrator MCP toolkit", () => {
           expect(result.isError, `${name} ${JSON.stringify(input)}`).toBe(true);
           expect(JSON.stringify(result.content)).toMatch(error);
         }
-        const batch = yield* invoke(
-          "create_threads",
-          { threads: [{ prompt: "$deploy" }] },
-          childInvocation,
-        );
-        expect(batch.structuredContent).toEqual({
-          threads: [],
-          rows: [
-            {
-              status: "failed",
-              error: { code: "invalid_request", message: expect.stringMatching(/agent.*command/i) },
-            },
-          ],
-        });
         for (const text of ["$deploy", "/logout"]) {
           const editedCommand = yield* invoke("t3_queue", {
             threadId: delegated.childThreadId,

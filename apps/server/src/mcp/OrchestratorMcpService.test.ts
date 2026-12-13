@@ -2929,13 +2929,10 @@ describe("OrchestratorMcpService provider resolution", () => {
             threadId: raisedId,
             runtimeMode: "full-access",
           });
-          const rejected = yield* service.createThreads(scope, {
-            ...withPrompt,
-            clientRequestId: "raised",
-          });
-          expect(rejected.rows).toMatchObject([
-            { status: "failed", error: { code: "runtime_mode_escalation_denied" } },
-          ]);
+          const rejected = yield* service
+            .createThreads(scope, { ...withPrompt, clientRequestId: "raised" })
+            .pipe(Effect.flip);
+          assert.equal(rejected.code, "runtime_mode_escalation_denied");
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
           const emojiAtLimit = yield* service.createThreads(scope, {
@@ -3020,24 +3017,21 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual(after.runs, before.runs);
           assert.deepEqual(after.messages, before.messages);
 
-          const fresh = yield* service.createThreads(scope, {
-            ...request,
-            clientRequestId: "fresh",
-          });
-          expect(fresh.rows).toMatchObject([
-            { status: "failed", error: { code: "provider_unavailable" } },
-          ]);
-          const refusedPrompt = yield* service.createThreads(scope, {
-            ...withPrompt,
-            clientRequestId: "empty",
-          });
-          expect(refusedPrompt.rows).toMatchObject([
-            {
-              status: "failed",
-              error: { code: "invalid_request", message: expect.stringContaining("disabled") },
-              thread: empty.threads[0],
-            },
-          ]);
+          const freshError = yield* service
+            .createThreads(scope, {
+              ...request,
+              clientRequestId: "fresh",
+            })
+            .pipe(Effect.flip);
+          assert.equal(freshError.code, "provider_unavailable");
+          const promptError = yield* service
+            .createThreads(scope, {
+              ...withPrompt,
+              clientRequestId: "empty",
+            })
+            .pipe(Effect.flip);
+          assert.equal(promptError.code, "invalid_request");
+          assert.include(promptError.message, "disabled");
           const untouched = yield* orchestrator.getThreadProjection(empty.threads[0]!.threadId);
           assert.equal(untouched.messages.length, 0);
           assert.equal(untouched.runs.length, 0);
@@ -3149,7 +3143,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           };
           const outcome = <A>(result: Result.Result<A, { readonly message: string }>) =>
             Result.isSuccess(result) ? "accepted" : result.failure.message;
-          const tooDeep = (yield* service.createThreads(scope, request)).rows[0]!;
+          const tooDeep = yield* service.createThreads(scope, request).pipe(Effect.result);
 
           // The refusal is not kept: once the user allows it, the same request starts the child,
           // and a retry returns that child even after the limit is lowered again.
@@ -3160,7 +3154,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             [`parent:${parentThreadId}`],
           );
           yield* settings.updateSettings({ childSessionMaxDepth: 1 });
-          const retried = yield* service.createThreads(scope, request);
+          const retried = yield* service.createThreads(scope, request).pipe(Effect.result);
 
           // A delegated task has no child sessions, whichever client asks for one.
           yield* settings.updateSettings({ childSessionMaxDepth: 10 });
@@ -3215,9 +3209,9 @@ describe("OrchestratorMcpService provider resolution", () => {
 
           assert.deepEqual(
             {
-              tooDeep: tooDeep.status === "failed" ? tooDeep.error.code : "accepted",
-              tooDeepMessage: tooDeep.status === "failed" ? tooDeep.error.message : "accepted",
-              retried,
+              tooDeep: Result.isFailure(tooDeep) ? tooDeep.failure.code : "accepted",
+              tooDeepMessage: outcome(tooDeep),
+              retried: Result.isSuccess(retried) ? retried.success : outcome(retried),
               underTask: outcome(underTask),
               underLinkedTask: outcome(underLinkedTask),
             },
@@ -3644,32 +3638,32 @@ describe("OrchestratorMcpService provider resolution", () => {
                     : "") +
                   "Provider instance is disabled.";
                 assert.equal(error.message, expectedMessage);
-                const batch = yield* service.createThreads(scope, {
-                  threads: [{ prompt: "Summarize the diff.", target }],
-                  clientRequestId: `disabled-threads-${testCase.name}`,
-                });
-                expect(batch.rows).toEqual([
-                  {
-                    status: "failed",
-                    error: { code: "provider_unavailable", message: expectedMessage },
-                  },
-                ]);
+                const threadError = yield* service
+                  .createThreads(scope, {
+                    threads: [{ prompt: "Summarize the diff.", target }],
+                    clientRequestId: `disabled-threads-${testCase.name}`,
+                  })
+                  .pipe(Effect.flip);
+                assert.equal(threadError.code, "provider_unavailable");
+                assert.equal(threadError.message, expectedMessage);
               }
               if (testCase.name === "cross-driver-no-available-candidate") {
                 assert.isTrue(error.message.includes("driver claudeAgent"), testCase.name);
-                const batch = yield* service.createThreads(scope, {
-                  threads: [{ prompt: "Summarize the diff.", target }],
-                  clientRequestId: `delegate-threads-${testCase.name}`,
-                });
-                expect(batch.rows).toEqual([
-                  {
-                    status: "failed",
-                    error: {
-                      code: "provider_unavailable",
-                      message: expect.stringContaining("driver claudeAgent"),
-                    },
-                  },
-                ]);
+                const threadError = yield* service
+                  .createThreads(scope, {
+                    threads: [{ prompt: "Summarize the diff.", target }],
+                    clientRequestId: `delegate-threads-${testCase.name}`,
+                  })
+                  .pipe(Effect.flip);
+                assert.equal(
+                  threadError.code,
+                  "provider_unavailable",
+                  `${testCase.name}-createThreads`,
+                );
+                assert.isTrue(
+                  threadError.message.includes("driver claudeAgent"),
+                  `${testCase.name}-createThreads`,
+                );
               }
               assert.deepEqual(yield* Ref.get(dispatched), [], testCase.name);
               return;
