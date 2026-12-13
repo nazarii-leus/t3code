@@ -1251,3 +1251,20 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
     message: Schema.String,
   },
 ) {}
+
+const OrchestratorMcpRowError = Schema.Struct({
+  code: OrchestratorMcpFailure.fields.code,
+  message: Schema.String,
+});
+
+export const OrchestratorMcpMoveThreadResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  rows: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      status: Schema.Literals(["moved", "unchanged", "partially_moved", "failed"]),
+      appliedTagChanges: NonNegativeInt,
+      error: Schema.optional(OrchestratorMcpRowError),
+    }),
+  ),
+});

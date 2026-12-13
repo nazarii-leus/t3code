@@ -17,6 +17,7 @@ import {
   threadParentTag,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -79,12 +80,13 @@ export const threadCreationTags = Effect.fn("ThreadFolders.creationTags")(functi
 });
 
 /** Adds the new folder tag before removing the old ones, so the thread is never shown unfiled. */
-export const setThreadFolder = Effect.fn("ThreadFolders.setFolder")(function* (
+export const applyThreadFolder = Effect.fn("ThreadFolders.applyFolder")(function* (
   threads: Pick<Threads, "dispatch">,
   thread: { readonly id: ThreadId; readonly tags?: ReadonlyArray<string> | undefined },
   folder: string | null,
 ) {
   let sequence = 0;
+  let appliedTagChanges = 0;
   for (const change of planThreadFolderTagChanges(thread.tags ?? [], folder)) {
     const result = yield* threads
       .dispatch({
@@ -93,11 +95,20 @@ export const setThreadFolder = Effect.fn("ThreadFolders.setFolder")(function* (
         threadId: thread.id,
         ...change,
       })
-      .pipe(Effect.mapError(dispatchFailure));
-    sequence = result.sequence;
+      .pipe(Effect.mapError(dispatchFailure), Effect.result);
+    if (Result.isFailure(result)) return { sequence, appliedTagChanges, error: result.failure };
+    sequence = result.success.sequence;
+    appliedTagChanges++;
   }
-  return { sequence };
+  return { sequence, appliedTagChanges };
 });
+
+export const setThreadFolder = (...args: Parameters<typeof applyThreadFolder>) =>
+  applyThreadFolder(...args).pipe(
+    Effect.flatMap((result) =>
+      result.error === undefined ? Effect.succeed({ sequence: result.sequence }) : result.error,
+    ),
+  );
 
 /**
  * Renames (merging into an existing folder) or removes a folder for every thread of this machine,

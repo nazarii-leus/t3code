@@ -33,6 +33,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as ThreadWorkspace from "../../../project/ThreadWorkspaceService.ts";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
@@ -40,16 +42,19 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  assertTargetWithinLimits,
   dispatchFailure,
   newCommandId,
   readCaller,
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
+import { assertSameLink } from "../../linkOrigin.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { AgentQueueActor } from "../../../orchestration-v2/AgentMessagePolicy.ts";
+import { DispatchModeLimit } from "../../../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
@@ -62,6 +67,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as McpClientInput from "../../McpClientInput.ts";
 import {
+  applyThreadFolder,
   editThreadFolder,
   readThreadFolders,
   resolveThreadFolder,
@@ -540,7 +546,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   t3_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
-      const { threads, projection, caller } = yield* readThread(input.threadId);
+      const context = yield* readThread(input.threadId);
+      const { threads, projection, caller } = context;
       if (input.action === "close_children") {
         return yield* threads
           .closeFinishedChildren(projection.thread.id)
@@ -570,6 +577,50 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         // The threads drawn under it in its folder go with it, as a drag in the sidebar takes them.
         const children = drawnDescendantsInFolder(shells, projection.thread.id, current);
+        if (input.action === "move") {
+          const limit = yield* DispatchModeLimit;
+          const outcomes = yield* Effect.forEach([projection.thread, ...children], (thread) =>
+            Effect.gen(function* () {
+              const refused = limit?.refused;
+              if (refused !== undefined) yield* Ref.set(refused, undefined);
+              const access = yield* assertSameLink(context, thread).pipe(
+                Effect.andThen(
+                  assertTargetWithinLimits(context.limits, thread, context.scope.client),
+                ),
+                Effect.result,
+              );
+              const outcome = Result.isFailure(access)
+                ? { sequence: 0, appliedTagChanges: 0, error: access.failure }
+                : yield* applyThreadFolder(threads, thread, folder);
+              const refusal = refused === undefined ? undefined : yield* Ref.get(refused);
+              const error =
+                refusal === undefined ? outcome.error : McpToolAccess.escalationDenied(refusal);
+              const { sequence, appliedTagChanges } = outcome;
+              return {
+                sequence,
+                row: {
+                  threadId: thread.id,
+                  appliedTagChanges,
+                  status:
+                    error === undefined
+                      ? appliedTagChanges === 0
+                        ? ("unchanged" as const)
+                        : ("moved" as const)
+                      : appliedTagChanges === 0
+                        ? ("failed" as const)
+                        : ("partially_moved" as const),
+                  ...(error === undefined
+                    ? {}
+                    : { error: { code: error.code, message: error.message } }),
+                },
+              };
+            }),
+          );
+          return {
+            sequence: outcomes[0]?.sequence ?? 0,
+            rows: outcomes.map(({ row }) => row),
+          };
+        }
         const moved = yield* setThreadFolder(threads, projection.thread, folder);
         yield* Effect.forEach(children, (child) => setThreadFolder(threads, child, folder), {
           discard: true,

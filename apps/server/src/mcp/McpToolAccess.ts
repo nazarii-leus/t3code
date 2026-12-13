@@ -265,7 +265,7 @@ export const writesThreads = <P, A, E, R>(
     () => writingCaller,
   );
 
-const escalationDenied = (refusal: DispatchModeRefusal) =>
+export const escalationDenied = (refusal: DispatchModeRefusal) =>
   new OrchestratorMcpFailure({
     code:
       refusal.mode === "runtime"

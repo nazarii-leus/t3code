@@ -5,12 +5,14 @@ import {
   ProjectId,
   type OrchestrationV2ThreadShell,
   ProviderInstanceId,
+  type RuntimeMode,
   type SidebarFolderEntry,
   threadFolderOf,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import { McpSchema, McpServer } from "effect/ai";
 import { expect } from "vite-plus/test";
 
@@ -23,13 +25,24 @@ import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import { OrchestratorDispatchError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  DispatchModeLimit,
+  exceededDispatchModeLimit,
+} from "../../../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import { editThreadFolder } from "../../threadFolders.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 
-type Tagged = { id: string; tags: string[]; archived?: boolean; asks?: boolean };
+type Tagged = {
+  id: string;
+  tags: string[];
+  archived?: boolean;
+  asks?: boolean;
+  runtimeMode?: RuntimeMode;
+};
 const pendingQuestion = { id: "pick", header: "Choice", question: "Which one?", options: [] };
 
 /** Agents' folder tools over threads and settings that keep what the tools change. */
@@ -42,12 +55,16 @@ const machine = (input: {
   /** Moves of a thread to another project, and the refusal to give instead. */
   readonly moves?: Array<{ threadId: string; projectId: string }>;
   readonly moveRefusal?: string;
+  readonly refuseRemoval?: (threadId: string) => boolean;
 }) => {
   const asked: string[] = [];
   let onDispatch: Effect.Effect<unknown> = Effect.void;
   const shellOf = (thread: Tagged) =>
     ({
-      ...McpToolAccessTestkit.liveThreadShell(ThreadId.make(thread.id)),
+      ...McpToolAccessTestkit.liveThreadShell(
+        ThreadId.make(thread.id),
+        thread.runtimeMode === undefined ? {} : { runtimeMode: thread.runtimeMode },
+      ),
       title: `Title of ${thread.id}`,
       tags: [...thread.tags],
       pendingRuntimeRequest: thread.asks === true ? { kind: "user_input" } : null,
@@ -171,15 +188,42 @@ const machine = (input: {
               }) as never,
           ),
         dispatch: (command) =>
-          Effect.suspend(() => {
+          Effect.gen(function* () {
             if (command.type === "thread.tag.set") {
+              const limit = yield* DispatchModeLimit;
+              const target = find(command.threadId);
+              const mode =
+                limit === undefined ? undefined : exceededDispatchModeLimit(limit, target);
+              if (mode !== undefined) {
+                if (limit?.refused !== undefined) {
+                  yield* Ref.set(limit.refused, {
+                    threadId: target.id,
+                    runtimeMode: target.runtimeMode,
+                    interactionMode: target.interactionMode,
+                    mode,
+                  });
+                }
+                return yield* new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "The thread's modes exceed the caller's.",
+                });
+              }
+              if (!command.tagged && input.refuseRemoval?.(command.threadId)) {
+                return yield* new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "Could not remove the old folder tag.",
+                });
+              }
               const thread = input.threads.find((entry) => entry.id === command.threadId)!;
               thread.tags = thread.tags.filter((tag) => tag !== command.tag);
               if (command.tagged) thread.tags.push(command.tag);
             }
             const during = onDispatch;
             onDispatch = Effect.void;
-            return during.pipe(Effect.as({ sequence: 1 } as never));
+            yield* during;
+            return { sequence: 1 };
           }) as never,
       }),
     ),
@@ -378,6 +422,63 @@ it.effect("treats a child with no folder of its own as in its parent's", () => {
     });
     yield* call("t3_thread_organize", { action: "move", threadId: "child", folder: "Team" });
     expect(folders()).toEqual({ lead: "Acme", child: "Team", below: "Team" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("reports a moved parent and refused descendant so the descendant can be retried", () => {
+  const threads: Tagged[] = [
+    { id: "lead", tags: ["in:Acme"], runtimeMode: "approval-required" },
+    { id: "child", tags: ["parent:lead", "in:Acme"], runtimeMode: "full-access" },
+  ];
+  const { call, folders, layer } = machine({ threads, folders: [] });
+  return Effect.gen(function* () {
+    expect(yield* call("t3_thread_organize", { action: "move", folder: "Team" })).toMatchObject({
+      sequence: 1,
+      rows: [
+        { threadId: "lead", status: "moved", appliedTagChanges: 2 },
+        {
+          threadId: "child",
+          status: "failed",
+          appliedTagChanges: 0,
+          error: {
+            code: "runtime_mode_escalation_denied",
+            message: expect.stringContaining('Thread "child"'),
+          },
+        },
+      ],
+    });
+    expect(folders()).toEqual({ lead: "Team", child: "Acme" });
+    threads[0]!.runtimeMode = "full-access";
+    expect(
+      yield* call("t3_thread_organize", { action: "move", threadId: "child", folder: "Team" }),
+    ).toMatchObject({ rows: [{ threadId: "child", status: "moved", appliedTagChanges: 2 }] });
+    expect(folders()).toEqual({ lead: "Team", child: "Team" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("reports a move that added the destination tag but could not remove the old one", () => {
+  const threads: Tagged[] = [{ id: "lead", tags: ["in:Acme"] }];
+  let refuseRemoval = true;
+  const { call, layer } = machine({ threads, folders: [], refuseRemoval: () => refuseRemoval });
+  return Effect.gen(function* () {
+    const move = { action: "move", folder: "Team" };
+    expect(yield* call("t3_thread_organize", move)).toMatchObject({
+      sequence: 1,
+      rows: [
+        {
+          threadId: "lead",
+          status: "partially_moved",
+          appliedTagChanges: 1,
+          error: { message: "Could not remove the old folder tag." },
+        },
+      ],
+    });
+    expect(threads[0]!.tags).toEqual(["in:Acme", "in:Team"]);
+    refuseRemoval = false;
+    expect(yield* call("t3_thread_organize", move)).toMatchObject({
+      rows: [{ threadId: "lead", status: "moved", appliedTagChanges: 1 }],
+    });
+    expect(threads[0]!.tags).toEqual(["in:Team"]);
   }).pipe(Effect.provide(layer));
 });
 
