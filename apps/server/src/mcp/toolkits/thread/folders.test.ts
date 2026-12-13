@@ -504,11 +504,19 @@ it.effect("returns the sequence of the last folder write of a move", () => {
 });
 
 it.effect("reports a move that added the destination tag but could not remove the old one", () => {
-  const threads: Tagged[] = [{ id: "lead", tags: ["in:Acme"] }];
+  const threads: Tagged[] = [
+    { id: "lead", tags: ["in:Acme"] },
+    { id: "child", tags: ["parent:lead", "in:Acme"] },
+  ];
   let refuseRemoval = true;
-  const { call, layer } = machine({ threads, folders: [], refuseRemoval: () => refuseRemoval });
+  const { call, folders, layer } = machine({
+    threads,
+    folders: [],
+    refuseRemoval: (threadId) => refuseRemoval && threadId === "lead",
+  });
   return Effect.gen(function* () {
     const move = { action: "move", folder: "Team" };
+    // It already shows in Team, so the threads under it follow.
     expect(yield* call("t3_thread_organize", move)).toMatchObject({
       sequence: 1,
       rows: [
@@ -518,12 +526,17 @@ it.effect("reports a move that added the destination tag but could not remove th
           appliedTagChanges: 1,
           error: { message: "Could not remove the old folder tag." },
         },
+        { threadId: "child", status: "moved", appliedTagChanges: 2 },
       ],
     });
     expect(threads[0]!.tags).toEqual(["in:Acme", "in:Team"]);
+    expect(folders()).toEqual({ lead: "Team", child: "Team" });
     refuseRemoval = false;
     expect(yield* call("t3_thread_organize", move)).toMatchObject({
-      rows: [{ threadId: "lead", status: "moved", appliedTagChanges: 1 }],
+      rows: [
+        { threadId: "lead", status: "moved", appliedTagChanges: 1 },
+        { threadId: "child", status: "unchanged", appliedTagChanges: 0 },
+      ],
     });
     expect(threads[0]!.tags).toEqual(["in:Team"]);
   }).pipe(Effect.provide(layer));

@@ -616,13 +616,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               },
             };
           });
-          // The threads under it follow only a thread that moved whole; one that could not move fails the call.
+          // The threads under it follow it into its new folder; if nothing of it moved, the call fails.
           const first = yield* moveRow(projection.thread);
           if (first.row.status === "failed" && first.error !== undefined) return yield* first.error;
-          const outcomes = [
-            first,
-            ...(first.error === undefined ? yield* Effect.forEach(children, moveRow) : []),
-          ];
+          const outcomes = [first, ...(yield* Effect.forEach(children, moveRow))];
           return {
             sequence: Math.max(...outcomes.map((outcome) => outcome.sequence)),
             rows: outcomes.map(({ row }) => row),
