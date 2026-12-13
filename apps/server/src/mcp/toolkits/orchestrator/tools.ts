@@ -233,7 +233,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new threads in this checkout: top-level, or your child sessions with `parent:'self'`. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. Each row reports created, replayed, or failed in input order. Retry the same batch with the same `clientRequestId` to avoid duplicates.",
+    "Create new threads in this checkout: top-level, or your child sessions with `parent:'self'`. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. `rows`: each thread's result in input order (created, replayed or failed). Resend the batch with the same `clientRequestId` to retry failed rows without creating the others twice.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
