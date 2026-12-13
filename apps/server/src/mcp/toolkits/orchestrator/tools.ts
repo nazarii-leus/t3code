@@ -124,7 +124,7 @@ const TaskStatusTool = Tool.make("task_status", {
 
 const TaskCancelTool = Tool.make("task_cancel", {
   description:
-    "Stop one delegated task by `taskId`. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result. Other input queued in its threads stays held, listed in `remainingQueued`; leave it to the user.",
+    "Stop one delegated task by `taskId`. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result. Other input queued in its threads stays held for the user, listed in `remainingQueued` for a task on this machine; tell the user rather than removing it.",
   parameters: OrchestratorMcpTaskCancelInput,
   success: OrchestratorMcpTaskCancelResult,
   failure: OrchestratorMcpFailure,
@@ -233,7 +233,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new threads in this checkout: top-level, or your child sessions with `parent:'self'`. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. `rows`: each thread's result in input order (created, replayed or failed); a failed row with a `thread` was created. If no row succeeds, the call fails. To retry failed rows without creating the others twice, resend the same batch unchanged with the same `clientRequestId` in this session; a changed row goes in a new call.",
+    "Create new threads in this checkout: top-level, or your child sessions with `parent:'self'`. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. `rows`: each thread's result in input order (created, replayed or failed); a failed row with a `thread` was created. If no thread was created, the call fails. To retry failed rows, resend the same batch unchanged with the same `clientRequestId`; created threads are replayed. A changed row needs a new `clientRequestId`.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,

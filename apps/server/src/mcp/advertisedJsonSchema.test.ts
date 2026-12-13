@@ -135,7 +135,7 @@ it("describes the family tools and which threads archive and unarchive take", ()
   expect(batch.description).toContain("your child sessions with `parent:'self'`");
   expect(advertisedOptions(launch, ["parent"])).toMatchObject({
     description: expect.stringMatching(
-      /depth limit; the new thread must start in this environment.*Delegated tasks and provider subagents/,
+      /depth limit; the new thread must start on this machine.*Delegated tasks and provider subagents/,
     ),
   });
   expect(advertisedOptions(launch, ["workspaceStrategy"])).toMatchObject({

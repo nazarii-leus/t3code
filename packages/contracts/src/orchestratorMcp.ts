@@ -279,7 +279,7 @@ export type OrchestratorMcpTaskCancelInput = typeof OrchestratorMcpTaskCancelInp
 export const OrchestratorMcpTaskCancelResult = Schema.Struct({
   taskId: NodeId,
   status: Schema.Literals(["cancel_requested", "completed", "failed", "cancelled", "interrupted"]),
-  /** Queued runs left held in the task's threads: input from the user or from threads outside the task. */
+  /** Queued runs left held in the task's threads: input from anyone but the caller and the task's own threads. */
   remainingQueued: Schema.optional(
     Schema.Array(Schema.Struct({ threadId: ThreadId, runIds: Schema.Array(RunId) })),
   ),
@@ -298,7 +298,7 @@ export const OrchestratorMcpThreadReply = Schema.Boolean.annotate({
 
 export const OrchestratorMcpThreadParent = Schema.Literal("self").annotate({
   description:
-    "Make this a child session of the calling thread, within the depth limit; the new thread must start in this environment. Delegated tasks and provider subagents cannot set it.",
+    "Make this a child session of the calling thread, within the depth limit; the new thread must start on this machine. Delegated tasks and provider subagents cannot set it.",
 });
 
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
