@@ -9024,16 +9024,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const child = fixture.id("child");
       const grandchild = fixture.id("grandchild");
       const greatGrandchild = fixture.id("great-grandchild");
+      const archivedBefore = fixture.id("archived-before");
+      const fork = fixture.id("fork");
       const kept = fixture.id("kept");
       const keptChild = fixture.id("kept-child");
       yield* fixture.create(parent);
       yield* fixture.create(child, [threadParentTag(parent)]);
       yield* fixture.create(grandchild, [threadParentTag(child)]);
       yield* fixture.create(greatGrandchild, [threadParentTag(grandchild)]);
+      yield* fixture.create(archivedBefore, [threadParentTag(grandchild)]);
       yield* fixture.create(kept);
       yield* fixture.create(keptChild, [threadParentTag(kept)]);
-      for (const id of [child, grandchild, greatGrandchild, kept, keptChild]) {
+      let task: ThreadId | undefined;
+      for (const id of [child, grandchild, greatGrandchild, archivedBefore, kept, keptChild]) {
         yield* fixture.send(id, "first");
+        if (id === grandchild) {
+          task = yield* fixture.finishedDelegatedTask(grandchild, "task", {
+            state: "delivered",
+            observedByRunId: null,
+          });
+        }
         yield* fixture.completeRun(id);
         yield* fixture.orchestrator.dispatch({
           type: "thread.visit",
@@ -9042,13 +9052,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           visitedAt: DateTime.formatIso(yield* DateTime.now),
         });
       }
+      yield* fixture.orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make(`${fork}:fork`),
+        sourceThreadId: grandchild,
+        targetThreadId: fork,
+        sourcePoint: { type: "run", runId: (yield* fixture.projection(grandchild)).runs[0]!.id },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* fixture.archive(archivedBefore);
+      const taken = [child, grandchild, greatGrandchild, task!, fork];
 
       const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
       assert.deepEqual(
         children.map((entry) => [entry.threadId, entry.status]),
         [[child, "archived"]],
       );
-      for (const id of [child, grandchild, greatGrandchild]) {
+      for (const id of taken) {
         assert.isNotNull(yield* fixture.archivedAt(id));
       }
       yield* fixture.orchestrator.dispatch({
@@ -9056,9 +9077,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make(`${child}:unarchive`),
         threadId: child,
       });
-      for (const id of [child, grandchild, greatGrandchild]) {
+      for (const id of taken) {
         assert.isNull(yield* fixture.archivedAt(id));
       }
+      // A session archived on its own before the close stays archived.
+      assert.isNotNull(yield* fixture.archivedAt(archivedBefore));
 
       // Archiving a thread itself leaves its child sessions as they are.
       yield* fixture.orchestrator.dispatch({
@@ -9297,7 +9320,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       const ready = yield* Deferred.make<void>();
       const proceed = yield* Deferred.make<void>();
-      // The archive reads the closed child's family before it locks the threads below it.
+      // The close's first read of the child's family comes before it locks the threads below
+      // it; the check under the lock must find work that started in between.
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const read = projections.listChildSessionIds;
       let paused = false;

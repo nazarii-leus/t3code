@@ -815,6 +815,26 @@ it.effect("sends nothing when a wake queued behind a running turn is dropped", (
   }),
 );
 
+it.effect("sends nothing when a dropped wake continues a turn that still runs", () =>
+  Effect.gen(function* () {
+    const runs = [run("r1", "running"), run("r2", "queued")];
+    const messages = [
+      fromLead("m1", "r1"),
+      { ...fromApp("m2", "r2"), notification: { source: { kind: "command" }, sourceRunId: "r1" } },
+    ];
+    const { dispatched, ended } = harness(runs, messages);
+    runs[1] = run("r2", "cancelled", { startedAt: null });
+    yield* ended("r2", "cancelled");
+    expect(dispatched).toEqual([]);
+    runs[0] = run("r1", "completed");
+    messages.push(answer("r1", "Committed 7c512d6."));
+    yield* ended("r1", "completed");
+    expect(cards(dispatched)).toEqual([
+      ["server:child-result:child:r1:lead", expect.stringContaining("Committed 7c512d6.")],
+    ]);
+  }),
+);
+
 it.effect(
   "answers a message steered into a running turn, and sends no card for its empty slot",
   () =>
