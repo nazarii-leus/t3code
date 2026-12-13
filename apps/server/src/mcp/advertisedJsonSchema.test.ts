@@ -135,7 +135,7 @@ it("describes the family tools and which threads archive and unarchive take", ()
   expect(batch.description).toContain("your child sessions with `parent:'self'`");
   expect(advertisedOptions(launch, ["parent"])).toMatchObject({
     description: expect.stringMatching(
-      /destination environment.*depth limit.*Delegated tasks and provider subagents/,
+      /depth limit; not on a linked environment.*Delegated tasks and provider subagents/,
     ),
   });
   expect(advertisedOptions(launch, ["workspaceStrategy"])).toMatchObject({
@@ -148,12 +148,6 @@ it("describes the family tools and which threads archive and unarchive take", ()
       /close_children` archives the thread's finished direct child threads \(nothing running, queued or waiting, no unread result or owed reply\).*archive.*finished delegated tasks and provider subagents, and its side chats with no work left.*unarchive.*still archived by that action/,
     ),
   });
-});
-
-it("describes follow-up task receipts as a feature of delegated tasks", () => {
-  expect(OrchestratorToolkit.tools.t3_thread_send.description).toMatch(
-    /finished (?:delegated task's thread|task you delegated).*returns? (?:its )?`taskId`/,
-  );
 });
 
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {

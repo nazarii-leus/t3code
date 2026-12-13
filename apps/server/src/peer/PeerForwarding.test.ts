@@ -826,7 +826,7 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       });
       expect(failureOf(launch)).toMatchObject({
         code: "invalid_request",
-        message: expect.stringContaining("Pass a parent thread ID from the linked environment"),
+        message: expect.stringContaining("cannot be a child session of this thread"),
       });
       const list = yield* a.call("thread:laptop-full", "t3_thread_list", {
         environmentId: box.environmentId,
@@ -834,7 +834,7 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       });
       expect(failureOf(list)).toMatchObject({
         code: "invalid_request",
-        message: expect.stringContaining("Pass a parent thread ID from the linked environment"),
+        message: expect.stringContaining("Pass a thread id from that environment"),
       });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
 

@@ -40,7 +40,7 @@ describe("T3 thread family instructions", () => {
       "lost responses and retries",
       /response was lost may still have acted, and a retry can repeat the work even with the same request id\. Check with `t3_thread_family` or `t3_thread_read` before you retry\./,
     ],
-    ["thread reads in read-only sessions", /In read-only sessions, use `t3_thread_read_only`\./],
+    ["thread reads where t3_thread_read is denied", /If it is denied, use `t3_thread_read_only`\./],
     [
       "who cannot start child sessions",
       /Delegated tasks and provider subagents cannot start child sessions/,

@@ -179,17 +179,14 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
-    const selfParentField =
+    const selfRefusal =
       toolName === "t3_thread_launch" && args.parent === "self"
-        ? "parent"
+        ? 'parent: "self" works only in this environment: a thread on a linked environment cannot be a child session of this thread.'
         : toolName === "t3_thread_list" && args.subSessionOf === "self"
-          ? "subSessionOf"
+          ? 'subSessionOf: "self" names this thread, which is not on the linked environment. Pass a thread id from that environment.'
           : undefined;
-    if (selfParentField !== undefined) {
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: `${selfParentField}: self refers to a thread in this environment. Pass a parent thread ID from the linked environment.`,
-      });
+    if (selfRefusal !== undefined) {
+      return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: selfRefusal });
     }
     if (toolName === "t3_thread_send" && args.reply === true) {
       return yield* new OrchestratorMcpFailure({

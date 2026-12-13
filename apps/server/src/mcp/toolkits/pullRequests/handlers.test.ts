@@ -1779,7 +1779,7 @@ describe("source control tools", () => {
         .pipe(Effect.flip);
       expect(error.message).toContain("Applied title. Failed to apply addLabels.");
       expect(error.message).toContain("Label does not exist.");
-      expect(error.message).toContain("Pending state.");
+      expect(error.message).toContain("Not attempted: state.");
     }),
   );
 });

@@ -1417,7 +1417,7 @@ const make = Effect.gen(function* () {
                 .map(([field]) => field)
                 .join(", ");
               return new PullRequestForgeError({
-                detail: `Applied ${applied}. Failed to apply ${fields}. ${error.message}${pending === "" ? "" : ` Pending ${pending}.`}`,
+                detail: `Applied ${applied}. Failed to apply ${fields}. ${error.message}${pending === "" ? "" : ` Not attempted: ${pending}.`}`,
                 ...forgeFailureReason(error),
                 cause: error,
               });
