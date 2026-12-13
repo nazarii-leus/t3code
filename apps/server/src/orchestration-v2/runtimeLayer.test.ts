@@ -8889,7 +8889,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.match(byThread.get(fixture.id("queued"))?.reason ?? "", /queued/);
       assert.match(byThread.get(fixture.id("question"))?.reason ?? "", /question/);
       assert.match(byThread.get(fixture.id("unread"))?.reason ?? "", /unread/);
-      assert.match(byThread.get(fixture.id("ancestor"))?.reason ?? "", /descendant/);
+      assert.match(
+        byThread.get(fixture.id("ancestor"))?.reason ?? "",
+        /^Below thread .*-ancestor, thread .*-grandchild is still running/,
+      );
       assert.deepInclude(children, { threadId: null, taskId, status: "hidden" });
       assert.isNotNull(yield* fixture.archivedAt(fixture.id("finished")));
       for (const name of cases.slice(1)) assert.isNull(yield* fixture.archivedAt(fixture.id(name)));
@@ -8914,6 +8917,64 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       yield* orchestrator.unhideChildTask(parent, taskId);
       assert.isTrue((yield* family(false)).some((child) => child.taskId === taskId));
+    }),
+  );
+
+  it.effect("closes children whose answers reached the agent that asked, opened or not", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("close-children-answered");
+      const parent = fixture.id("parent");
+      const child = fixture.id("child");
+      const grandchild = fixture.id("grandchild");
+      const typed = fixture.id("typed");
+      yield* fixture.create(parent);
+      yield* fixture.create(child, [threadParentTag(parent)]);
+      yield* fixture.create(grandchild, [threadParentTag(child)]);
+      yield* fixture.create(typed, [threadParentTag(parent)]);
+      const ask = (receiver: ThreadId, sender: ThreadId) =>
+        fixture.orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${receiver}:ask`),
+          threadId: receiver,
+          messageId: MessageId.make(`${receiver}:ask`),
+          text: "Find the codeword.",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+      const readAnswer = (source: ThreadId, requester: ThreadId) =>
+        Effect.gen(function* () {
+          const runId = (yield* fixture.projection(source)).runs[0]!.id;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          yield* makeReplyDeliveries(fs, path, stateDir).settle(
+            { source, runId, requester },
+            { state: "read" },
+          );
+        }).pipe(Effect.provide(layerPlatformTest));
+      yield* ask(child, parent);
+      yield* ask(grandchild, child);
+      yield* fixture.send(typed, "first");
+      for (const id of [child, grandchild, typed]) {
+        yield* fixture.completeRun(id);
+        yield* fixture.orchestrator.dispatch({
+          type: "thread.mark-unread",
+          threadId: id,
+          commandId: CommandId.make(`${id}:unread`),
+        });
+      }
+      yield* readAnswer(child, parent);
+      yield* readAnswer(grandchild, child);
+
+      assert.equal(yield* fixture.orchestrator.countClosableChildren(parent), 1);
+      const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
+      const byThread = new Map(children.map((entry) => [entry.threadId, entry]));
+      assert.equal(byThread.get(child)?.status, "archived");
+      assert.equal(byThread.get(typed)?.reason, `Thread ${typed} has an unread result.`);
     }),
   );
 
@@ -9164,7 +9225,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* Deferred.succeed(proceed, undefined);
       const { children } = yield* Fiber.join(close);
       assert.equal(children[0]?.status, "skipped");
-      assert.match(children[0]?.reason ?? "", /descendant/);
+      assert.match(children[0]?.reason ?? "", /^Below thread .*-child, thread .*-grandchild /);
       assert.isNull(yield* fixture.archivedAt(child));
     }),
   );

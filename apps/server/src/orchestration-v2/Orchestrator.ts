@@ -2489,7 +2489,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         visitedAt != null &&
         DateTime.isGreaterThan(latest.completedAt, visitedAt)
       ) {
-        return blocked("has an unread result.");
+        // An agent's question is answered when its reply is read, checked below; the user's own
+        // question waits for the user.
+        const { messages } = yield* projectionStore
+          .getThreadRecords(threadId, ["messages"], { messageRoles: ["user"] })
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+        const request = messages.findLast(
+          (message) => message.createdBy === "user" || message.senderThreadId != null,
+        );
+        if (request?.createdBy === "user") return blocked("has an unread result.");
       }
       if (
         yield* check.readsReplies.pipe(
@@ -2583,7 +2591,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (blocker !== null) {
       return blocker.threadId === threadId
         ? `Thread ${threadId} ${blocker.reason}`
-        : `Thread ${threadId} has unfinished work in a descendant. Thread ${blocker.threadId} ${blocker.reason}`;
+        : `Below thread ${threadId}, thread ${blocker.threadId} ${blocker.reason}`;
     }
     const records = yield* readWorkRecords(threadId);
     const latest = records.runs.at(-1);
@@ -2629,7 +2637,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const check = yield* makeArchiveCheck(threadId, true);
     let count = 0;
     for (const child of children) {
-      if (!child.finished || child.unreadResult) continue;
+      if (!child.finished) continue;
       if ((yield* childEntryBlocker(threadId, child, check)) === null) count++;
     }
     return count;

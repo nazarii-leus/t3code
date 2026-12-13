@@ -145,7 +145,7 @@ it("describes the family tools and which threads archive and unarchive take", ()
   });
   expect(advertisedOptions(organize, ["action"])).toMatchObject({
     description: expect.stringMatching(
-      /close_children` archives the thread's finished direct child threads \(nothing running, queued or waiting, no unread result or owed reply\).*archive.*finished delegated tasks and provider subagents, and its side chats with no work left.*unarchive.*still archived by that action/,
+      /close_children` archives the thread's finished direct child threads \(nothing running, queued or waiting, no reply owed, no unread answer to a message the user typed there\).*archive.*finished delegated tasks and provider subagents, and its side chats with no work left.*unarchive.*still archived by that action/,
     ),
   });
 });
