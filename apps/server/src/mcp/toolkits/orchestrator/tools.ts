@@ -296,9 +296,9 @@ const ThreadReadTool = Tool.make("t3_thread_read", {
 
 const ThreadReadOnlyTool = Tool.make("t3_thread_read_only", {
   ...threadReadDefinition,
-  description: `${threadReadDescription} Read-only. To mark a child's final result delivered, use \`t3_thread_read\`. ${threadReadLinkInstruction}`,
+  description: `${threadReadDescription} Read-only: a child's final result read here is not marked delivered, so it still reaches you; \`t3_thread_read\` marks it. ${threadReadLinkInstruction}`,
 })
-  .annotate(Tool.Title, "Read a T3 thread")
+  .annotate(Tool.Title, "Read a T3 thread without marking results delivered")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)

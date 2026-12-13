@@ -57,7 +57,7 @@ describe("threadPlaceNote", () => {
         "[Customers, by the user] Each subfolder is one customer site.",
         '[Customers / Acme, by the agent in thread "Site setup" (thread-setup)] Site Acme. Card: SITE.md in the project.',
         'Folder tools: t3_folder, t3_thread_list {"folder":"Customers/Acme"}, t3_thread_organize.',
-        "Any other session, in any folder or project: find it with t3_thread_search or t3_thread_list, read it with t3_thread_read (t3_thread_read_only if that is denied), write to it with t3_thread_send.",
+        "Any other session, in any folder or project: find it with t3_thread_search or t3_thread_list, read it with t3_thread_read, write to it with t3_thread_send.",
       ].join("\n"),
     );
   });

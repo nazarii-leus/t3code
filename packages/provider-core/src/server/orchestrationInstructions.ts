@@ -23,7 +23,7 @@ Ordinary coding tasks need no T3 tools.
 - Send at most one message per turn to the same thread. T3 refuses agent messages that start with a slash command or skill invocation, and a child's \`mode:"restart"\` or \`freshContext:true\` to its parent.
 - If \`t3_thread_send\` or \`t3_thread_wait\` reports a held queue, tell the user its \`reason\` and don't resend; only the user can release it.
 - A T3 tool whose response was lost may still have acted, and a retry can repeat the work even with the same request id. Check with \`t3_thread_family\` or \`t3_thread_read\` before you retry.
-- Given a thread id, \`t3_thread_read\` it before you answer about it. If it is denied, use \`t3_thread_read_only\`. Asked to settle a thread, this one too: \`t3_thread_organize\`.
+- Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
