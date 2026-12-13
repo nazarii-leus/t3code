@@ -187,6 +187,8 @@ const make = Effect.gen(function* () {
       (run) => run.ordinal > ended.ordinal && run.queueHeld !== true && LIVE.has(run.status),
     );
     const result = work.findLast((run) => !cancelledBeforeStart(run)) ?? work[0];
+    // A wake dropped behind a running turn: that turn's own end brings the answer.
+    if (!ENDED.has(result.status)) return null;
     const stopped = result.status === "cancelled" || result.status === "interrupted";
     const failure = result.status === "failed" ? yield* failureOf(result) : undefined;
     const limited = failure?.class === "usage_limit";
