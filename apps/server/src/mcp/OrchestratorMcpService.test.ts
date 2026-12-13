@@ -2760,6 +2760,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ThreadManagementService.ThreadManagementService,
           Effect.gen(function* () {
             const threads = yield* ThreadManagementService.ThreadManagementService;
+            const settings = yield* ServerSettings.ServerSettingsService;
             return {
               ...threads,
               dispatch: (command) =>
@@ -2771,7 +2772,24 @@ describe("OrchestratorMcpService provider resolution", () => {
                         cause: "The second creation could not be committed.",
                       }),
                     )
-                  : threads.dispatch(command),
+                  : threads.dispatch(command).pipe(
+                      Effect.tap(() =>
+                        command.type === "thread.create" && command.title === "Last enabled row"
+                          ? settings
+                              .updateSettings({
+                                projectSettingsOverrides: {
+                                  [projectId]: {
+                                    providerInstances: {
+                                      [codexInstanceId]: { enabled: false },
+                                      [altInstanceId]: { enabled: false },
+                                    },
+                                  },
+                                },
+                              })
+                              .pipe(Effect.orDie)
+                          : Effect.void,
+                      ),
+                    ),
             } satisfies ThreadManagementService.ThreadManagementService["Service"];
           }),
         ).pipe(Layer.provideMerge(layerThreads));
@@ -2797,7 +2815,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          const settings = yield* ServerSettings.ServerSettingsService;
           yield* orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
@@ -2983,16 +3000,17 @@ describe("OrchestratorMcpService provider resolution", () => {
             assert.equal(projection.thread.title, titleCase.expected);
           }
 
-          yield* settings.updateSettings({
-            projectSettingsOverrides: {
-              [projectId]: {
-                providerInstances: {
-                  [codexInstanceId]: { enabled: false },
-                  [altInstanceId]: { enabled: false },
-                },
-              },
-            },
+          const accessChanged = yield* service.createThreads(scope, {
+            threads: [
+              { ...request.threads[0]!, title: "Last enabled row" },
+              { ...request.threads[0]!, title: "Provider disabled" },
+            ],
+            clientRequestId: "provider-disabled-during-batch",
           });
+          expect(accessChanged.rows).toMatchObject([
+            { status: "created", thread: { title: "Last enabled row" } },
+            { status: "failed", error: { code: "invalid_request" } },
+          ]);
           expect(yield* service.createThreads(scope, withPrompt)).toEqual({
             threads: started.threads,
             rows: [{ status: "replayed", thread: started.threads[0] }],

@@ -1878,7 +1878,7 @@ const make = Effect.gen(function* () {
   const assertTargetEnabledForProject = (
     parent: Pick<OrchestrationV2ThreadProjection, "thread">,
     commandId: CommandId,
-    target: ResolvedTarget,
+    target: Pick<ResolvedTarget, "modelSelection">,
   ) =>
     threadManagement
       .assertProviderInstanceEnabled({
@@ -3805,6 +3805,7 @@ const make = Effect.gen(function* () {
               titleRenamed,
             } = plan.success;
             return Effect.gen(function* () {
+              yield* assertTargetEnabledForProject(parent, commandId, selection);
               const created = yield* threadManagement
                 .dispatch({
                   type: "thread.create",
