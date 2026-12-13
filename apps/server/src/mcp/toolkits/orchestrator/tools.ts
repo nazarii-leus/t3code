@@ -261,7 +261,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadFamilyTool = Tool.make("t3_thread_family", {
   description:
-    "List a thread's child sessions, forks, delegated tasks, provider subagents, and linked tasks. Linked tasks use the local task record. `unreadResult`: the user has not opened it since it finished, or a task's result is still on its way; your own reads do not change it.",
+    "List a thread's child sessions, forks, delegated tasks, provider subagents, and linked tasks. Linked tasks use the local task record. `unreadResult`: it finished, not stopped, after the user last opened it, or a task's result is still on its way; your own reads do not change it.",
   parameters: OrchestratorMcpThreadFamilyInput,
   success: OrchestratorMcpThreadFamilyResult,
   failure: OrchestratorMcpFailure,
@@ -277,7 +277,7 @@ const threadReadDescription =
   "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`.";
 const threadReadLinkInstruction = "In your reply, name it as its `link` verbatim.";
 const threadReadParentNote =
-  "`parent` is the thread it is a child of, a child session's too; `parentThreadId` is set only for forks, tasks and provider subagents.";
+  "`parent` is the thread it is a child of, a child session's too, and null for a side chat or a detached thread; `parentThreadId` is the thread a fork, side chat, task or provider subagent came from, and null for a child session.";
 const threadReadDefinition = {
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadResult,
