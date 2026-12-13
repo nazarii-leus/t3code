@@ -150,6 +150,12 @@ it("describes the family tools and which threads archive and unarchive take", ()
   });
 });
 
+it("describes follow-up task receipts as a feature of delegated tasks", () => {
+  expect(OrchestratorToolkit.tools.t3_thread_send.description).toMatch(
+    /finished (?:delegated task's thread|task you delegated).*returns? (?:its )?`taskId`/,
+  );
+});
+
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
   const schema = advertisedJsonSchema(ThreadToolkit.tools.t3_queue) as {
     properties: Record<string, unknown>;
