@@ -8927,10 +8927,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const child = fixture.id("child");
       const grandchild = fixture.id("grandchild");
       const typed = fixture.id("typed");
+      const typedThenAsked = fixture.id("typed-then-asked");
+      const seenThenAsked = fixture.id("seen-then-asked");
       yield* fixture.create(parent);
       yield* fixture.create(child, [threadParentTag(parent)]);
       yield* fixture.create(grandchild, [threadParentTag(child)]);
-      yield* fixture.create(typed, [threadParentTag(parent)]);
+      for (const id of [typed, typedThenAsked, seenThenAsked]) {
+        yield* fixture.create(id, [threadParentTag(parent)]);
+      }
+      // Ends the thread's newest run; the clock moves on so each run ends later than the last.
+      const finish = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const run = (yield* fixture.projection(threadId)).runs.at(-1)!;
+          const now = yield* DateTime.now;
+          yield* fixture.write([
+            {
+              id: EventId.make(`${run.id}:completed`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ]);
+          yield* TestClock.adjust("1 second");
+        });
       const ask = (receiver: ThreadId, sender: ThreadId) =>
         fixture.orchestrator.dispatch({
           type: "message.dispatch",
@@ -8947,7 +8968,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
       const readAnswer = (source: ThreadId, requester: ThreadId) =>
         Effect.gen(function* () {
-          const runId = (yield* fixture.projection(source)).runs[0]!.id;
+          const runId = (yield* fixture.projection(source)).runs.at(-1)!.id;
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -8956,25 +8977,43 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             { state: "read" },
           );
         }).pipe(Effect.provide(layerPlatformTest));
+      // A thread's first message marks it visited just before, so every answer below is unread.
       yield* ask(child, parent);
       yield* ask(grandchild, child);
       yield* fixture.send(typed, "first");
-      for (const id of [child, grandchild, typed]) {
-        yield* fixture.completeRun(id);
-        yield* fixture.orchestrator.dispatch({
-          type: "thread.mark-unread",
-          threadId: id,
-          commandId: CommandId.make(`${id}:unread`),
-        });
-      }
+      for (const id of [child, grandchild, typed]) yield* finish(id);
       yield* readAnswer(child, parent);
       yield* readAnswer(grandchild, child);
+      // The user's answer stays unread while a later agent's question is answered and read.
+      yield* fixture.send(typedThenAsked, "first");
+      yield* finish(typedThenAsked);
+      yield* ask(typedThenAsked, parent);
+      yield* finish(typedThenAsked);
+      yield* readAnswer(typedThenAsked, parent);
+      // The user opened the answer to their own message before the agent asked.
+      yield* fixture.send(seenThenAsked, "first");
+      yield* finish(seenThenAsked);
+      yield* fixture.orchestrator.dispatch({
+        type: "thread.visit",
+        threadId: seenThenAsked,
+        commandId: CommandId.make(`${seenThenAsked}:visited`),
+        visitedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* TestClock.adjust("1 second");
+      yield* ask(seenThenAsked, parent);
+      yield* finish(seenThenAsked);
+      yield* readAnswer(seenThenAsked, parent);
 
-      assert.equal(yield* fixture.orchestrator.countClosableChildren(parent), 1);
+      const closable = yield* fixture.orchestrator.countClosableChildren(parent);
       const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
       const byThread = new Map(children.map((entry) => [entry.threadId, entry]));
       assert.equal(byThread.get(child)?.status, "archived");
-      assert.equal(byThread.get(typed)?.reason, `Thread ${typed} has an unread result.`);
+      assert.isNotNull(yield* fixture.archivedAt(grandchild));
+      assert.equal(byThread.get(seenThenAsked)?.status, "archived");
+      for (const id of [typed, typedThenAsked]) {
+        assert.equal(byThread.get(id)?.reason, `Thread ${id} has an unread result.`);
+      }
+      assert.equal(closable, 2);
     }),
   );
 

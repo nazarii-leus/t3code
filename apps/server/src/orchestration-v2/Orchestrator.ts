@@ -2512,15 +2512,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         visitedAt != null &&
         DateTime.isGreaterThan(latest.completedAt, visitedAt)
       ) {
-        // An agent's question is answered when its reply is read, checked below; the user's own
-        // question waits for the user.
+        // An agent's question is answered when its reply is read, checked below; an answer to
+        // the user's own message waits for the user.
         const { messages } = yield* projectionStore
           .getThreadRecords(threadId, ["messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-        const request = messages.findLast(
-          (message) => message.createdBy === "user" || message.senderThreadId != null,
+        const typedRunIds = messages.flatMap((message) =>
+          message.createdBy === "user" && message.runId !== null ? [message.runId] : [],
         );
-        if (request?.createdBy === "user") return blocked("has an unread result.");
+        if (typedRunIds.length > 0) {
+          const { runs } = yield* projectionStore
+            .getThreadRecords(threadId, ["runs"], { runIds: typedRunIds })
+            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+          if (
+            runs.some(
+              (run) =>
+                run.completedAt != null &&
+                run.status !== "cancelled" &&
+                run.status !== "interrupted" &&
+                DateTime.isGreaterThan(run.completedAt, visitedAt),
+            )
+          )
+            return blocked("has an unread result.");
+        }
       }
       if (
         yield* check.readsReplies.pipe(
