@@ -1099,25 +1099,25 @@ const make = Effect.gen(function* () {
         messageId: input.messageId,
       });
     }
-    // A provider without interrupt-and-restart stops the turn and runs the
-    // restart as the next turn. Read from this command's own events, so a replay agrees.
-    const restartedAsNextTurn =
-      mode === "restart" &&
-      dispatched.storedEvents.some(
-        ({ event }) =>
+    // Read the committed restart from this command's events, including when a
+    // provider stops the turn and runs an explicit restart as the next turn.
+    const restarted = dispatched.storedEvents.some(
+      ({ event }) =>
+        (event.type === "run-attempt.created" &&
+          event.payload.runId === run.id &&
+          event.payload.reason === "steering_restart") ||
+        (mode === "restart" &&
           event.type === "turn-item.updated" &&
           event.payload.type === "run_interrupt_request" &&
-          event.payload.runId !== run.id,
-      );
-    const delivery: ThreadManagementSendResult["delivery"] = restartedAsNextTurn
+          event.payload.runId !== run.id),
+    );
+    const delivery: ThreadManagementSendResult["delivery"] = restarted
       ? "restarted"
       : turnItem === null || turnItem.inputIntent === "queued_turn"
         ? "queued"
         : turnItem.inputIntent === "turn_start"
           ? "started"
-          : mode === "restart"
-            ? "restarted"
-            : "steered";
+          : "steered";
     return { dispatch: dispatched, message, run, turnItem, delivery };
   });
 

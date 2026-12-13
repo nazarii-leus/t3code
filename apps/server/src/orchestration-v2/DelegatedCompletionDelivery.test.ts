@@ -2715,6 +2715,62 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }),
     );
 
+    it.effect("keeps a sibling's message outside the finished delegate's task records", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make("thread:sibling-followup-parent");
+        const projectId = ProjectId.make("project:sibling-followup");
+        const parentRunId = RunId.make("run:sibling-followup-parent");
+        const rootNodeId = NodeId.make("node:sibling-followup-parent");
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make("node:sibling-followup-seed"),
+          deliveryState: "acknowledged",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: "sibling-followup-child",
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          now,
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        const originalTasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        assert.isString(originalTasks.find((task) => task.id === child.taskId)?.result);
+        const messageId = MessageId.make("message:sibling-followup");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("command:sibling-followup"),
+          threadId: child.childThreadId,
+          senderThreadId: ThreadId.make("thread:sibling-followup-sender"),
+          messageId,
+          text: "What did you find?",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+          (row) => row.userMessageId === messageId,
+        );
+        assert.isDefined(run);
+        assert.isUndefined(run?.delegatedTaskId);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents,
+          originalTasks,
+        );
+      }),
+    );
+
     const outcomes = [
       "completed",
       "failed",

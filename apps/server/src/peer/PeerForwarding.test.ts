@@ -817,6 +817,27 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).sends).toEqual([]);
 
+      const launch = yield* a.call("thread:laptop-full", "t3_thread_launch", {
+        environmentId: box.environmentId,
+        projectId: boxProject,
+        title: "Start there",
+        modelSelection: { instanceId: "codex", model: "gpt-5" },
+        parent: "self",
+      });
+      expect(failureOf(launch)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("Pass a parent thread ID from the linked environment"),
+      });
+      const list = yield* a.call("thread:laptop-full", "t3_thread_list", {
+        environmentId: box.environmentId,
+        subSessionOf: "self",
+      });
+      expect(failureOf(list)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("Pass a parent thread ID from the linked environment"),
+      });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+
       // The box sees only the link's credential, so one that may not control
       // threads here may not reach them there either.
       const previewOnly = new Set<McpInvocationContext.McpCapability>(["preview"]);

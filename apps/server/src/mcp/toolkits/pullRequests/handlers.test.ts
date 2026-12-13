@@ -1703,6 +1703,7 @@ describe("source control tools", () => {
       const harness = yield* makeHarness({
         thread: branchThread,
         pullRequests: {
+          update: (input) => Effect.sync(() => void calls.push(["title", input.title])),
           setLabels: (input) =>
             Effect.sync(() => void calls.push(["labels", input.labels, input.applied])),
           reviewerCandidates: (input) =>
@@ -1749,10 +1750,36 @@ describe("source control tools", () => {
         ],
         ["action", "close"],
       ]);
+      const callCount = calls.length;
       const unknown = yield* harness
-        .call("pull_request_update", { requestReviewers: ["nobody"] })
+        .call("pull_request_update", { title: "Keep the old title", requestReviewers: ["nobody"] })
         .pipe(Effect.flip);
       expect(unknown.message).toContain("No reviewer named nobody");
+      expect(calls).toHaveLength(callCount);
+    }),
+  );
+
+  it.effect("reports applied PR changes when a later mutation fails", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          update: () => Effect.void,
+          setLabels: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "setLabels",
+                detail: "Label does not exist.",
+              }),
+            ),
+        },
+      });
+      const error = yield* harness
+        .call("pull_request_update", { title: "New title", addLabels: ["bad"], state: "closed" })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("Applied title. Failed to apply addLabels.");
+      expect(error.message).toContain("Label does not exist.");
+      expect(error.message).toContain("Pending state.");
     }),
   );
 });

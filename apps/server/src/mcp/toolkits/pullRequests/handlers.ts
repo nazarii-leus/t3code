@@ -1354,42 +1354,75 @@ const make = Effect.gen(function* () {
           });
         }
         const { target, ref } = yield* locate(input);
-        if (input.title !== undefined || input.body !== undefined) {
-          yield* pullRequests
-            .update({
-              ...ref,
-              ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.body === undefined ? {} : { body: input.body }),
-            })
-            .pipe(Effect.mapError(forgeFailure));
-        }
-        for (const [labels, applied] of [
-          [input.addLabels, true],
-          [input.removeLabels, false],
-        ] as const) {
-          if (labels !== undefined) {
-            yield* pullRequests
-              .setLabels({ ...ref, labels, applied })
-              .pipe(Effect.mapError(forgeFailure));
-          }
-        }
-        if (input.requestReviewers !== undefined) {
-          const reviewers = yield* Effect.forEach(input.requestReviewers, (name) =>
-            reviewerNamed(ref, name),
+        const reviewers =
+          input.requestReviewers === undefined
+            ? undefined
+            : yield* Effect.forEach(input.requestReviewers, (name) => reviewerNamed(ref, name));
+        const metadata = {
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.body === undefined ? {} : { body: input.body }),
+        };
+        const metadataFields = Object.keys(metadata);
+        const requested: ReadonlyArray<
+          readonly [string, Effect.Effect<unknown, PullRequestService.PullRequestError>] | undefined
+        > = [
+          metadataFields.length > 0
+            ? [metadataFields.join(", "), pullRequests.update({ ...ref, ...metadata })]
+            : undefined,
+          input.addLabels === undefined
+            ? undefined
+            : [
+                "addLabels",
+                pullRequests.setLabels({ ...ref, labels: input.addLabels, applied: true }),
+              ],
+          input.removeLabels === undefined
+            ? undefined
+            : [
+                "removeLabels",
+                pullRequests.setLabels({ ...ref, labels: input.removeLabels, applied: false }),
+              ],
+          reviewers === undefined
+            ? undefined
+            : [
+                "requestReviewers",
+                pullRequests.requestReviewers({ ...ref, reviewers, requested: true }),
+              ],
+          input.ready === undefined
+            ? undefined
+            : [
+                "ready",
+                pullRequests.runAction({ ...ref, action: input.ready ? "ready" : "draft" }),
+              ],
+          input.state === undefined
+            ? undefined
+            : [
+                "state",
+                pullRequests.runAction({
+                  ...ref,
+                  action: input.state === "closed" ? "close" : "reopen",
+                }),
+              ],
+        ];
+        const actions = requested.filter((action) => action !== undefined);
+        for (const [index, [fields, apply]] of actions.entries()) {
+          yield* apply.pipe(
+            Effect.mapError((error) => {
+              if (index === 0) return forgeFailure(error);
+              const applied = actions
+                .slice(0, index)
+                .map(([field]) => field)
+                .join(", ");
+              const pending = actions
+                .slice(index + 1)
+                .map(([field]) => field)
+                .join(", ");
+              return new PullRequestForgeError({
+                detail: `Applied ${applied}. Failed to apply ${fields}. ${error.message}${pending === "" ? "" : ` Pending ${pending}.`}`,
+                ...forgeFailureReason(error),
+                cause: error,
+              });
+            }),
           );
-          yield* pullRequests
-            .requestReviewers({ ...ref, reviewers, requested: true })
-            .pipe(Effect.mapError(forgeFailure));
-        }
-        if (input.ready !== undefined) {
-          yield* pullRequests
-            .runAction({ ...ref, action: input.ready ? "ready" : "draft" })
-            .pipe(Effect.mapError(forgeFailure));
-        }
-        if (input.state !== undefined) {
-          yield* pullRequests
-            .runAction({ ...ref, action: input.state === "closed" ? "close" : "reopen" })
-            .pipe(Effect.mapError(forgeFailure));
         }
         return identityOf(target);
       }),

@@ -21,6 +21,7 @@ import {
   parseThreadFolderPath,
   planThreadFolderTagChanges,
   renameThreadFolderPath,
+  threadDrawnParentOf,
   threadFolderOf,
   threadParentTag,
   threadParentTagOf,
@@ -417,6 +418,11 @@ describe("a thread's folder and what moves with it", () => {
     expect(subSessionParentOf(thread("task", ["parent:lead"], "subagent", "child"))).toBeNull();
     expect(subSessionParentOf(thread("fork", ["parent:lead"], "fork", "child"))).toBeNull();
     expect(subSessionParentOf(thread("free", ["parent:none"]))).toBeNull();
+  });
+
+  it("draws a task under its detached fork even when it inherited the fork's tag", () => {
+    expect(threadDrawnParentOf(thread("fork", ["parent:none"], "fork", "root"))).toBeNull();
+    expect(threadDrawnParentOf(thread("task", ["parent:none"], "subagent", "fork"))).toBe("fork");
   });
 
   it("knows whose messages are part of a thread's task", () => {

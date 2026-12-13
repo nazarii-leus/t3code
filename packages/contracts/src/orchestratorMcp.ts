@@ -761,6 +761,10 @@ export const OrchestratorMcpThreadInterruptResult = Schema.Struct({
     Schema.Literal("no_active_run"),
     Schema.Literals(["completed", "failed", "cancelled", "interrupted", "rolled_back"]),
   ]),
+  /** Thread Stop was requested, even if there was no running turn to interrupt. */
+  stopRequested: Schema.optional(Schema.Literal(true)),
+  /** Queued runs this Stop moved to a hold. */
+  heldQueuedRuns: Schema.optional(NonNegativeInt),
 });
 export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadInterruptResult.Type;
 

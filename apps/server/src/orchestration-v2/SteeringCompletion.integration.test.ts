@@ -521,7 +521,7 @@ const supervised = { runtimeMode: "approval-required", interactionMode: "default
 const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function* (
   name: string,
   canRestart = false,
-  canSteer = true,
+  steering: boolean | "restart-only" = true,
   interruptTurn: Effect.Effect<void> = Effect.void,
   steeringAcceptsAttachments = true,
   nativeGoals?: boolean,
@@ -542,7 +542,8 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     ...CodexProviderCapabilitiesV2,
     turns: {
       ...CodexProviderCapabilitiesV2.turns,
-      supportsActiveSteering: canSteer,
+      supportsActiveSteering: steering === true,
+      supportsQueuedMessages: steering !== "restart-only",
       supportsSteeringByInterruptRestart: canRestart,
       activeSteeringAcceptsAttachments: steeringAcceptsAttachments,
       ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
@@ -3640,6 +3641,43 @@ it.effect("stops the running turn when a goal clear ends the goal driving it", (
         stopRequested: true,
       });
     }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("an auto send reports a provider restart on the first send and on replay", () =>
+  Effect.gen(function* () {
+    const name = "agent-auto-restart";
+    const { layer, startFirstTurn } = yield* nextTurnSelectionHarness(name, true, "restart-only");
+    yield* Effect.gen(function* () {
+      const manager = yield* ThreadManagementService.ThreadManagementService;
+      const threadId = yield* startFirstTurn;
+      const input = {
+        projectId: ProjectId.make(`project:${name}`),
+        threadId,
+        commandId: CommandId.make("auto-restart"),
+        messageId: MessageId.make("message:auto-restart"),
+        text: "Check the logs.",
+        attachments: [],
+        mode: "auto",
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: ThreadId.make("thread:sender"),
+      } as const;
+      const sent = yield* manager.sendToThread(input);
+      const replay = yield* manager.sendToThread(input);
+      assert.equal(sent.delivery, "restarted");
+      assert.equal(replay.delivery, "restarted");
+    }).pipe(
+      Effect.provide(
+        ThreadManagementService.layer.pipe(
+          Layer.provideMerge(layer),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(
+            CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
+        ),
+      ),
+    );
   }),
 );
 

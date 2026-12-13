@@ -66,7 +66,7 @@ export function threadParentTagOf(tags: ReadonlyArray<string> | undefined): stri
 
 /**
  * The thread a thread is drawn under: a fork's or delegated child's parent in its lineage, else a
- * sub-session's `parent:` tag; none once it was made independent.
+ * sub-session's `parent:` tag; none for a fork made independent.
  */
 export function threadDrawnParentOf(thread: {
   readonly tags?: ReadonlyArray<string> | undefined;
@@ -75,9 +75,9 @@ export function threadDrawnParentOf(thread: {
     readonly parentThreadId: string | null;
   };
 }): string | null {
+  if (thread.lineage.relationshipToParent === "subagent") return thread.lineage.parentThreadId;
   if (thread.tags?.includes(THREAD_INDEPENDENT_TAG)) return null;
-  return thread.lineage.relationshipToParent === "fork" ||
-    thread.lineage.relationshipToParent === "subagent"
+  return thread.lineage.relationshipToParent === "fork"
     ? thread.lineage.parentThreadId
     : threadParentTagOf(thread.tags);
 }

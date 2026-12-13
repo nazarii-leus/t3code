@@ -12652,11 +12652,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             JOIN orchestration_v2_projection_threads t ON t.thread_id = edge.thread_id
             WHERE t.thread_id <> ${threadId} AND t.deleted_at IS NULL
               AND ${indexedField("$.lineage.sideChat")} IS NOT 1
-              AND NOT EXISTS (
+              AND (${lineageRelation} IS 'subagent' OR NOT EXISTS (
                 SELECT 1 FROM json_each(
                   CASE WHEN json_valid(t.payload_json) THEN t.payload_json END, '$.tags'
                 ) tag WHERE tag.value = 'parent:none'
-              )
+              ))
               AND NOT EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_subagents task
