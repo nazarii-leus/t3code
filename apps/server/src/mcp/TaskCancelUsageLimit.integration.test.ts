@@ -997,6 +997,45 @@ it.effect(
         assert.deepEqual(cancelled.remainingQueued, [
           { threadId: grandchildThreadId, runIds: remaining.map((run) => run.id) },
         ]);
+
+        // A retry names only input still held. The user restarting the thread let it all run.
+        for (const [label, dispatchMode] of [
+          ["restart", { type: "start_immediately" }],
+          ["queue", { type: "queue_after_active" }],
+        ] as const) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`after-cancel:${label}`),
+            threadId: grandchildThreadId,
+            messageId: MessageId.make(`message:after-cancel:${label}`),
+            text: `Sent after the cancel: ${label}.`,
+            attachments: [],
+            dispatchMode,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+        }
+        const afterRestart = (yield* orchestrator.getThreadProjection(grandchildThreadId)).runs;
+        assert.deepEqual(
+          afterRestart
+            .filter((run) => run.status === "queued")
+            .map((run) => [run.id, run.queueHeld === true]),
+          [
+            ...remaining.map((run) => [run.id, false]),
+            [
+              afterRestart.find(
+                (run) => run.userMessageId === MessageId.make("message:after-cancel:queue"),
+              )!.id,
+              false,
+            ],
+          ],
+        );
+        const retried = yield* service.cancelTask(scope, {
+          taskId: task.id,
+          clientRequestId: "cancel-task",
+        });
+        assert.isUndefined(retried.remainingQueued);
       }).pipe(Effect.provide(layerTest));
     }),
 );

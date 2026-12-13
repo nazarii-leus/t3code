@@ -3433,11 +3433,9 @@ const make = Effect.gen(function* () {
       // Cancelling stops the child and every task under it, each a write to a
       // thread its user may have raised above the parent's modes since it was
       // delegated. All of them are checked before anything is stopped.
-      const family: Array<ThreadId> = [];
       const assertStoppable = Effect.fn("OrchestratorMcpService.assertStoppable")(function* (
         threadId: ThreadId,
       ): Effect.fn.Return<void, OrchestratorMcpFailure> {
-        family.push(threadId);
         const shell = yield* threadManagement
           .getThreadShell(threadId)
           .pipe(Effect.mapError(threadManagementFailure));
@@ -3515,6 +3513,16 @@ const make = Effect.gen(function* () {
           );
         // Stop holds the queues. Cancelling a task also drops the prompts its coordinator or
         // a thread of its family queued anywhere in the family; other input stays held.
+        const familyOf = Effect.fn("OrchestratorMcpService.familyOf")(function* (
+          threadId: ThreadId,
+        ): Effect.fn.Return<Array<ThreadId>, OrchestratorMcpFailure> {
+          const childThreadIds = yield* threadManagement
+            .listAppOwnedChildThreadIds(threadId)
+            .pipe(Effect.mapError(threadManagementFailure));
+          const below = yield* Effect.forEach(childThreadIds, familyOf);
+          return [threadId, ...below.flat()];
+        });
+        const family = yield* familyOf(childThreadId);
         const senders = new Set<ThreadId>([scope.thread.threadId, ...family]);
         const remainingQueued: Array<{ threadId: ThreadId; runIds: Array<RunId> }> = [];
         for (const threadId of family) {
@@ -3535,7 +3543,7 @@ const make = Effect.gen(function* () {
           for (const run of stopped.runs) {
             if (run.status !== "queued") continue;
             if (!familyMessageIds.has(run.userMessageId)) {
-              left.push(run.id);
+              if (run.queueHeld === true) left.push(run.id);
               continue;
             }
             yield* threadManagement
