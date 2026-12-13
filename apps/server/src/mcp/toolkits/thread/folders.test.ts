@@ -551,10 +551,14 @@ it.effect("tells agents the user's child-session question is for the user", () =
     threads: [
       { id: "lead", tags: [], asks: true },
       { id: "child", tags: ["parent:lead"], asks: true },
+      { id: "quiet", tags: ["parent:lead"] },
     ],
     folders: [],
   });
   return Effect.gen(function* () {
+    expect(yield* call("t3_pending_request", { threadId: "quiet", action: "list" })).toEqual({
+      requestIds: [],
+    });
     const target = { threadId: "child" };
     expect(yield* call("t3_pending_request", { ...target, action: "list" })).toEqual({
       requestIds: ["question"],

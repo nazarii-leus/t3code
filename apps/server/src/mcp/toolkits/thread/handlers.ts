@@ -382,26 +382,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     (input) => input.action !== "respond",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
+        // Respond refuses a thread caller a sub-session's question; the flag says so up front.
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const requiresUser = (thread: Parameters<typeof subSessionParentOf>[0]) =>
+          scope.thread !== undefined && subSessionParentOf(thread) !== null
+            ? { requiresUser: true as const }
+            : {};
         if (input.action === "list") {
           const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
+          const requestIds = projection.runtimeRequests
+            .filter((request) => request.kind === "user_input" && request.status === "pending")
+            .map((request) => request.id);
           return {
-            requestIds: projection.runtimeRequests
-              .filter((request) => request.kind === "user_input" && request.status === "pending")
-              .map((request) => request.id),
-            ...(subSessionParentOf(projection.thread) === null
-              ? {}
-              : { requiresUser: true as const }),
+            requestIds,
+            ...(requestIds.length === 0 ? {} : requiresUser(projection.thread)),
           };
         }
         const requestId = yield* required(input.requestId, "requestId");
         const { projection, item } = yield* readQuestion({ threadId: input.threadId, requestId });
-        return {
-          requestId,
-          questions: item.questions,
-          ...(subSessionParentOf(projection.thread) === null
-            ? {}
-            : { requiresUser: true as const }),
-        };
+        return { requestId, questions: item.questions, ...requiresUser(projection.thread) };
       }),
     ),
     writesThread((input) =>
