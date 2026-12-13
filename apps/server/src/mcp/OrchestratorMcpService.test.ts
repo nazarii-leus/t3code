@@ -2929,10 +2929,21 @@ describe("OrchestratorMcpService provider resolution", () => {
             threadId: raisedId,
             runtimeMode: "full-access",
           });
-          const rejected = yield* service
-            .createThreads(scope, { ...withPrompt, clientRequestId: "raised" })
-            .pipe(Effect.flip);
-          assert.equal(rejected.code, "runtime_mode_escalation_denied");
+          // The thread exists from the first call, so the refused start still returns it.
+          const rejected = yield* service.createThreads(scope, {
+            ...withPrompt,
+            clientRequestId: "raised",
+          });
+          expect(rejected).toMatchObject({
+            threads: [{ threadId: raisedId }],
+            rows: [
+              {
+                status: "failed",
+                error: { code: "runtime_mode_escalation_denied" },
+                thread: { threadId: raisedId },
+              },
+            ],
+          });
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
           const emojiAtLimit = yield* service.createThreads(scope, {
@@ -3024,14 +3035,17 @@ describe("OrchestratorMcpService provider resolution", () => {
             })
             .pipe(Effect.flip);
           assert.equal(freshError.code, "provider_unavailable");
-          const promptError = yield* service
-            .createThreads(scope, {
-              ...withPrompt,
-              clientRequestId: "empty",
-            })
-            .pipe(Effect.flip);
-          assert.equal(promptError.code, "invalid_request");
-          assert.include(promptError.message, "disabled");
+          const refusedPrompt = yield* service.createThreads(scope, {
+            ...withPrompt,
+            clientRequestId: "empty",
+          });
+          expect(refusedPrompt.rows).toMatchObject([
+            {
+              status: "failed",
+              error: { code: "invalid_request", message: expect.stringContaining("disabled") },
+              thread: empty.threads[0],
+            },
+          ]);
           const untouched = yield* orchestrator.getThreadProjection(empty.threads[0]!.threadId);
           assert.equal(untouched.messages.length, 0);
           assert.equal(untouched.runs.length, 0);

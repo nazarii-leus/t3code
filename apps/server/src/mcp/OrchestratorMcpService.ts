@@ -3979,9 +3979,12 @@ const make = Effect.gen(function* () {
           },
           { concurrency: 1 },
         );
-        // A batch that created nothing fails as a whole, as a single creation does.
+        // A batch that created no thread fails as a whole; a created thread is always returned.
         const [first] = rows;
-        if (first?.status === "failed" && rows.every((row) => row.status === "failed"))
+        if (
+          first?.status === "failed" &&
+          rows.every((row) => row.status === "failed" && row.thread === undefined)
+        )
           return yield* failure(first.error.code, first.error.message);
         return {
           rows,
