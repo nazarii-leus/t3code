@@ -10,6 +10,7 @@ import {
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  PreviewAutomationNoAvailableHostError,
   PreviewTabId,
   ProjectId,
   ProviderInstanceId,
@@ -71,6 +72,7 @@ import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
+import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
@@ -1908,7 +1910,10 @@ it.effect(
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const scopeFor = (token: string): McpInvocationContext.McpThreadInvocationScope => ({
+      const scopeFor = (
+        token: string,
+        grants: ReadonlyArray<McpInvocationContext.McpCapability> = ["preview", "device"],
+      ): McpInvocationContext.McpThreadInvocationScope => ({
         environmentId,
         requestNamespace: token,
         thread: {
@@ -1917,13 +1922,16 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           providerInstanceId: ProviderInstanceId.make("copilot"),
         },
         client: undefined,
-        capabilities: new Set(["orchestration", "device"]),
+        capabilities: new Set(["orchestration", ...grants]),
         issuedAt: 1,
       });
       const scopes = new Map([
         ["deferringToken", scopeFor("deferringToken")],
         ["proxyToken", scopeFor("proxyToken")],
         ["otherToken", scopeFor("otherToken")],
+        ["noGrants", scopeFor("noGrants", [])],
+        ["previewGrant", scopeFor("previewGrant", ["preview"])],
+        ["deviceGrant", scopeFor("deviceGrant", ["device"])],
       ]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
@@ -1957,7 +1965,6 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       const OptionalToolkit = Toolkit.make(
         tool("delegate_task", "Delegates a task."),
-        tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
         oversizedTool,
         smallBudgetTool,
@@ -1973,19 +1980,34 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             OptionalToolkit,
             McpToolAccess.toLayer(OptionalToolkit, {
               delegate_task: reads,
-              preview_open: reads,
               schedule_task: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
             }),
           ),
+          McpHttpServer.layerPreviewToolkit,
+          McpHttpServer.toolkitRegistration(PreviewControlsToolkit, PreviewControlsHandlers.layer),
           McpHttpServer.layerDeviceToolkit,
           McpHttpServer.layerToolSearch,
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(Layer.mock(PreviewManager.PreviewManager)({})),
+        Layer.provide(
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({
+            invoke: ({ operation, scope }) =>
+              Effect.fail(
+                new PreviewAutomationNoAvailableHostError({
+                  operation,
+                  environmentId,
+                  ...scope.thread,
+                }),
+              ),
+          }),
+        ),
+        Layer.provide(NodeCrypto.layer),
         Layer.provide(
           Layer.mock(DeviceService.DeviceService)({
             locateSession: () => Effect.succeedNone,
@@ -2101,45 +2123,95 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const other = yield* session("otherToken");
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
-      expect(yield* other.listed).toEqual([
+      const deviceNames = ["device_close", "device_list", "device_open", "device_screenshot"];
+      const previewNames = [
+        ...Object.keys(PreviewToolkit.tools),
+        ...Object.keys(PreviewControlsToolkit.tools),
+      ];
+      const unguardedNames = [
         "delegate_task",
-        "device_close",
-        "device_list",
-        "device_open",
-        "device_screenshot",
         "oversized_budget_tool",
-        "preview_open",
         "schedule_task",
         "small_budget_tool",
-      ]);
+      ];
+      expect(yield* other.listed).toEqual(
+        [...deviceNames, ...previewNames, ...unguardedNames].sort(),
+      );
+      const denied = yield* session("noGrants");
+      expect(yield* denied.listed).toEqual(unguardedNames);
+      const previewOnly = yield* session("previewGrant");
+      expect(yield* previewOnly.listed).toEqual([...previewNames, ...unguardedNames].sort());
+      const deviceOnly = yield* session("deviceGrant");
+      expect(yield* deviceOnly.listed).toEqual([...deviceNames, ...unguardedNames].sort());
+
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,
       });
 
-      // Dynamic deferred mode (Copilot): omits inputSchema and adds matches to tools/list.
-      expect(
-        (yield* deferring.call("tool_search", { query: "browser" })).result?.structuredContent,
-      ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
-      expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
+      const query = "preview_status t3_preview_list device_screenshot";
+      const namesFrom = (result: { readonly structuredContent?: unknown } | undefined) => {
+        const payload = result?.structuredContent as
+          | { tools: ReadonlyArray<{ name: string }> }
+          | undefined;
+        return payload?.tools.map(({ name }) => name);
+      };
+      const expectedMatches = ["preview_status", "t3_preview_list", "device_screenshot"];
+      const deferredMatches = (yield* deferring.call("tool_search", { query })).result;
+      expect(namesFrom(deferredMatches)).toEqual(expect.arrayContaining(expectedMatches));
+      expect(deferredMatches?.structuredContent).not.toEqual(
+        expect.objectContaining({
+          tools: expect.arrayContaining([
+            expect.objectContaining({ inputSchema: expect.anything() }),
+          ]),
+        }),
+      );
+      expect(yield* deferring.listed).toEqual(expect.arrayContaining(expectedMatches));
 
-      // Proxy deferred mode (Antigravity): returns inputSchema, skips disabled tools and list_changed, keeps fixed list.
-      const proxySearchRaw = yield* proxying.callRaw("tool_search", { query: "browser" });
+      const proxySearchRaw = yield* proxying.callRaw("tool_search", { query });
       expect(proxySearchRaw).not.toContain("notifications/tools/list_changed");
-      const proxySearch = yield* proxying.call("tool_search", { query: "browser" });
+
+      const proxySearch = yield* proxying.call("tool_search", { query });
       expect(proxySearch.result?.structuredContent).toEqual({
-        tools: [
-          {
-            name: "preview_open",
-            description: "Opens a browser preview.",
-            inputSchema: expect.objectContaining({ type: "object" }),
-          },
-        ],
+        tools: expect.arrayContaining(
+          expectedMatches.map((name) =>
+            expect.objectContaining({
+              name,
+              inputSchema: expect.objectContaining({ type: "object" }),
+            }),
+          ),
+        ),
       });
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      expect(
+        namesFrom((yield* proxying.call("tool_search", { query: "disabled_secret" })).result),
+      ).toEqual([]);
+
+      scopes.set("deferringToken", scopeFor("deferringToken", []));
+      expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
+      expect(namesFrom((yield* deferring.call("tool_search", { query })).result)).toEqual([]);
+      const deniedProxy = yield* session("noGrants", "deferred-proxy");
+      expect(namesFrom((yield* deniedProxy.call("tool_search", { query })).result)).toEqual([]);
+
+      for (const [name, errorText] of [
+        ["preview_status", "browser preview tools are off"],
+        ["device_screenshot", "Agent device access is turned off"],
+      ] as const) {
+        const direct = yield* denied.call(name, {});
+        expect(direct.result?.isError).toBe(true);
+        expect(direct.result?.content?.[0]?.text).toContain(errorText);
+        const proxy = yield* deniedProxy.call("tool_call", { name, arguments: {} });
+        expect(proxy.result?.isError).toBe(true);
+        expect(proxy.result?.content?.[0]?.text).toContain(errorText);
+      }
+      const noHost = yield* previewOnly.call("preview_status", {});
+      expect(noHost.result?.isError).toBe(true);
+      expect(noHost.result?.content?.[0]?.text).toContain(
+        "No preview automation host is available",
+      );
 
       expect(
-        (yield* proxying.call("tool_search", { query: "remind me tomorrow" })).result
+        (yield* deniedProxy.call("tool_search", { query: "remind me tomorrow" })).result
           ?.structuredContent,
       ).toEqual({
         tools: [
@@ -2203,17 +2275,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
-      expect(yield* other.listed).toEqual([
-        "delegate_task",
-        "device_close",
-        "device_list",
-        "device_open",
-        "device_screenshot",
-        "oversized_budget_tool",
-        "preview_open",
-        "schedule_task",
-        "small_budget_tool",
-      ]);
+      expect(yield* other.listed).toEqual(
+        [...deviceNames, ...previewNames, ...unguardedNames].sort(),
+      );
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

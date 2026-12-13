@@ -1,5 +1,8 @@
 import { expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import { Tool } from "effect/ai";
+
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 import { PreviewToolkit } from "./tools.ts";
 
@@ -34,5 +37,14 @@ it("exports provider-compatible object schemas", () => {
       schema.properties?.tabId,
       `${tool.name} must allow an explicit collaborative browser tab target`,
     ).toBeDefined();
+  }
+});
+
+it("requires the preview grant on every browser tool", () => {
+  for (const tool of Object.values(PreviewToolkit.tools)) {
+    expect(
+      Context.getOrUndefined(tool.annotations, McpInvocationContext.ToolListingGrant),
+      tool.name,
+    ).toBe("preview");
   }
 });

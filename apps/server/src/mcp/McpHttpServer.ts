@@ -105,6 +105,7 @@ import {
   PreviewSnapshotTool,
   PreviewSnapshotToolkit,
   PreviewStandardToolkit,
+  PreviewToolkit,
 } from "./toolkits/preview/tools.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
@@ -120,6 +121,7 @@ import {
   DeviceScreenshotTool,
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
+  DeviceToolkit,
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
@@ -1671,6 +1673,27 @@ export const layerInProcessMcpServer = McpServer.middleware<{
   { global: true },
 ).pipe(Layer.provideMerge(McpServer.McpServer.layer));
 
+const toolListingGrants = new Map<string, McpInvocationContext.ThreadToolGrant | undefined>(
+  [
+    ...Object.values(PreviewToolkit.tools),
+    ...Object.values(PreviewControlsToolkit.tools),
+    ...Object.values(DeviceToolkit.tools),
+  ].map((tool) => [
+    tool.name,
+    Context.getOrUndefined(tool.annotations, McpInvocationContext.ToolListingGrant),
+  ]),
+);
+
+const layerGrantListing = McpServer.visibility(
+  ({ method, target }) =>
+    Effect.sync(
+      () =>
+        method !== "tools/list" ||
+        McpInvocationContext.visibleWithThreadGrant(toolListingGrants.get(target)),
+    ),
+  { global: true },
+);
+
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
     name: "T3 Code",
@@ -1678,7 +1701,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     path: MCP_HTTP_PATH,
     protocols: mcpProtocols,
     allowSessionTermination: true,
-    registrations,
+    registrations: Layer.merge(registrations, layerGrantListing),
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
@@ -1732,7 +1755,9 @@ const layerToolExposure = Layer.effect(
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
+          isEnabled: () =>
+            McpInvocationContext.visibleWithThreadGrant(toolListingGrants.get(tool.name)) &&
+            isToolRegistrationEnabled(annotations),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );

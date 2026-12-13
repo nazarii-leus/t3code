@@ -231,6 +231,19 @@ export const hiddenFromOutsideClients = (): boolean => {
   return scope === undefined || scope.thread !== undefined;
 };
 
+export type ThreadToolGrant = "preview" | "device";
+
+export class ToolListingGrant extends Context.Service<ToolListingGrant, ThreadToolGrant>()(
+  "t3/mcp/McpInvocationContext/ToolListingGrant",
+) {}
+
+export const visibleWithThreadGrant = (grant: ThreadToolGrant | undefined): boolean => {
+  if (grant === undefined) return true;
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.capabilities.has(grant));
+};
+
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */
 export const hiddenWithoutBackgroundWait = (): boolean => {
   const fiber = Fiber.getCurrent();
