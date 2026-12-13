@@ -8978,6 +8978,60 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("takes a closed child's finished child sessions along, and brings them back", () =>
+    Effect.gen(function* () {
+      const fixture = yield* archiveFixture("close-subtree");
+      const parent = fixture.id("parent");
+      const child = fixture.id("child");
+      const grandchild = fixture.id("grandchild");
+      const greatGrandchild = fixture.id("great-grandchild");
+      const kept = fixture.id("kept");
+      const keptChild = fixture.id("kept-child");
+      yield* fixture.create(parent);
+      yield* fixture.create(child, [threadParentTag(parent)]);
+      yield* fixture.create(grandchild, [threadParentTag(child)]);
+      yield* fixture.create(greatGrandchild, [threadParentTag(grandchild)]);
+      yield* fixture.create(kept);
+      yield* fixture.create(keptChild, [threadParentTag(kept)]);
+      for (const id of [child, grandchild, greatGrandchild, kept, keptChild]) {
+        yield* fixture.send(id, "first");
+        yield* fixture.completeRun(id);
+        yield* fixture.orchestrator.dispatch({
+          type: "thread.visit",
+          threadId: id,
+          commandId: CommandId.make(`${id}:visited`),
+          visitedAt: DateTime.formatIso(yield* DateTime.now),
+        });
+      }
+
+      const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
+      assert.deepEqual(
+        children.map((entry) => [entry.threadId, entry.status]),
+        [[child, "archived"]],
+      );
+      for (const id of [child, grandchild, greatGrandchild]) {
+        assert.isNotNull(yield* fixture.archivedAt(id));
+      }
+      yield* fixture.orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make(`${child}:unarchive`),
+        threadId: child,
+      });
+      for (const id of [child, grandchild, greatGrandchild]) {
+        assert.isNull(yield* fixture.archivedAt(id));
+      }
+
+      // Archiving a thread itself leaves its child sessions as they are.
+      yield* fixture.orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`${kept}:archive`),
+        threadId: kept,
+      });
+      assert.isNotNull(yield* fixture.archivedAt(kept));
+      assert.isNull(yield* fixture.archivedAt(keptChild));
+    }),
+  );
+
   it.effect.each(["page read", "continued card"] as const)(
     "keeps a child open while a reply is owed in either direction until a %s",
     (completion) =>
@@ -9186,7 +9240,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   it.effect("rechecks a child at commit when work starts after the family read", () =>
     Effect.gen(function* () {
       const fixture = yield* archiveFixture("close-child-race");
-      const sink = yield* EventSink.EventSinkV2;
       const parent = fixture.id("parent");
       const child = fixture.id("child");
       const grandchild = fixture.id("grandchild");
@@ -9205,17 +9258,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       const ready = yield* Deferred.make<void>();
       const proceed = yield* Deferred.make<void>();
-      const commit = sink.commitCommand;
+      // The archive reads the closed child's family before it locks the threads below it.
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const read = projections.listChildSessionIds;
+      let paused = false;
       const spy = vi
-        .spyOn(sink, "commitCommand")
-        .mockImplementation((input) =>
-          input.commandType === "thread.archive"
-            ? Deferred.succeed(ready, undefined).pipe(
-                Effect.andThen(Deferred.await(proceed)),
-                Effect.andThen(commit(input)),
-              )
-            : commit(input),
-        );
+        .spyOn(projections, "listChildSessionIds")
+        .mockImplementation((threadId, includeForks) => {
+          if (threadId !== child || paused) return read(threadId, includeForks);
+          paused = true;
+          return Deferred.succeed(ready, undefined).pipe(
+            Effect.andThen(Deferred.await(proceed)),
+            Effect.andThen(read(threadId, includeForks)),
+          );
+        });
       yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
       const close = yield* fixture.orchestrator
         .closeFinishedChildren(parent)

@@ -2358,6 +2358,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return queue.slice(1);
   });
 
+  /** A closed child also takes the child sessions and forks below it, which unarchive brings back. */
+  const closeCascadeIds = Effect.fn("Orchestrator.closeCascadeIds")(function* (threadId: ThreadId) {
+    const sessions = yield* projectionStore
+      .listChildSessionIds(threadId, true)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const ids = [threadId];
+    const seen = new Set(ids);
+    // The closed child and each session below it head their own lineage: its tasks and side chats.
+    const lineageHeads = new Set(ids);
+    const add = (child: ThreadId) => {
+      if (seen.has(child)) return false;
+      seen.add(child);
+      ids.push(child);
+      return true;
+    };
+    for (let index = 0; index < ids.length; index += 1) {
+      const id = ids[index]!;
+      if (lineageHeads.has(id)) for (const child of yield* liveCascadeIds(id)) add(child);
+      for (const child of sessions.get(id) ?? []) if (add(child)) lineageHeads.add(child);
+    }
+    return ids.slice(1);
+  });
+
   interface ArchiveBlocker {
     readonly threadId: ThreadId;
     readonly reason: string;
@@ -18450,11 +18473,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         for (const threadId of cascadeIds) {
           const child = yield* findThread(threadId);
           if (child === null) continue;
+          const drawnParent = close === undefined ? null : threadDrawnParentOf(child);
           const follows =
             command.type === "thread.archive"
               ? child.archivedAt === null &&
-                child.lineage.parentThreadId !== null &&
-                taken.has(child.lineage.parentThreadId) &&
+                ((child.lineage.parentThreadId !== null &&
+                  taken.has(child.lineage.parentThreadId)) ||
+                  (drawnParent !== null && taken.has(ThreadId.make(drawnParent)))) &&
                 (yield* archiveBlocker(threadId, check)) === null
               : child.archivedAt !== null &&
                 (parent?.archiveCommandId !== undefined
@@ -19338,7 +19363,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const cascade = threadDispatch.withLock(
         command.threadId,
-        liveCascadeIds(command.threadId).pipe(
+        (command.type === "thread.unarchive" ||
+        (command.type === "thread.archive" && command.closeChild !== undefined)
+          ? closeCascadeIds(command.threadId)
+          : liveCascadeIds(command.threadId)
+        ).pipe(
           Effect.flatMap((cascadeIds) =>
             // reduceRight takes the first id's lock first, so ancestors lock before descendants.
             cascadeIds.reduceRight(
