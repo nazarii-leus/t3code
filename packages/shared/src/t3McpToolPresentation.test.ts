@@ -32,6 +32,13 @@ describe("resolveT3McpToolPresentation", () => {
     }
   });
 
+  it("shows the read-only thread read as a thread read", () => {
+    expect(T3_MCP_TOOL_NAMES.has("t3_thread_read_only")).toBe(true);
+    expect(resolveT3McpToolPresentation("mcp__t3-code__t3_thread_read_only")).toEqual(
+      resolveT3McpToolPresentation("mcp__t3-code__t3_thread_read"),
+    );
+  });
+
   it("names the family tool as its server title does", () => {
     expect(resolveT3McpToolPresentation("mcp__t3-code__t3_thread_family")).toEqual({
       displayName: "List a T3 thread's children",
