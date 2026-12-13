@@ -589,6 +589,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
+  readonly assertChildSessionParent: Orchestrator.OrchestratorV2["Service"]["assertChildSessionParent"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
   readonly autoArmLimitRecovery: Orchestrator.OrchestratorV2["Service"]["autoArmLimitRecovery"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
@@ -2326,6 +2327,7 @@ const make = Effect.gen(function* () {
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
+    assertChildSessionParent: orchestrator.assertChildSessionParent,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
     autoArmLimitRecovery: orchestrator.autoArmLimitRecovery,
     streamStoredEvents: orchestrator.streamStoredEvents,

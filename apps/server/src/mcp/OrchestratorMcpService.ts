@@ -99,6 +99,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -3648,10 +3649,6 @@ const make = Effect.gen(function* () {
             "Thread creation requires an active run owned by this MCP provider session.",
           );
         }
-        for (const request of input.threads) {
-          const refusal = agentCommandRefusal(request.prompt);
-          if (refusal !== undefined) return yield* failure("invalid_request", refusal);
-        }
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
@@ -3665,82 +3662,149 @@ const make = Effect.gen(function* () {
               )
             : null;
         const callerFolder = folders === null ? ownFolder : folders.folderOf(parent.thread);
-        const created = yield* Effect.forEach(
-          input.threads,
-          (request, index) =>
-            Effect.gen(function* () {
-              const commandId = stableCommandId({
-                scope,
-                requestKey: key,
-                operation: "create-thread",
-                index,
-              });
-              const threadId = stableThreadId({
-                scope,
-                requestKey: key,
-                index,
-              });
-              const isRetryOfAcceptedCreation = yield* threadManagement.hasReceipt(commandId);
-              const committedThread = isRetryOfAcceptedCreation
-                ? yield* threadManagement
-                    .getThreadShell(threadId)
-                    .pipe(Effect.mapError(threadManagementFailure))
-                : null;
-              const target = yield* resolveTargetRechecking({
-                parent,
-                target:
-                  committedThread === null
-                    ? request.target
-                    : {
-                        ...request.target,
-                        providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
-                providers,
-                cwd,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
-              });
-              const runtimeMode = yield* resolveRuntimeMode(
-                parent.thread.runtimeMode,
-                request.runtimeMode,
-                target,
-              );
-              const interactionMode = yield* resolveInteractionMode(
-                parent.thread.interactionMode,
-                request.interactionMode,
-              );
-              yield* assertTargetEnabledForProject(parent, commandId, target);
-              const title = threadTitle({
-                parentTitle: parent.thread.title,
-                prompt: request.prompt,
-                title: request.title,
-                index,
-              });
-              // These threads share this checkout, so they keep its project; only the folder moves.
-              const placedFolder =
-                typeof request.folder === "string"
-                  ? yield* resolveThreadFolder(request.folder, folders?.known ?? [])
-                  : request.folder === null
-                    ? null
-                    : callerFolder;
-              const tags = yield* threadCreationTags({
-                folder: placedFolder,
-                parent: request.parent,
-                caller: parent.thread,
-              });
-              const initialMessage =
-                request.prompt === undefined
-                  ? undefined
-                  : {
-                      senderThreadId: scope.thread.threadId,
-                      messageId: stableMessageId({
-                        scope,
-                        requestKey: key,
-                        index,
-                      }),
-                      text: request.prompt,
-                      attachments: [],
-                    };
+        const prepared = yield* Effect.forEach(input.threads, (request, index) =>
+          Effect.gen(function* () {
+            const refusal = agentCommandRefusal(request.prompt);
+            if (refusal !== undefined) return yield* failure("invalid_request", refusal);
+            const commandId = stableCommandId({
+              scope,
+              requestKey: key,
+              operation: "create-thread",
+              index,
+            });
+            const threadId = stableThreadId({
+              scope,
+              requestKey: key,
+              index,
+            });
+            const isRetryOfAcceptedCreation = yield* threadManagement.hasReceipt(commandId);
+            const committedThread = isRetryOfAcceptedCreation
+              ? yield* threadManagement
+                  .getThreadShell(threadId)
+                  .pipe(Effect.mapError(threadManagementFailure))
+              : null;
+            const selection =
+              committedThread ??
+              (yield* Effect.gen(function* () {
+                const target = yield* resolveTargetRechecking({
+                  parent,
+                  target: request.target,
+                  providers,
+                  cwd,
+                });
+                const runtimeMode = yield* resolveRuntimeMode(
+                  parent.thread.runtimeMode,
+                  request.runtimeMode,
+                  target,
+                );
+                const interactionMode = yield* resolveInteractionMode(
+                  parent.thread.interactionMode,
+                  request.interactionMode,
+                );
+                yield* assertTargetEnabledForProject(parent, commandId, target);
+                if (request.parent === "self") {
+                  yield* threadManagement
+                    .assertChildSessionParent({ commandId, threadId }, parent.thread.id)
+                    .pipe(
+                      Effect.mapError((error) =>
+                        error._tag === "OrchestratorChildSessionRefusedError"
+                          ? failure("invalid_request", error.message)
+                          : threadManagementFailure(error),
+                      ),
+                    );
+                }
+                return { modelSelection: target.modelSelection, runtimeMode, interactionMode };
+              }));
+            const title = threadTitle({
+              parentTitle: parent.thread.title,
+              prompt: request.prompt,
+              title: request.title,
+              index,
+            });
+            // These threads share this checkout, so they keep its project; only the folder moves.
+            const placedFolder =
+              typeof request.folder === "string"
+                ? yield* resolveThreadFolder(request.folder, folders?.known ?? [])
+                : request.folder === null
+                  ? null
+                  : callerFolder;
+            const tags = yield* threadCreationTags({
+              folder: placedFolder,
+              parent: request.parent,
+              caller: parent.thread,
+            });
+            const initialMessage =
+              request.prompt === undefined
+                ? undefined
+                : {
+                    senderThreadId: scope.thread.threadId,
+                    messageId: stableMessageId({
+                      scope,
+                      requestKey: key,
+                      index,
+                    }),
+                    text: request.prompt,
+                    attachments: [],
+                  };
+            return {
+              commandId,
+              threadId,
+              isRetryOfAcceptedCreation,
+              selection,
+              title,
+              tags,
+              initialMessage,
+              titleRenamed: Boolean(request.title?.trim()),
+            };
+          }).pipe(Effect.result),
+        );
+        const describeCreatedThread = (
+          projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+        ): OrchestratorMcpCreatedThread => {
+          const { thread } = projection;
+          const run = projection.runs.at(-1);
+          return {
+            threadId: thread.id,
+            link: formatThreadLink(
+              { environmentId: scope.environmentId, threadId: thread.id },
+              thread.title,
+            ),
+            runId: run?.id ?? null,
+            status: run?.status ?? "idle",
+            ...(run?.queueHoldReason !== AGENT_LOOP_LIMIT_REASON || run.queueHeld !== true
+              ? {}
+              : { holdReason: run.queueHoldReason }),
+            title: thread.title,
+            createdBy: thread.createdBy,
+            creationSource: thread.creationSource,
+            providerInstanceId: thread.modelSelection.instanceId,
+            model: thread.modelSelection.model,
+            placement: { folder: threadFolderOf(thread.tags)?.path ?? null },
+          };
+        };
+        const failedRow = (
+          error: OrchestratorMcpFailure,
+          thread?: OrchestratorMcpCreatedThread,
+        ) => ({
+          status: "failed" as const,
+          error: { code: error.code, message: error.message },
+          ...(thread === undefined ? {} : { thread }),
+        });
+        const rows = yield* Effect.forEach(
+          prepared,
+          (plan, index) => {
+            if (Result.isFailure(plan)) return Effect.succeed(failedRow(plan.failure));
+            const {
+              commandId,
+              threadId,
+              isRetryOfAcceptedCreation,
+              selection,
+              title,
+              tags,
+              initialMessage,
+              titleRenamed,
+            } = plan.success;
+            return Effect.gen(function* () {
               const created = yield* threadManagement
                 .dispatch({
                   type: "thread.create",
@@ -3750,10 +3814,10 @@ const make = Effect.gen(function* () {
                   threadId,
                   projectId: parent.thread.projectId,
                   title,
-                  ...(request.title?.trim() ? { titleRenamed: true } : {}),
-                  modelSelection: target.modelSelection,
-                  runtimeMode,
-                  interactionMode,
+                  ...(titleRenamed ? { titleRenamed: true } : {}),
+                  modelSelection: selection.modelSelection,
+                  runtimeMode: selection.runtimeMode,
+                  interactionMode: selection.interactionMode,
                   branch: parent.thread.branch,
                   worktreePath: parent.thread.worktreePath,
                   ...(parent.thread.toolOverrides === undefined
@@ -3775,15 +3839,13 @@ const make = Effect.gen(function* () {
                         ),
                   ),
                 );
-              // A receipt can appear after target resolution; use the committed thread's selection.
-              const resolvedModelSelection = (yield* threadManagement
-                .getThreadRecords(threadId, [])
-                .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
               // A replayed creation that carried no prompt has no run yet.
               if (
                 initialMessage !== undefined &&
                 !created.storedEvents.some(({ event }) => event.type === "run.created")
               ) {
+                // A receipt can appear after target resolution; use the committed thread's selection.
+                const { thread } = yield* loadThreadRecords(threadId, []);
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
                 yield* threadManagement
@@ -3799,7 +3861,7 @@ const make = Effect.gen(function* () {
                       index,
                     }),
                     threadId,
-                    modelSelection: resolvedModelSelection,
+                    modelSelection: thread.modelSelection,
                     dispatchMode: { type: "start_immediately" },
                   })
                   .pipe(
@@ -3867,27 +3929,33 @@ const make = Effect.gen(function* () {
                   (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
                 );
               return {
-                threadId,
-                link: formatThreadLink(
-                  { environmentId: scope.environmentId, threadId },
-                  projection.thread.title,
-                ),
-                runId: run?.id ?? null,
-                status: run?.status ?? "idle",
-                ...(run?.queueHoldReason !== AGENT_LOOP_LIMIT_REASON || run.queueHeld !== true
-                  ? {}
-                  : { holdReason: run.queueHoldReason }),
-                title: projection.thread.title,
-                createdBy: projection.thread.createdBy,
-                creationSource: projection.thread.creationSource,
-                providerInstanceId: resolvedModelSelection.instanceId,
-                model: resolvedModelSelection.model,
-                placement: { folder: placedFolder },
-              } satisfies OrchestratorMcpCreatedThread;
-            }),
+                status:
+                  isRetryOfAcceptedCreation || created.replayed
+                    ? ("replayed" as const)
+                    : ("created" as const),
+                thread: describeCreatedThread(projection),
+              };
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.gen(function* () {
+                  const committed = yield* threadManagement.hasReceipt(commandId);
+                  const thread = committed
+                    ? yield* loadThreadRecords(threadId, ["runs"]).pipe(
+                        Effect.map(describeCreatedThread),
+                        Effect.orElseSucceed(() => undefined),
+                      )
+                    : undefined;
+                  return failedRow(error, thread);
+                }),
+              ),
+            );
+          },
           { concurrency: 1 },
         );
-        return { threads: created };
+        return {
+          rows,
+          threads: rows.flatMap((row) => (row.thread === undefined ? [] : [row.thread])),
+        };
       },
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {

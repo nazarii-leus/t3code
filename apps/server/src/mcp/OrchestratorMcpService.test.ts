@@ -2755,8 +2755,28 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
           Layer.provideMerge(layerSettings),
         );
+        let refuseSecondRow = true;
+        const layerBatchFailure = Layer.effect(
+          ThreadManagementService.ThreadManagementService,
+          Effect.gen(function* () {
+            const threads = yield* ThreadManagementService.ThreadManagementService;
+            return {
+              ...threads,
+              dispatch: (command) =>
+                refuseSecondRow && command.type === "thread.create" && command.title === "Second"
+                  ? Effect.fail(
+                      new Orchestrator.OrchestratorDispatchError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                        cause: "The second creation could not be committed.",
+                      }),
+                    )
+                  : threads.dispatch(command),
+            } satisfies ThreadManagementService.ThreadManagementService["Service"];
+          }),
+        ).pipe(Layer.provideMerge(layerThreads));
         const layerTest = layerOrchestratorService.pipe(
-          Layer.provideMerge(layerThreads),
+          Layer.provideMerge(layerBatchFailure),
           Layer.provide(
             Layer.mergeAll(
               NodeServices.layer,
@@ -2808,6 +2828,38 @@ describe("OrchestratorMcpService provider resolution", () => {
             threads: [{ target: { driverKind: driver, model } }],
             clientRequestId: "create-retry",
           };
+          const batch = {
+            threads: [
+              { ...request.threads[0]!, title: "First", prompt: "Start once." },
+              { ...request.threads[0]!, title: "Second" },
+            ],
+            clientRequestId: "partial-batch",
+          };
+          const partial = yield* service.createThreads(scope, batch);
+          const firstCreated = partial.threads[0]!;
+          expect(partial).toMatchObject({
+            threads: [{ title: "First" }],
+            rows: [
+              { status: "created", thread: firstCreated },
+              { status: "failed", error: { message: expect.stringContaining("second creation") } },
+            ],
+          });
+          refuseSecondRow = false;
+          const recovered = yield* service.createThreads(scope, batch);
+          expect(recovered).toMatchObject({
+            rows: [
+              { status: "replayed", thread: firstCreated },
+              { status: "created", thread: { title: "Second" } },
+            ],
+          });
+          expect(yield* service.createThreads(scope, batch)).toMatchObject({
+            threads: recovered.threads,
+            rows: [{ status: "replayed" }, { status: "replayed" }],
+          });
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(firstCreated.threadId)).runs.length,
+            1,
+          );
           const first = yield* service.createThreads(scope, request);
           const child = first.threads[0]!;
           const selection = parentEnabled
@@ -2816,7 +2868,10 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(first.threads.length, 1);
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
-          assert.deepEqual(yield* service.createThreads(scope, request), first);
+          expect(yield* service.createThreads(scope, request)).toEqual({
+            threads: first.threads,
+            rows: [{ status: "replayed", thread: child }],
+          });
           // A created thread shares this checkout and goes in its creator's folder, or none.
           assert.deepEqual((yield* orchestrator.getThreadProjection(child.threadId)).thread.tags, [
             "in:Team",
@@ -2857,10 +2912,13 @@ describe("OrchestratorMcpService provider resolution", () => {
             threadId: raisedId,
             runtimeMode: "full-access",
           });
-          const rejected = yield* service
-            .createThreads(scope, { ...withPrompt, clientRequestId: "raised" })
-            .pipe(Effect.flip);
-          assert.equal(rejected.code, "runtime_mode_escalation_denied");
+          const rejected = yield* service.createThreads(scope, {
+            ...withPrompt,
+            clientRequestId: "raised",
+          });
+          expect(rejected.rows).toMatchObject([
+            { status: "failed", error: { code: "runtime_mode_escalation_denied" } },
+          ]);
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
           const emojiAtLimit = yield* service.createThreads(scope, {
@@ -2935,27 +2993,33 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
             },
           });
-          assert.deepEqual(yield* service.createThreads(scope, withPrompt), started);
+          expect(yield* service.createThreads(scope, withPrompt)).toEqual({
+            threads: started.threads,
+            rows: [{ status: "replayed", thread: started.threads[0] }],
+          });
           const after = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(after.thread.modelSelection, selection);
           assert.deepEqual(after.runs, before.runs);
           assert.deepEqual(after.messages, before.messages);
 
-          const freshError = yield* service
-            .createThreads(scope, {
-              ...request,
-              clientRequestId: "fresh",
-            })
-            .pipe(Effect.flip);
-          assert.equal(freshError.code, "provider_unavailable");
-          const promptError = yield* service
-            .createThreads(scope, {
-              ...withPrompt,
-              clientRequestId: "empty",
-            })
-            .pipe(Effect.flip);
-          assert.equal(promptError.code, "invalid_request");
-          assert.include(promptError.message, "disabled");
+          const fresh = yield* service.createThreads(scope, {
+            ...request,
+            clientRequestId: "fresh",
+          });
+          expect(fresh.rows).toMatchObject([
+            { status: "failed", error: { code: "provider_unavailable" } },
+          ]);
+          const refusedPrompt = yield* service.createThreads(scope, {
+            ...withPrompt,
+            clientRequestId: "empty",
+          });
+          expect(refusedPrompt.rows).toMatchObject([
+            {
+              status: "failed",
+              error: { code: "invalid_request", message: expect.stringContaining("disabled") },
+              thread: empty.threads[0],
+            },
+          ]);
           const untouched = yield* orchestrator.getThreadProjection(empty.threads[0]!.threadId);
           assert.equal(untouched.messages.length, 0);
           assert.equal(untouched.runs.length, 0);
@@ -3067,7 +3131,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           };
           const outcome = <A>(result: Result.Result<A, { readonly message: string }>) =>
             Result.isSuccess(result) ? "accepted" : result.failure.message;
-          const tooDeep = yield* service.createThreads(scope, request).pipe(Effect.result);
+          const tooDeep = (yield* service.createThreads(scope, request)).rows[0]!;
 
           // The refusal is not kept: once the user allows it, the same request starts the child,
           // and a retry returns that child even after the limit is lowered again.
@@ -3078,7 +3142,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             [`parent:${parentThreadId}`],
           );
           yield* settings.updateSettings({ childSessionMaxDepth: 1 });
-          const retried = yield* service.createThreads(scope, request).pipe(Effect.result);
+          const retried = yield* service.createThreads(scope, request);
 
           // A delegated task has no child sessions, whichever client asks for one.
           yield* settings.updateSettings({ childSessionMaxDepth: 10 });
@@ -3133,9 +3197,9 @@ describe("OrchestratorMcpService provider resolution", () => {
 
           assert.deepEqual(
             {
-              tooDeep: Result.isFailure(tooDeep) ? tooDeep.failure.code : "accepted",
-              tooDeepMessage: outcome(tooDeep),
-              retried: Result.isSuccess(retried) ? retried.success : outcome(retried),
+              tooDeep: tooDeep.status === "failed" ? tooDeep.error.code : "accepted",
+              tooDeepMessage: tooDeep.status === "failed" ? tooDeep.error.message : "accepted",
+              retried,
               underTask: outcome(underTask),
               underLinkedTask: outcome(underLinkedTask),
             },
@@ -3143,7 +3207,10 @@ describe("OrchestratorMcpService provider resolution", () => {
               tooDeep: "invalid_request",
               tooDeepMessage:
                 "A child session here would be 3 levels deep, past the limit of 2 set on the machine it would run on (Settings, Labs, Child session depth). Every thread it would be listed under counts, archived and deleted ones too. An ordinary thread, started without a parent, has no such limit.",
-              retried: created,
+              retried: {
+                threads: created.threads,
+                rows: [{ status: "replayed", thread: created.threads[0] }],
+              },
               underTask:
                 "A delegated task or a subagent cannot have child sessions. Start an ordinary thread instead, without a parent.",
               underLinkedTask:
@@ -3559,32 +3626,32 @@ describe("OrchestratorMcpService provider resolution", () => {
                     : "") +
                   "Provider instance is disabled.";
                 assert.equal(error.message, expectedMessage);
-                const threadError = yield* service
-                  .createThreads(scope, {
-                    threads: [{ prompt: "Summarize the diff.", target }],
-                    clientRequestId: `disabled-threads-${testCase.name}`,
-                  })
-                  .pipe(Effect.flip);
-                assert.equal(threadError.code, "provider_unavailable");
-                assert.equal(threadError.message, expectedMessage);
+                const batch = yield* service.createThreads(scope, {
+                  threads: [{ prompt: "Summarize the diff.", target }],
+                  clientRequestId: `disabled-threads-${testCase.name}`,
+                });
+                expect(batch.rows).toEqual([
+                  {
+                    status: "failed",
+                    error: { code: "provider_unavailable", message: expectedMessage },
+                  },
+                ]);
               }
               if (testCase.name === "cross-driver-no-available-candidate") {
                 assert.isTrue(error.message.includes("driver claudeAgent"), testCase.name);
-                const threadError = yield* service
-                  .createThreads(scope, {
-                    threads: [{ prompt: "Summarize the diff.", target }],
-                    clientRequestId: `delegate-threads-${testCase.name}`,
-                  })
-                  .pipe(Effect.flip);
-                assert.equal(
-                  threadError.code,
-                  "provider_unavailable",
-                  `${testCase.name}-createThreads`,
-                );
-                assert.isTrue(
-                  threadError.message.includes("driver claudeAgent"),
-                  `${testCase.name}-createThreads`,
-                );
+                const batch = yield* service.createThreads(scope, {
+                  threads: [{ prompt: "Summarize the diff.", target }],
+                  clientRequestId: `delegate-threads-${testCase.name}`,
+                });
+                expect(batch.rows).toEqual([
+                  {
+                    status: "failed",
+                    error: {
+                      code: "provider_unavailable",
+                      message: expect.stringContaining("driver claudeAgent"),
+                    },
+                  },
+                ]);
               }
               assert.deepEqual(yield* Ref.get(dispatched), [], testCase.name);
               return;

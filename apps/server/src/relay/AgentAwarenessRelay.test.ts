@@ -268,6 +268,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getThreadEventSequence: unused,
     recoverDelegatedTask: unused,
     cancelDelegatedTask: unused,
+    assertChildSessionParent: unused,
     delegatedTaskResultPending: unused,
     autoArmLimitRecovery: unused,
     streamStoredEvents: Stream.empty,

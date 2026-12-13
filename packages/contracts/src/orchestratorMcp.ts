@@ -341,11 +341,6 @@ export const OrchestratorMcpCreatedThread = Schema.Struct({
 });
 export type OrchestratorMcpCreatedThread = typeof OrchestratorMcpCreatedThread.Type;
 
-export const OrchestratorMcpCreateThreadsResult = Schema.Struct({
-  threads: Schema.Array(OrchestratorMcpCreatedThread),
-});
-export type OrchestratorMcpCreateThreadsResult = typeof OrchestratorMcpCreateThreadsResult.Type;
-
 export const OrchestratorMcpThreadStatus = Schema.Union([
   Schema.Literal("idle"),
   OrchestrationV2RunStatus,
@@ -1256,6 +1251,24 @@ const OrchestratorMcpRowError = Schema.Struct({
   code: OrchestratorMcpFailure.fields.code,
   message: Schema.String,
 });
+
+export const OrchestratorMcpCreateThreadsResult = Schema.Struct({
+  threads: Schema.Array(OrchestratorMcpCreatedThread),
+  rows: Schema.Array(
+    Schema.Union([
+      Schema.Struct({
+        status: Schema.Literals(["created", "replayed"]),
+        thread: OrchestratorMcpCreatedThread,
+      }),
+      Schema.Struct({
+        status: Schema.Literal("failed"),
+        error: OrchestratorMcpRowError,
+        thread: Schema.optional(OrchestratorMcpCreatedThread),
+      }),
+    ]),
+  ),
+});
+export type OrchestratorMcpCreateThreadsResult = typeof OrchestratorMcpCreateThreadsResult.Type;
 
 export const OrchestratorMcpMoveThreadResult = Schema.Struct({
   sequence: NonNegativeInt,

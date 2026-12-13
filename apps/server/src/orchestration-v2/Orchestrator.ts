@@ -524,6 +524,10 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  readonly assertChildSessionParent: (
+    command: { readonly commandId: CommandId; readonly threadId: ThreadId },
+    parentThreadId: ThreadId,
+  ) => Effect.Effect<void, OrchestratorV2Error>;
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -5000,8 +5004,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * a delegated task, none deeper than the setting, none under itself. Archived and deleted
    * ancestors count.
    */
-  const refuseChildSession = Effect.fn("orchestrationV2.dispatch.refuseChildSession")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
+  const assertChildSessionParent = Effect.fn("orchestrationV2.assertChildSessionParent")(function* (
+    command: { readonly commandId: CommandId; readonly threadId: ThreadId },
     parentThreadId: ThreadId,
   ) {
     const parent = yield* findThread(parentThreadId);
@@ -5062,7 +5066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const tags = command.tags?.length ? [...new Set(command.tags)] : undefined;
     const parentTag = threadParentTagOf(tags);
-    if (parentTag !== null) yield* refuseChildSession(command, ThreadId.make(parentTag));
+    if (parentTag !== null) yield* assertChildSessionParent(command, ThreadId.make(parentTag));
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -20051,6 +20055,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,
+    assertChildSessionParent,
     delegatedTaskResultPending,
     interruptRunFollowingRestart,
     runContinuationPending: Effect.fn("OrchestratorV2.runContinuationPending")(
