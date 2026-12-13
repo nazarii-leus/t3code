@@ -272,6 +272,7 @@ export interface OrchestratorMcpServiceShape {
   readonly readThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
+    acknowledgeResults?: boolean,
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
   readonly threadFamily: (
     scope: McpInvocationScope,
@@ -1790,6 +1791,7 @@ const make = Effect.gen(function* () {
     scope: McpInvocationScope,
     threadId: ThreadId,
     runLimit: number,
+    acknowledgeResults: boolean,
   ) {
     const { parent } = yield* loadCaller(scope, []);
     const exactShell = yield* threadManagement
@@ -1813,6 +1815,7 @@ const make = Effect.gen(function* () {
     const input = { projectId: shell.projectId, threadId: shell.id };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
     if (
+      acknowledgeResults &&
       parent !== undefined &&
       shell.lineage.parentThreadId === parent.thread.id &&
       shell.lineage.relationshipToParent === "subagent"
@@ -4069,12 +4072,17 @@ const make = Effect.gen(function* () {
         total,
       } satisfies OrchestratorMcpThreadFamilyResult;
     }),
-    readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
+    readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (
+      scope,
+      input,
+      acknowledgeResults = true,
+    ) {
       const runLimit = input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT;
       const { parent, target, shell, runCount } = yield* loadReadableThread(
         scope,
         input.threadId,
         runLimit,
+        acknowledgeResults,
       );
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
@@ -4141,6 +4149,7 @@ const make = Effect.gen(function* () {
         newestFirst,
       );
       if (
+        acknowledgeResults &&
         acknowledgeReply !== undefined &&
         scope.thread !== undefined &&
         (input.textOffset ?? 0) === 0
@@ -4162,7 +4171,7 @@ const make = Effect.gen(function* () {
         page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
       );
       const tasks =
-        parent === undefined
+        !acknowledgeResults || parent === undefined
           ? []
           : directAppOwnedChildTasks(
               {

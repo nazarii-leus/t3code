@@ -90,6 +90,8 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { DeviceToolkit } from "../../mcp/toolkits/device/tools.ts";
+import { PreviewToolkit } from "../../mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -640,7 +642,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.notEqual(clearedKey, initialKey);
   });
 
-  it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
+  it("pre-approves the read tools named in T3 instructions", () => {
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),
       ...Object.values(ThreadToolkit.tools),
@@ -649,6 +651,8 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ...Object.values(EnvironmentToolkit.tools),
       ...Object.values(ThemeToolkit.tools),
       ...Object.values(PreviewControlsToolkit.tools),
+      ...Object.values(PreviewToolkit.tools),
+      ...Object.values(DeviceToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
       ...Object.values(ClaudeAccountsToolkit.tools),
@@ -659,6 +663,27 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
 
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
     assert.include(readOnlyToolNames, "mcp__t3-code__t3_background_wait");
+    const allowed = ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS;
+    assert.includeMembers(
+      [...allowed],
+      [
+        "mcp__t3-code__t3_thread_read_only",
+        "mcp__t3-code__preview_status",
+        "mcp__t3-code__device_list",
+        "mcp__t3-code__device_screenshot",
+      ],
+    );
+    for (const name of [
+      "t3_thread_read",
+      "t3_folder",
+      "preview_snapshot",
+      "delegate_task",
+      "task_status",
+      "pull_request_read",
+      "read_issue",
+    ]) {
+      assert.notInclude(allowed, `mcp__t3-code__${name}`);
+    }
     assert.deepEqual(
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
       readOnlyToolNames,

@@ -244,6 +244,9 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit,
+      McpServer.visibility(({ target }) => Effect.succeed(target !== "t3_thread_read_only"), {
+        global: true,
+      }),
     ).pipe(
       Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
       Layer.provide(NodeCrypto.layer),
@@ -759,7 +762,13 @@ it.effect("runs any tool that takes a linked environment there", () =>
         threadId: boxThread,
       });
       expect(clientRead.isError).toBe(false);
+      const readOnly = yield* a.call("thread:laptop-full", "t3_thread_read_only", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+      });
+      expect(readOnly.structuredContent).toEqual(read.structuredContent);
       expect((yield* Ref.get(seen)).reads).toEqual([
+        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
         { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
         { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
       ]);

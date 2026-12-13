@@ -304,19 +304,21 @@ const make = Effect.gen(function* () {
     params,
     captureAgentHop,
   ) => {
+    // Peer reads authenticate as outside clients, which cannot acknowledge a result.
+    const toolName = tool.name === "t3_thread_read_only" ? "t3_thread_read" : tool.name;
     const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
       forward(
         scope,
-        tool.name,
+        toolName,
         tool.parametersSchema,
         tool.successSchema,
         environmentId,
         args,
         captureAgentHop,
       );
-    const newest = newestPage(tool.name, params);
+    const newest = newestPage(toolName, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
       OrchestratorMcpFailure

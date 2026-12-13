@@ -273,18 +273,34 @@ const ThreadFamilyTool = Tool.make("t3_thread_family", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
-const ThreadReadTool = Tool.make("t3_thread_read", {
-  description:
-    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
+const threadReadDescription =
+  "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`.";
+const threadReadLinkInstruction = "In your reply, name it as its `link` verbatim.";
+const threadReadDefinition = {
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadResult,
   failure: OrchestratorMcpFailure,
-  failureMode: "return",
+  failureMode: "return" as const,
   dependencies,
+};
+
+const ThreadReadTool = Tool.make("t3_thread_read", {
+  ...threadReadDefinition,
+  description: `${threadReadDescription} Reading a child's final result marks it delivered. ${threadReadLinkInstruction}`,
 })
   .annotate(Tool.Title, "Read a T3 thread")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const ThreadReadOnlyTool = Tool.make("t3_thread_read_only", {
+  ...threadReadDefinition,
+  description: `${threadReadDescription} Read-only. To mark a child's final result delivered, use \`t3_thread_read\`. ${threadReadLinkInstruction}`,
+})
+  .annotate(Tool.Title, "Read a T3 thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
@@ -428,6 +444,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadListTool,
   ThreadFamilyTool,
   ThreadReadTool,
+  ThreadReadOnlyTool,
   ThreadUpdateTool,
   ThreadSendTool,
   ThreadWaitTool,

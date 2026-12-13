@@ -144,7 +144,7 @@ export function threadPlaceNote(input: {
       : [
           `Folder tools: t3_folder, t3_thread_list ${JSON.stringify({ folder })}, t3_thread_organize.`,
         ]),
-    "Any other session, in any folder or project: find it with t3_thread_search or t3_thread_list, read it with t3_thread_read, write to it with t3_thread_send.",
+    "Any other session, in any folder or project: find it with t3_thread_search or t3_thread_list, read it with t3_thread_read (t3_thread_read_only in read-only sessions), write to it with t3_thread_send.",
   ];
   // Each context is one line under its label, so no text can pass for a label or for the app.
   const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().replace(/^\[/, "(");

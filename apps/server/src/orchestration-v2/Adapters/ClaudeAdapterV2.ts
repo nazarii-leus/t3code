@@ -3059,13 +3059,14 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
 
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
+// ClaudeAdapterV2.test.ts checks this against the read-only annotations on the selected toolkits.
 export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__orchestrator_capabilities",
   "mcp__t3-code__list_scheduled_tasks",
   "mcp__t3-code__t3_background_wait",
   "mcp__t3-code__t3_thread_list",
   "mcp__t3-code__t3_thread_family",
+  "mcp__t3-code__t3_thread_read_only",
   "mcp__t3-code__t3_thread_wait",
   "mcp__t3-code__t3_worktree_status",
   "mcp__t3-code__t3_worktree_list",
@@ -3073,6 +3074,10 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_project_read",
   "mcp__t3-code__t3_thread_search",
   "mcp__t3-code__t3_preview_list",
+  "mcp__t3-code__preview_status",
+  "mcp__t3-code__preview_wait_for",
+  "mcp__t3-code__device_list",
+  "mcp__t3-code__device_screenshot",
   "mcp__t3-code__t3_environment_read",
   "mcp__t3-code__t3_environment_links",
   "mcp__t3-code__t3_mcp_servers_read",
@@ -3092,6 +3097,7 @@ const T3_ORCHESTRATION_TOOLS = [
   "t3_thread_family",
   "t3_thread_list",
   "t3_thread_read",
+  "t3_thread_read_only",
   "t3_thread_send",
   "t3_thread_wait",
   "t3_thread_interrupt",

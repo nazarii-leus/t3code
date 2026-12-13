@@ -859,6 +859,20 @@ describe("orchestrator MCP toolkit", () => {
             ?.completionDelivery?.state,
         ).toBe("claimed");
 
+        const readOnly = yield* invoke("t3_thread_read_only", {
+          threadId: delegated.childThreadId,
+          limit: 100,
+          maxCharsPerItem: result === "😀" ? 1 : 50_000,
+        }).pipe(Effect.withTracer(tracer));
+        expect(readOnly.isError).not.toBe(true);
+        expect(readOnly.structuredContent).toEqual(parentlessRead.structuredContent);
+        const afterReadOnly = yield* orchestrator.getThreadProjection(parentThreadId);
+        expect(
+          afterReadOnly.subagents.find((task) => task.id === queuedFollowup.taskId)
+            ?.completionDelivery?.state,
+        ).toBe("claimed");
+        expect(transferReads).toHaveLength(0);
+
         const read = yield* invoke("t3_thread_read", {
           threadId: delegated.childThreadId,
           limit: 100,
