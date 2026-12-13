@@ -2156,9 +2156,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           | undefined;
         return payload?.tools.map(({ name }) => name);
       };
-      const expectedMatches = ["preview_status", "t3_preview_list", "device_screenshot"];
+      const expectedMatches = [
+        "preview_status",
+        "t3_preview_list",
+        "device_screenshot",
+        "preview_dialog",
+        "preview_act",
+      ];
       const deferredMatches = (yield* deferring.call("tool_search", { query })).result;
-      expect(namesFrom(deferredMatches)).toEqual(expect.arrayContaining(expectedMatches));
+      expect(namesFrom(deferredMatches)).toEqual(expectedMatches);
       expect(deferredMatches?.structuredContent).not.toEqual(
         expect.objectContaining({
           tools: expect.arrayContaining([
@@ -2166,20 +2172,20 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           ]),
         }),
       );
-      expect(yield* deferring.listed).toEqual(expect.arrayContaining(expectedMatches));
+      expect(yield* deferring.listed).toEqual(
+        ["delegate_task", ...expectedMatches, "tool_search"].sort(),
+      );
 
       const proxySearchRaw = yield* proxying.callRaw("tool_search", { query });
       expect(proxySearchRaw).not.toContain("notifications/tools/list_changed");
 
       const proxySearch = yield* proxying.call("tool_search", { query });
       expect(proxySearch.result?.structuredContent).toEqual({
-        tools: expect.arrayContaining(
-          expectedMatches.map((name) =>
-            expect.objectContaining({
-              name,
-              inputSchema: expect.objectContaining({ type: "object" }),
-            }),
-          ),
+        tools: expectedMatches.map((name) =>
+          expect.objectContaining({
+            name,
+            inputSchema: expect.objectContaining({ type: "object" }),
+          }),
         ),
       });
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
@@ -2210,6 +2216,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "No preview automation host is available",
       );
 
+      // A session without grants, so the preview tools registered here stay out of the matches.
       expect(
         (yield* deniedProxy.call("tool_search", { query: "remind me tomorrow" })).result
           ?.structuredContent,
