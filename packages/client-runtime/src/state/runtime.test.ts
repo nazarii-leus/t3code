@@ -9,6 +9,7 @@ import {
   ThreadId,
   threadParentTag,
   type OrchestrationV2ThreadFamilyEntry,
+  type OrchestrationV2ThreadShell,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
@@ -2345,6 +2346,69 @@ describe("environment query lifecycle", () => {
         expect(yield* read).toEqual(entries);
         expect(executions).toBe(4);
       }),
+  );
+
+  it.effect("counts closable children again when a side chat of the family finishes", () =>
+    Effect.gen(function* () {
+      const parent = v2ThreadShell;
+      const sideChat: OrchestrationV2ThreadShell = {
+        ...v2ThreadShell,
+        id: ThreadId.make("side-chat"),
+        status: "running",
+        lineage: {
+          rootThreadId: parent.id,
+          parentThreadId: parent.id,
+          relationshipToParent: "fork",
+          sideChat: true,
+        },
+      };
+      let count = 0;
+      let executions = 0;
+      const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, {
+        rpcSession: {
+          client: {
+            [ORCHESTRATION_V2_WS_METHODS.getClosableChildrenCount]: () =>
+              Effect.sync(() => {
+                executions += 1;
+                return { count };
+              }),
+          },
+        } as unknown as RpcSession.RpcSession,
+      });
+      const snapshot = {
+        schemaVersion: 1,
+        snapshotSequence: 4,
+        projects: [],
+        threads: [parent, sideChat],
+        archivedThreads: [],
+      };
+      const shellState = Atom.make<EnvironmentShellState>({
+        ...EMPTY_SHELL_STATE,
+        status: "live",
+        generation: 1,
+        snapshot: Option.some(snapshot),
+      });
+      const query = createOrchestrationEnvironmentAtoms(runtime, {
+        shellState: () => shellState,
+      }).closableChildrenCount({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: { threadId: parent.id },
+      });
+      const registry = yield* mountEnvironmentQuery(query);
+      const read = readEnvironmentQuery(registry, query);
+      expect(yield* read).toEqual({ count: 0 });
+
+      count = 1;
+      registry.set(shellState, {
+        ...registry.get(shellState),
+        snapshot: Option.some({
+          ...snapshot,
+          threads: [parent, { ...sideChat, status: "idle" as const }],
+        }),
+      });
+      expect(yield* read).toEqual({ count: 1 });
+      expect(executions).toBe(2);
+    }),
   );
 
   it.effect(

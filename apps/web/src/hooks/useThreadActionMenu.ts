@@ -432,7 +432,9 @@ export function useThreadActionMenu(input: {
     void (async () => {
       const api = readLocalApi();
       if (!api || threadRef === null) return;
-      const menu = readMenu(await closeChildren.countForMenu(threadRef));
+      const closableChildren = await closeChildren.countForMenu(threadRef);
+      if (closableChildren === null) return;
+      const menu = readMenu(closableChildren);
       if (!menu) {
         failureToast(
           m(msg("Thread actions unavailable")),

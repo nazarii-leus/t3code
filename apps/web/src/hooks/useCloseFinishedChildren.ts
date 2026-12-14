@@ -13,10 +13,19 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 
 export function useCloseFinishedChildrenActions() {
   const closeChildren = useAtomCommand(orchestrationEnvironment.closeFinishedChildren);
+  // A menu opens on a fresh count: a mounted panel's count misses replies other threads read.
   const loadCount = useAtomQueryRunner(orchestrationEnvironment.closableChildrenCount, {
     reportFailure: false,
+    refresh: true,
   });
-  const countForMenu = async ({ environmentId, threadId }: ScopedThreadRef) => {
+  /**
+   * The count a thread menu shows, or null when the user clicked or typed while it loaded: a menu
+   * opened then would cover what they did next.
+   */
+  const countForMenu = async ({
+    environmentId,
+    threadId,
+  }: ScopedThreadRef): Promise<number | null> => {
     if (
       !appAtomRegistry.get(
         orchestrationEnvironment.closeFinishedChildrenSupportedAtom(environmentId),
@@ -26,7 +35,17 @@ export function useCloseFinishedChildrenActions() {
       ) !== true
     )
       return 0;
-    const result = await loadCount({ environmentId, input: { threadId } });
+    const loaded = new AbortController();
+    let movedOn = false;
+    const moveOn = () => {
+      movedOn = true;
+    };
+    for (const type of ["pointerdown", "keydown"])
+      window.addEventListener(type, moveOn, { capture: true, signal: loaded.signal });
+    const result = await loadCount({ environmentId, input: { threadId } }).finally(() =>
+      loaded.abort(),
+    );
+    if (movedOn) return null;
     return result._tag === "Success" ? result.value.count : 0;
   };
   const close = async ({ environmentId, threadId }: ScopedThreadRef) => {

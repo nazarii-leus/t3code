@@ -88,16 +88,23 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     return Atom.make((get) => {
       const byId = new Map<ThreadId, OrchestrationV2ThreadShell>();
       const byParent = new Map<ThreadId, ThreadId[]>();
+      const sideChats = new Map<ThreadId, ThreadId[]>();
       for (const shell of get(threads) ?? []) {
         byId.set(shell.id, shell);
-        if (shell.lineage.sideChat === true) continue;
+        if (shell.lineage.sideChat === true) {
+          if (shell.lineage.parentThreadId === null) continue;
+          const ids = sideChats.get(shell.lineage.parentThreadId) ?? [];
+          ids.push(shell.id);
+          sideChats.set(shell.lineage.parentThreadId, ids);
+          continue;
+        }
         const parentId = threadDrawnParentOf(shell) as ThreadId | null;
         if (parentId === null || parentId === shell.id) continue;
         const ids = byParent.get(parentId) ?? [];
         ids.push(shell.id);
         byParent.set(parentId, ids);
       }
-      return { byId, byParent };
+      return { byId, byParent, sideChats };
     });
   });
 
@@ -328,10 +335,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId, input }) => {
         if (shellState === undefined) return undefined;
         return Atom.make((get) => {
-          const { byId, byParent } = get(shellFamilyIndex(environmentId));
+          const { byId, byParent, sideChats } = get(shellFamilyIndex(environmentId));
           const family = new Set([input.threadId]);
+          // The server's check also waits on the side chats of each thread it closes.
           for (const id of family) {
-            for (const child of byParent.get(id) ?? []) family.add(child);
+            for (const child of [...(byParent.get(id) ?? []), ...(sideChats.get(id) ?? [])])
+              family.add(child);
           }
           return JSON.stringify(
             [...family].map((id) => {
