@@ -111,6 +111,7 @@ const harness = (
     onRunEvent?: (sequence: number) => Effect.Effect<void>;
     onRemoved?: Effect.Effect<void>;
     onSettledRemoved?: Effect.Effect<void>;
+    onDiscoveryRemoved?: Effect.Effect<void>;
     requesterRuns?: Array<Run>;
     seenCommands?: Set<unknown>;
     requesterEvents?: Readonly<
@@ -337,7 +338,9 @@ const harness = (
                 ? (options.onRemoved ?? Effect.void)
                 : /\/child-replies\/settled\/[0-9a-f]{64}$/.test(file)
                   ? (options.onSettledRemoved ?? Effect.void)
-                  : Effect.void,
+                  : /\/child-replies\/discovery\/[0-9a-f]{64}$/.test(file)
+                    ? (options.onDiscoveryRemoved ?? Effect.void)
+                    : Effect.void,
             ),
           ),
     })),
@@ -1362,6 +1365,52 @@ it.effect("answers a thread that asked for a reply, once, and nobody who did not
       commandId: "server:child-result:child:r1:peer",
       notification: { summary: "Reply from Codeword hunt" },
     });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("waits for an unread steer to move to its own turn, and answers it from there", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" });
+    const runs = [run("r1", "completed")];
+    const steer = { ...fromPeer("m1", "r1") };
+    const messages = [steer, answer("r1", "Unrelated.")];
+    const turnItems: Array<unknown> = [
+      {
+        id: "steer-m1",
+        type: "user_message",
+        status: "pending",
+        inputIntent: "steer",
+        messageId: "m1",
+        runId: "r1",
+      },
+    ];
+    const reactor = harness(runs, messages, { tags: [], stateDir, turnItems });
+    yield* reactor.asked({ messageId: "m1", sender: "peer", reply: true });
+    yield* reactor.ended("r1", "completed");
+    expect(reactor.dispatched).toEqual([]);
+    const retryDir = `${stateDir}/userdata/child-replies/discovery`;
+    expect(yield* fs.readDirectory(retryDir)).toHaveLength(1);
+
+    // T3 moves the steer the agent did not read to a turn of its own.
+    steer.runId = "r2";
+    turnItems.length = 0;
+    runs.push(run("r2", "completed", { userMessageId: "m1" }));
+    messages.push(answer("r2", "The answer to it."));
+    yield* reactor.ended("r2", "completed");
+    expect(cards(reactor.dispatched)).toEqual([
+      ["server:child-result:child:r2:peer", expect.stringContaining("The answer to it.")],
+    ]);
+    const rechecked = yield* Deferred.make<void>();
+    const resumed = harness(runs, messages, {
+      tags: [],
+      stateDir,
+      turnItems,
+      onDiscoveryRemoved: Deferred.succeed(rechecked, undefined).pipe(Effect.asVoid),
+    });
+    yield* resumed.followUntil(Deferred.await(rechecked));
+    expect(yield* fs.readDirectory(retryDir)).toEqual([]);
+    expect(resumed.dispatched).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

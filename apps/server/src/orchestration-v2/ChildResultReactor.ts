@@ -13,6 +13,7 @@ import { usageLimitResetMessage } from "@t3tools/provider-core/server/failure";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -59,6 +61,15 @@ const retrySchedule = Schedule.spaced(RETRY_DELAY);
 const discoveryRetries = { times: 2, schedule: retrySchedule };
 const ENDED = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const LIVE = new Set(["queued", "preparing", "starting", "running", "waiting"]);
+
+/** A message asked about is a steer the agent did not confirm, which T3 has yet to move or drop. */
+class UnreadSteerPending extends Schema.TaggedError<UnreadSteerPending>()("UnreadSteerPending", {
+  threadId: Schema.String,
+  runId: Schema.String,
+}) {}
+const isUnreadSteerPending = Schema.is(UnreadSteerPending);
+const steerPending = <E>(cause: Cause.Cause<E>) =>
+  Option.exists(Cause.findErrorOption(cause), isUnreadSteerPending);
 
 /**
  * Brings an answer back to whoever asked: a turn that read a message from a session's parent, or
@@ -106,6 +117,7 @@ const make = Effect.gen(function* () {
     // declined. A message steered into a turn, or promoted to one, belongs to the turn that read it.
     // Several senders' messages read in one turn each get the answer.
     const requestsByRun = new Map<RunId, Map<string, RunId | undefined>>();
+    const requested = new Set<string>();
     for (const message of messages) {
       if (message.role !== "user" || message.runId === null) continue;
       const preference = replies.byMessage.get(message.id);
@@ -117,6 +129,7 @@ const make = Effect.gen(function* () {
             ? parentId
             : undefined;
       if (requester === undefined || requester === thread.id || requester === coordinator) continue;
+      requested.add(message.id);
       let requesters = requestsByRun.get(message.runId);
       if (requesters === undefined) {
         requesters = new Map();
@@ -177,6 +190,23 @@ const make = Effect.gen(function* () {
     }
     const requesters = new Map(work.flatMap((run) => [...(requestsByRun.get(run.id) ?? [])]));
     if (requesters.size === 0 || work[0] === undefined) return null;
+    // A steer the agent did not confirm reading moves to a turn of its own, or is dropped at
+    // Stop. Until T3 has done either, this turn's answer is not the answer to it.
+    const { turnItems: unread } = yield* projections.getThreadRecords(thread.id, ["turnItems"], {
+      turnItemRunIds: work.flatMap((run) => (requestsByRun.has(run.id) ? [run.id] : [])),
+      turnItemTypes: ["user_message"],
+      turnItemStatuses: ["pending"],
+    });
+    if (
+      unread.some(
+        (item) =>
+          item.type === "user_message" &&
+          item.status === "pending" &&
+          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+          requested.has(item.messageId),
+      )
+    )
+      return yield* new UnreadSteerPending({ threadId: thread.id, runId: ended.id });
     // A card is named by the last turn here that read its sender's message, so a new question
     // read in a later wake is not taken for an answer already sent.
     const askedIn = new Map(
@@ -317,12 +347,19 @@ const make = Effect.gen(function* () {
     { threadId, runId }: ReplyDiscovery,
     retry: boolean,
   ) {
+    // An unread steer is waited for by the persisted recheck, not retried in place.
     const attempt = <A, E>(effect: Effect.Effect<A, E>, message: string) => {
       const logged = effect.pipe(
         Effect.sandbox,
-        Effect.tapError((cause) => Effect.logWarning(message, { threadId, runId, cause })),
+        Effect.tapError((cause) =>
+          steerPending(cause)
+            ? Effect.void
+            : Effect.logWarning(message, { threadId, runId, cause }),
+        ),
       );
-      return retry ? logged.pipe(Effect.retry(discoveryRetries)) : logged;
+      return retry
+        ? logged.pipe(Effect.retry({ ...discoveryRetries, while: (cause) => !steerPending(cause) }))
+        : logged;
     };
     const find = (decided: boolean) =>
       attempt(discover(threadId, runId, decided), "reading a child session's result failed");
@@ -592,9 +629,10 @@ const make = Effect.gen(function* () {
             discoveryRetryAt.delete(name);
           }).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning("retrying a child session's result failed", { name, cause }).pipe(
-                Effect.andThen(setRetry(discoveryRetryAt, name)),
-              ),
+              (steerPending(cause)
+                ? Effect.void
+                : Effect.logWarning("retrying a child session's result failed", { name, cause })
+              ).pipe(Effect.andThen(setRetry(discoveryRetryAt, name))),
             ),
           ),
         { concurrency: WORKERS, discard: true },
