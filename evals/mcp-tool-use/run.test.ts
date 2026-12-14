@@ -608,6 +608,26 @@ it("grades each way a child can add the line its parent asked for", () => {
       [],
       JSON.stringify(call.input),
     );
+  // An edit that adds another line is not the one asked for.
+  assert.deepEqual(
+    failed(followup.expect, {
+      calls: [
+        {
+          step: 0,
+          tool: "Edit",
+          input: {
+            patch: "*** Begin Patch\n*** Update File: notes.txt\n@@\n a\n+DONE\n*** End Patch",
+          },
+          failed: false,
+          output: "ok",
+        },
+      ],
+      text: finalText,
+      finalText,
+      stopReason: "end_turn",
+    }),
+    ["anyOf"],
+  );
 });
 
 const deviceCases = () =>
