@@ -639,7 +639,9 @@ const make = Effect.gen(function* () {
           }).pipe(
             Effect.catchCause((cause) =>
               (steerPending(cause)
-                ? Effect.void
+                ? Effect.logDebug("a child session's result waits for an unread steer to move", {
+                    name,
+                  })
                 : Effect.logWarning("retrying a child session's result failed", { name, cause })
               ).pipe(Effect.andThen(setRetry(discoveryRetryAt, name))),
             ),
