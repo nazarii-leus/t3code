@@ -3941,6 +3941,36 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(layers)),
     );
 
+    it.effect("stops reading the T3 permissions after three failed reads in a turn", () =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const harness = yield* makeWakeHarnessWithOptions({
+          mcp: {
+            ...mcp,
+            listPermissionRules: Effect.suspend(() => {
+              reads += 1;
+              return Effect.fail(
+                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                  method: "listPermissionRules",
+                  cause: new Error("Claude is busy"),
+                }),
+              );
+            }) as never,
+          },
+        });
+        const turn = makeTurn(harness);
+        yield* registerT3(turn);
+        yield* harness.runtime.startTurn(turn);
+        for (let hook = 0; hook < 3; hook += 1)
+          yield* runHook(harness.getOpenedOptions(), {
+            ...hookBase,
+            hook_event_name: "PostToolBatch",
+            tool_calls: [],
+          });
+        assert.equal(reads, 3);
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+
     it.effect("refreshes the T3 permission notice after a settings reload and on resume", () =>
       Effect.gen(function* () {
         let rules: ReadonlyArray<ClaudeAdapterV2.ClaudePermissionRule> = [];
