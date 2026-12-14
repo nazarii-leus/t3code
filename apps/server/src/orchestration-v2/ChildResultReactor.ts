@@ -42,7 +42,11 @@ import {
   replyMessageId,
   withdrawQueuedReply,
 } from "./ReplyDeliveries.ts";
-import { compactReplyRequests, makeReplyRequestReader } from "./ReplyRequests.ts";
+import {
+  compactReplyRequests,
+  makeReplyRequestReader,
+  taskCoordinatorOf,
+} from "./ReplyRequests.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
 const RESULT_MAX_CHARS = 4_000;
@@ -92,6 +96,7 @@ const make = Effect.gen(function* () {
     const thread = yield* projections.findThread(threadId);
     if (thread === null) return null;
     const parentId = subSessionParentOf(thread);
+    const coordinator = taskCoordinatorOf(thread);
     const replies = yield* readReplyRequests;
     if (parentId === null && !replies.sendersByReceiver.has(thread.id)) return null;
     const { runs, messages } = yield* projections.getThreadRecords(threadId, ["runs", "messages"]);
@@ -111,7 +116,7 @@ const make = Effect.gen(function* () {
           : request === undefined && parentId !== null && message.senderThreadId === parentId
             ? parentId
             : undefined;
-      if (requester === undefined || requester === thread.id) continue;
+      if (requester === undefined || requester === thread.id || requester === coordinator) continue;
       let requesters = requestsByRun.get(message.runId);
       if (requesters === undefined) {
         requesters = new Map();

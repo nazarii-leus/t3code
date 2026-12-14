@@ -22,6 +22,15 @@ const ReplyRequest = Schema.Struct({
   reply: Schema.Boolean,
 });
 export type ReplyRequest = typeof ReplyRequest.Type;
+
+/** The thread that delegated this task: the task's own result answers it, so it gets no card. */
+export const taskCoordinatorOf = (thread: {
+  readonly lineage: {
+    readonly relationshipToParent: string | null;
+    readonly parentThreadId: string | null;
+  };
+}): string | null =>
+  thread.lineage.relationshipToParent === "subagent" ? thread.lineage.parentThreadId : null;
 const ReplyRequestLine = Schema.fromJsonString(ReplyRequest);
 const encodeLine = Schema.encodeEffect(ReplyRequestLine);
 const decodeLine = Schema.decodeUnknownOption(ReplyRequestLine);

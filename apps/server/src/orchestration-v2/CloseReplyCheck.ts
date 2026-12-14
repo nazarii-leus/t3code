@@ -18,7 +18,7 @@ import {
   replyMessageId,
   replyReadCommandId,
 } from "./ReplyDeliveries.ts";
-import type { ReplyRequest, ReplyRequests } from "./ReplyRequests.ts";
+import { type ReplyRequest, type ReplyRequests, taskCoordinatorOf } from "./ReplyRequests.ts";
 
 export const replyCardWasRead = Effect.fnUntraced(function* (
   projections: Pick<ProjectionStoreV2Shape, "getMessagesById" | "getThreadRecords">,
@@ -180,6 +180,7 @@ export const makeCloseReplyCheck = <E>(
       if (requester === null || requester.deletedAt !== null) return false;
       const answering = yield* projections.findThread(receiver);
       if (answering === null || answering.deletedAt !== null) return false;
+      if (taskCoordinatorOf(answering) === sender) return false;
       return !(yield* replyWasRead(receiver, message.runId, sender));
     });
 

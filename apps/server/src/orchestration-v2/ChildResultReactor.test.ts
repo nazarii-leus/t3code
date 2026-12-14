@@ -128,6 +128,8 @@ const harness = (
     failures?: number;
     /** The thread's tags, a sub-session of `lead` unless given. */
     tags?: ReadonlyArray<string>;
+    /** A delegated task of the thread named here. */
+    delegatedBy?: string;
     turnItems?: ReadonlyArray<unknown>;
     background?: () => ReadonlyArray<{ taskId: string; kind: string; awaited?: boolean }>;
   } = {},
@@ -147,8 +149,8 @@ const harness = (
     title: "Codeword hunt",
     tags: options.tags ?? ["parent:lead", "in:Tasks"],
     lineage: {
-      relationshipToParent: null,
-      parentThreadId: null,
+      relationshipToParent: options.delegatedBy === undefined ? null : "subagent",
+      parentThreadId: options.delegatedBy === undefined ? null : ThreadId.make(options.delegatedBy),
       rootThreadId: ThreadId.make("child"),
     },
     archivedAt: null,
@@ -1289,6 +1291,36 @@ it.effect("answers a thread that asked for a reply, once, and nobody who did not
       commandId: "server:child-result:child:r1:peer",
       notification: { summary: "Reply from Codeword hunt" },
     });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leaves a delegated task's answer to its coordinator to the task's own result", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const task = (stateDir: string, messages: Array<Message>) =>
+      harness([run("r1", "completed")], [...messages, answer("r1", "Codeword HERON.")], {
+        tags: [],
+        delegatedBy: "lead",
+        stateDir,
+      });
+    const both = task(yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" }), [
+      fromLead("m1", "r1"),
+      fromPeer("m2", "r1"),
+    ]);
+    yield* both.asked({ messageId: "m1", sender: "lead", reply: true });
+    yield* both.asked({ messageId: "m2", sender: "peer", reply: true });
+    yield* both.ended("r1", "completed");
+    expect(both.dispatched.map((command) => [command.commandId, command.threadId])).toEqual([
+      ["server:child-result:child:r1:peer", "peer"],
+    ]);
+    // Nor does a close wait for a card that is not coming.
+    const coordinator = task(yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" }), [
+      fromLead("m1", "r1"),
+    ]);
+    yield* coordinator.asked({ messageId: "m1", sender: "lead", reply: true });
+    yield* coordinator.ended("r1", "completed");
+    expect(coordinator.dispatched).toEqual([]);
+    expect(yield* coordinator.closeOwed).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
