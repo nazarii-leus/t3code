@@ -1778,6 +1778,59 @@ it.effect.each(declinedSteerTimings)(
     }),
 );
 
+it.effect("keeps the hop count of a linked steer the provider declined", () =>
+  Effect.gen(function* () {
+    const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      "steering-declined-linked",
+      false,
+      true,
+      Effect.void,
+      true,
+      undefined,
+      (turn) =>
+        Effect.fail(
+          new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+            driver,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId: turn.providerTurnId,
+          }),
+        ),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const first = started[0]!;
+      const messageId = MessageId.make("message:declined-linked");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("steer-linked"),
+        threadId,
+        messageId,
+        text: "From the other machine",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: first.runId },
+        linkedSender: {
+          environmentId: EnvironmentId.make("environment:linked"),
+          threadId: ThreadId.make("thread:linked-lead"),
+          title: "Linked lead",
+        },
+        agentHop: 3,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* worker.drain();
+      const pending = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        pending.runs.find((run) => run.userMessageId === messageId && run.id !== first.runId)
+          ?.status,
+        "queued",
+      );
+      assert.equal(pending.messages.find((message) => message.id === messageId)?.agentHop, 3);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 // regression: #41509 a declined steer of a delegated completion wake must still queue the wake
 it.effect("queues a delegated completion wake whose steer the provider declined", () =>
   Effect.gen(function* () {

@@ -513,6 +513,7 @@ export const layerExecutor: Layer.Layer<
                         ...(message.linkedSender === undefined
                           ? {}
                           : { linkedSender: message.linkedSender }),
+                        ...(message.agentHop === undefined ? {} : { agentHop: message.agentHop }),
                       })
                       .pipe(
                         // A disabled instance cannot retry this completed turn; its result stands.
