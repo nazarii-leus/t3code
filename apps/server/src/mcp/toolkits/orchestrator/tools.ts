@@ -233,7 +233,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new threads in this checkout: top-level, or your child sessions with `parent:'self'`. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. `rows`: each thread's result in input order (created, replayed or failed); a failed row with a `thread` was created. If no thread was created, the call fails. To retry failed rows, resend the same batch unchanged with the same `clientRequestId`; created threads are replayed. A changed row needs a new `clientRequestId`.",
+    "Create new threads in this checkout: top-level, or your child sessions with `parent:'self'`. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. `rows`: each thread's result in input order (created, replayed or failed); a failed row with a `thread` was created. If no thread was created, the call fails. To retry failed rows, resend the same batch unchanged with the same `clientRequestId`; created threads are replayed until your session restarts, after which check `t3_thread_list` first. A changed row needs a new `clientRequestId`.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
@@ -261,7 +261,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadFamilyTool = Tool.make("t3_thread_family", {
   description:
-    "List a thread's child sessions, forks, delegated tasks, provider subagents, and linked tasks. Linked tasks use the local task record. `unreadResult`: it finished, not stopped, after the user last opened it, or a task's result is still on its way; your own reads do not change it.",
+    "List a thread's child sessions, forks, delegated tasks, provider subagents, and linked tasks. Linked tasks use the local task record. `unreadResult`: it finished, not stopped, after the user last opened it, or a task's result has not reached you; reading that result with `task_status` or `t3_thread_read` delivers it.",
   parameters: OrchestratorMcpThreadFamilyInput,
   success: OrchestratorMcpThreadFamilyResult,
   failure: OrchestratorMcpFailure,

@@ -97,7 +97,7 @@ When a chain of agent messages reaches **Settings → Labs → Agent loop limit*
 | **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                  |
 | **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
 
-Archive is refused while the thread has work left: a running turn, a queued message, a question or approval, running delegated tasks or task results it has not received yet, background agents or commands, or subagents or child sessions with work. Archiving also takes eligible local threads for finished delegated tasks and provider subagents, and side chats with no work left. Unarchiving restores only threads still archived by that action.
+Archive is refused while the thread has work left: a running turn, a queued message, a question or approval, running delegated tasks or task results it has not received yet, background agents or commands, or subagents, child sessions or side chats with work. Archiving also takes eligible local threads for finished delegated tasks and provider subagents, and side chats with no work left. Unarchiving restores only threads still archived by that action.
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 
@@ -159,4 +159,4 @@ Ask a quick side question about a thread without polluting its history. A side c
 - **Ask about a passage** (web/desktop): Select text in an assistant message and click **Ask in side chat**. A new side chat opens with the selection quoted in its composer. Nothing is sent until you send it, and the parent thread's draft stays as it is. The action shows once the thread's worktree is set up, and needs a server that supports side chats.
 - **Find later**: Listed under **Side chats** in thread details (web/desktop) or above the composer (mobile); hidden from the main sidebar.
 - **Bring results back**: Click **Add to chat** in the side chat, or `@`-mention its title in the parent composer (not readable by external OpenCode servers).
-- **Lifecycle**: Closing an unused side chat deletes it. Deleting the parent thread deletes its side chats. Archiving the parent archives the side chats with no work left; one still working is not archived. Unarchiving the parent brings back the side chats its archive took.
+- **Lifecycle**: Closing an unused side chat deletes it. Deleting the parent thread deletes its side chats. Archiving the parent is refused while one of its side chats still has work, and otherwise archives them with it. Unarchiving the parent brings back the side chats its archive took.
