@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   relationshipToParent: null as string | null,
   completed: deferred<void>(),
   shown: deferred<void>(),
+  menuCounts: [] as Array<ReturnType<typeof deferred<number | null>>>,
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -132,7 +133,8 @@ vi.mock("../components/Sidebar.snooze", () => ({
 }));
 vi.mock("./useCloseFinishedChildren", () => ({
   useCloseFinishedChildrenActions: () => ({
-    countForMenu: async () => (state.granted.has("secondary") ? 2 : 0),
+    countForMenu: async () =>
+      state.menuCounts.shift()?.promise ?? (state.granted.has("secondary") ? 2 : 0),
     close: async () => recordEffect("close-finished-children"),
   }),
 }));
@@ -200,6 +202,7 @@ beforeEach(() => {
   state.relationshipToParent = null;
   state.completed = deferred<void>();
   state.shown = deferred<void>();
+  state.menuCounts = [];
   state.show.mockReset().mockResolvedValue(null);
 });
 
@@ -233,6 +236,24 @@ describe("thread menu items", () => {
       expect(ids?.includes("snooze")).toBe(offered);
     },
   );
+});
+
+it("opens no menu the user moved past while its count loaded", async () => {
+  state.granted.add("secondary");
+  const stale = deferred<number | null>();
+  const fresh = deferred<number | null>();
+  state.menuCounts = [stale, fresh];
+  createMenu().openMenu(position);
+  createMenu().openMenu(position);
+  stale.resolve(null);
+  fresh.resolve(2);
+  await state.shown.promise;
+  // Only the second menu, which counted two finished children, was shown.
+  expect(
+    state.show.mock.calls.map(([items]) =>
+      items.some((item) => item.id === "close-finished-children"),
+    ),
+  ).toEqual([true]);
 });
 
 it("closes finished children from the thread menu", async () => {

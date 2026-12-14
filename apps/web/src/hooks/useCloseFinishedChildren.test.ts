@@ -48,17 +48,16 @@ it("reads a fresh count for a menu, and drops the menu once the user moves on", 
   state.resolve?.(2);
   expect(await shown).toBe(2);
 
-  for (const type of ["pointerdown", "keydown"]) {
+  for (const type of ["pointerdown", "keydown", "blur"]) {
     const superseded = countForMenu(ref);
     window.dispatchEvent(new Event(type));
     state.resolve?.(2);
     expect(await superseded, type).toBeNull();
   }
 
-  // Input after the count arrived belongs to the menu that opened.
-  const later = countForMenu(ref);
+  // A key held since before the menu was asked for repeats; that is not moving on.
+  const held = countForMenu(ref);
+  window.dispatchEvent(Object.assign(new Event("keydown"), { repeat: true }));
   state.resolve?.(1);
-  const count = await later;
-  window.dispatchEvent(new Event("pointerdown"));
-  expect(count).toBe(1);
+  expect(await held).toBe(1);
 });

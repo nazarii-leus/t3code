@@ -19,8 +19,8 @@ export function useCloseFinishedChildrenActions() {
     refresh: true,
   });
   /**
-   * The count a thread menu shows, or null when the user clicked or typed while it loaded: a menu
-   * opened then would cover what they did next.
+   * The count a thread menu shows, or null when the user clicked, typed or left the window while it
+   * loaded: a menu opened then would cover what they did next. A held key's repeats do not count.
    */
   const countForMenu = async ({
     environmentId,
@@ -37,10 +37,10 @@ export function useCloseFinishedChildrenActions() {
       return 0;
     const loaded = new AbortController();
     let movedOn = false;
-    const moveOn = () => {
-      movedOn = true;
+    const moveOn = (event: Event) => {
+      if ((event as Partial<KeyboardEvent>).repeat !== true) movedOn = true;
     };
-    for (const type of ["pointerdown", "keydown"])
+    for (const type of ["pointerdown", "keydown", "blur"])
       window.addEventListener(type, moveOn, { capture: true, signal: loaded.signal });
     const result = await loadCount({ environmentId, input: { threadId } }).finally(() =>
       loaded.abort(),
