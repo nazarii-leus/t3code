@@ -132,7 +132,12 @@ const harness = (
     /** A delegated task of the thread named here. */
     delegatedBy?: string;
     turnItems?: ReadonlyArray<unknown>;
-    background?: () => ReadonlyArray<{ taskId: string; kind: string; awaited?: boolean }>;
+    background?: () => ReadonlyArray<{
+      taskId: string;
+      kind: string;
+      awaited?: boolean;
+      runId?: string;
+    }>;
   } = {},
 ) => {
   const dispatched: Array<Record<string, unknown>> = [];
@@ -1596,6 +1601,28 @@ it.effect("only replies after the turn woken by awaited work finishes", () =>
     expect(dispatched.map((command) => command.text)).toEqual([
       expect.stringContaining("Final answer."),
     ]);
+  }),
+);
+
+it.effect("holds an answer only for awaited work its own turns started", () =>
+  Effect.gen(function* () {
+    // The user's turn started work the child waits on; a thread's question came in meanwhile.
+    const answered = (startedBy: string) =>
+      harness(
+        [run("r1", "completed"), run("r2", "completed")],
+        [fromUser("m1", "r1"), fromLead("m2", "r2"), answer("r2", "Codeword HERON.")],
+        {
+          background: () => [{ taskId: "build", kind: "command", awaited: true, runId: startedBy }],
+        },
+      );
+    const other = answered("r1");
+    yield* other.ended("r2", "completed");
+    expect(cards(other.dispatched)).toEqual([
+      ["server:child-result:child:r2:lead", expect.stringContaining("Codeword HERON.")],
+    ]);
+    const own = answered("r2");
+    yield* own.ended("r2", "completed");
+    expect(own.dispatched).toEqual([]);
   }),
 );
 

@@ -7,7 +7,7 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -229,6 +229,7 @@ function pendingTaskFromTurnItem(
     ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))
       ? {}
       : { nativeItemId: String(item.id) }),
+    ...(item.runId == null ? {} : { runId: RunId.make(String(item.runId)) }),
   };
   switch (item.type) {
     case "subagent":

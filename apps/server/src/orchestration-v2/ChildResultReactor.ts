@@ -240,8 +240,17 @@ const make = Effect.gen(function* () {
         return null;
     }
     if (result.status === "completed" && thread.deletedAt === null) {
+      // Work another turn started wakes that turn, not this one; work of no known turn holds.
+      const own = new Set<string>(work.map((run) => run.id));
       const shell = yield* projections.getThreadShell(thread.id);
-      if (backgroundWorkHoldsCompletion(shell?.pendingBackgroundTasks ?? [])) return null;
+      if (
+        backgroundWorkHoldsCompletion(
+          (shell?.pendingBackgroundTasks ?? []).filter(
+            (task) => task.runId === undefined || own.has(task.runId),
+          ),
+        )
+      )
+        return null;
     }
     let continuationPending = false;
     if (result.status !== "completed" && thread.deletedAt === null) {

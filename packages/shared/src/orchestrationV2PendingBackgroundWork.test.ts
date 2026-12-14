@@ -147,6 +147,7 @@ describe("derivePendingBackgroundWork", () => {
         taskId: "cmd-new",
         description: "still pending",
         kind: "command",
+        runId: "run-2",
       },
     ]);
   });
@@ -175,6 +176,27 @@ describe("derivePendingBackgroundWork", () => {
       ],
     });
     expect(tasks).toEqual([{ taskId: "cmd-1", description: "npm test", kind: "command" }]);
+  });
+
+  it("keeps the run that started a turn item's work, as the roster's tasks do", () => {
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-2" as never, ordinal: 2, status: "completed" },
+      providerThreads: [{ id: "pt-1" as never }],
+      turnItems: [
+        {
+          id: "item-1" as never,
+          type: "command_execution",
+          status: "running",
+          title: "npm test",
+          runId: "run-1",
+          nativeItemRef: { nativeId: "cmd-1" },
+          input: "npm test",
+        },
+      ],
+    });
+    expect(tasks).toEqual([
+      { taskId: "cmd-1", description: "npm test", kind: "command", runId: "run-1" },
+    ]);
   });
 
   it("excludes Grok persistent monitors", () => {
