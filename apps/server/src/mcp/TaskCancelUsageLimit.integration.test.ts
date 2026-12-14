@@ -273,6 +273,11 @@ it.effect.each([
   { cancel: "when another account reports usage late", cancelStatus: null, resumed: true },
   { cancel: "when late usage is the only recovery option", cancelStatus: null, resumed: true },
   { cancel: "when a slow switch outlasts the wait for usage", cancelStatus: null, resumed: true },
+  {
+    cancel: "when a provider read hangs while it waits for usage",
+    cancelStatus: null,
+    resumed: false,
+  },
   { cancel: "with a known limit before the task starts", cancelStatus: null, resumed: true },
   { cancel: "with a known limit across provider instances", cancelStatus: null, resumed: true },
 ] as const)(
@@ -287,8 +292,13 @@ it.effect.each([
       const sweeps = new Map<string, Effect.Effect<void>>();
       // Usage arrives just before the wait for it ends, and the switch takes longer than that.
       const slowSwitch = cancel === "when a slow switch outlasts the wait for usage";
-      const switchOnly = cancel === "when late usage is the only recovery option" || slowSwitch;
+      // A provider read hangs while the worker waits for usage; the wait still ends.
+      const hungRead = cancel === "when a provider read hangs while it waits for usage";
+      const switchOnly =
+        cancel === "when late usage is the only recovery option" || slowSwitch || hungRead;
       const switching = yield* Deferred.make<void>();
+      const hanging = yield* Deferred.make<void>();
+      let hangReads = false;
       const lateUsage = cancel === "when another account reports usage late" || switchOnly;
       const automaticSwitch = cancel === "when it can switch" || lateUsage;
       // Every reader of provider changes sees each one, as the registry's stream does.
@@ -350,7 +360,11 @@ it.effect.each([
         sweeps,
         automaticSwitch || preflight
           ? {
-              getProvider: provider(instanceId),
+              getProvider: Effect.suspend(() =>
+                hangReads
+                  ? Deferred.succeed(hanging, undefined).pipe(Effect.andThen(Effect.never))
+                  : provider(instanceId),
+              ),
               onSwitch: Effect.sync(() => {
                 if (!alternateHasRoom) return false;
                 switches += 1;
@@ -552,6 +566,21 @@ it.effect.each([
             assert.isNull(
               (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.result,
             );
+            if (hungRead) {
+              hangReads = true;
+              yield* PubSub.publish(changes, [yield* provider(instanceId)]);
+              yield* Deferred.await(hanging);
+              hangReads = false;
+              yield* TestClock.adjust("15 seconds");
+              yield* Fiber.join(draining);
+              assert.notEqual(
+                (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)
+                  ?.usageLimitContinuationOfRunId,
+                child.turn.runId,
+                "the wait ended without a switch",
+              );
+              return;
+            }
             if (slowSwitch) yield* TestClock.adjust("14 seconds");
             alternateHasRoom = true;
             yield* PubSub.publish(changes, [yield* provider(instanceId)]);

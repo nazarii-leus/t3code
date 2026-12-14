@@ -218,19 +218,34 @@ const trySwitch = Effect.fn("UsageLimitRecoveryWorker.trySwitch")(function* (
     provider?.accounts?.supported === true && Option.isSome(instances)
       ? (yield* instances.value.getInstance(instanceId))?.accounts
       : undefined;
-  const command = accounts
-    ? (yield* accounts.switchForLimit({
-        failedAt: DateTime.formatIso(thread.latestRunCompletedAt ?? thread.updatedAt),
-        startedAt:
-          thread.latestRunStartedAt === null ? null : DateTime.formatIso(thread.latestRunStartedAt),
-        windowId: null,
-        windowLabel: null,
-        resetAt: thread.usageLimitResetAt ?? null,
-        modelsInUse: [thread.modelSelection.model],
-      }))
-      ? accountSwitchCommand(thread)
-      : null
-    : limitSwitchCommand(thread, providers, preferences, nowMs);
+  // A switch that began finishes, continuation included, so a timeout around this cannot leave the
+  // account switched and the turn stopped. The reads before it stay interruptible.
+  const switched = accounts
+    ? yield* Effect.uninterruptible(
+        accounts
+          .switchForLimit({
+            failedAt: DateTime.formatIso(thread.latestRunCompletedAt ?? thread.updatedAt),
+            startedAt:
+              thread.latestRunStartedAt === null
+                ? null
+                : DateTime.formatIso(thread.latestRunStartedAt),
+            windowId: null,
+            windowLabel: null,
+            resetAt: thread.usageLimitResetAt ?? null,
+            modelsInUse: [thread.modelSelection.model],
+          })
+          .pipe(
+            Effect.flatMap((change) => {
+              const command = change ? accountSwitchCommand(thread) : null;
+              return command === null
+                ? Effect.succeed(false)
+                : threads.dispatch(command).pipe(Effect.as(true));
+            }),
+          ),
+      )
+    : false;
+  if (switched) return { switched: true, mayChange: false };
+  const command = accounts ? null : limitSwitchCommand(thread, providers, preferences, nowMs);
   if (command === null) {
     return {
       switched: false,
@@ -299,12 +314,10 @@ export const recoverLimitedRun = Effect.fn("UsageLimitRecoveryWorker.recoverLimi
   if (!preferences.autoResumeLimitedThreads && initial.mayChange && Option.isSome(registry)) {
     const decision = yield* Stream.merge(Stream.make(undefined), registry.value.streamChanges).pipe(
       Stream.mapEffect(() => read),
-      // The wait bounds how long usage may take to arrive; a switch that began finishes,
-      // continuation included, so a late timeout cannot leave the account switched and the turn stopped.
       Stream.mapEffect(({ thread, preferences, nowMs }) =>
         thread === undefined
           ? Effect.succeed({ switched: true, mayChange: false })
-          : Effect.uninterruptible(trySwitch(thread, preferences, nowMs, services)),
+          : trySwitch(thread, preferences, nowMs, services),
       ),
       Stream.filter((result) => !result.mayChange),
       Stream.runHead,
