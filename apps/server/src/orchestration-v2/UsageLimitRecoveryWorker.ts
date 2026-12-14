@@ -299,10 +299,12 @@ export const recoverLimitedRun = Effect.fn("UsageLimitRecoveryWorker.recoverLimi
   if (!preferences.autoResumeLimitedThreads && initial.mayChange && Option.isSome(registry)) {
     const decision = yield* Stream.merge(Stream.make(undefined), registry.value.streamChanges).pipe(
       Stream.mapEffect(() => read),
+      // The wait bounds how long usage may take to arrive; a switch that began finishes,
+      // continuation included, so a late timeout cannot leave the account switched and the turn stopped.
       Stream.mapEffect(({ thread, preferences, nowMs }) =>
         thread === undefined
           ? Effect.succeed({ switched: true, mayChange: false })
-          : trySwitch(thread, preferences, nowMs, services),
+          : Effect.uninterruptible(trySwitch(thread, preferences, nowMs, services)),
       ),
       Stream.filter((result) => !result.mayChange),
       Stream.runHead,

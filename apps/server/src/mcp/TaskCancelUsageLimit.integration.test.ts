@@ -20,6 +20,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
@@ -271,6 +272,7 @@ it.effect.each([
   { cancel: "when it can switch", cancelStatus: null, resumed: true },
   { cancel: "when another account reports usage late", cancelStatus: null, resumed: true },
   { cancel: "when late usage is the only recovery option", cancelStatus: null, resumed: true },
+  { cancel: "when a slow switch outlasts the wait for usage", cancelStatus: null, resumed: true },
   { cancel: "with a known limit before the task starts", cancelStatus: null, resumed: true },
   { cancel: "with a known limit across provider instances", cancelStatus: null, resumed: true },
 ] as const)(
@@ -283,10 +285,14 @@ it.effect.each([
       const turns: Array<StartedTurn> = [];
       const adapter = makeAdapter(cwd, turns, () => limitInFlight);
       const sweeps = new Map<string, Effect.Effect<void>>();
-      const switchOnly = cancel === "when late usage is the only recovery option";
+      // Usage arrives just before the wait for it ends, and the switch takes longer than that.
+      const slowSwitch = cancel === "when a slow switch outlasts the wait for usage";
+      const switchOnly = cancel === "when late usage is the only recovery option" || slowSwitch;
+      const switching = yield* Deferred.make<void>();
       const lateUsage = cancel === "when another account reports usage late" || switchOnly;
       const automaticSwitch = cancel === "when it can switch" || lateUsage;
-      const changes = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      // Every reader of provider changes sees each one, as the registry's stream does.
+      const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
       const checked = yield* Deferred.make<void>();
       let alternateHasRoom = !lateUsage;
       const acrossInstances = cancel === "with a known limit across provider instances";
@@ -350,8 +356,17 @@ it.effect.each([
                 switches += 1;
                 exhausted = false;
                 return true;
-              }).pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
-              streamChanges: Stream.fromQueue(changes),
+              }).pipe(
+                Effect.tap(() => Deferred.succeed(checked, undefined)),
+                Effect.tap((allowed) =>
+                  allowed && slowSwitch
+                    ? Deferred.succeed(switching, undefined).pipe(
+                        Effect.andThen(Effect.sleep("3 seconds")),
+                      )
+                    : Effect.void,
+                ),
+              ),
+              streamChanges: Stream.fromPubSub(changes),
               autoResume: !switchOnly,
               ...(acrossInstances
                 ? {
@@ -537,9 +552,20 @@ it.effect.each([
             assert.isNull(
               (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.result,
             );
+            if (slowSwitch) yield* TestClock.adjust("14 seconds");
             alternateHasRoom = true;
-            yield* Queue.offer(changes, [yield* provider(instanceId)]);
+            yield* PubSub.publish(changes, [yield* provider(instanceId)]);
+            if (slowSwitch) {
+              yield* Deferred.await(switching);
+              yield* TestClock.adjust("3 seconds");
+            }
             yield* Fiber.join(draining);
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)
+                ?.usageLimitContinuationOfRunId,
+              child.turn.runId,
+              "the switch that began went on to resume the child",
+            );
           } else {
             yield* worker.drain();
           }
@@ -555,7 +581,7 @@ it.effect.each([
             if (lateUsage) {
               yield* sweep;
               alternateHasRoom = true;
-              yield* Queue.offer(changes, [yield* provider(instanceId)]);
+              yield* PubSub.publish(changes, [yield* provider(instanceId)]);
               yield* TestClock.adjust(1);
             } else {
               yield* TestClock.adjust("1 minute");
