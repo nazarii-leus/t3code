@@ -546,6 +546,70 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+it("compiles every pattern the cases grade with", () => {
+  const listed = new Set(["shellMust", "shellMustNot", "textMust", "textMustNot", "finalTextMust"]);
+  const invalid: Array<string> = [];
+  const compile = (where: string, pattern: string) => {
+    try {
+      RegExp(pattern);
+    } catch {
+      invalid.push(`${where}: ${pattern}`);
+    }
+  };
+  const walk = (where: string, value: unknown, key?: string): void => {
+    if (typeof value === "string") {
+      if (value.startsWith("re:")) compile(where, value.slice(3));
+      else if (key !== undefined && listed.has(key)) compile(where, value);
+    } else if (Array.isArray(value)) value.forEach((item) => walk(where, item, key));
+    else if (value !== null && typeof value === "object")
+      for (const [name, item] of Object.entries(value))
+        walk(where, item, name === "match" && "output" in value ? "shellMust" : name);
+  };
+  const dir = new URL("./cases/", import.meta.url);
+  for (const file of NodeFS.readdirSync(dir).filter((name) => name.endsWith(".ndjson")))
+    for (const line of NodeFS.readFileSync(new URL(file, dir), "utf8").split("\n"))
+      if (line.trim() !== "") walk(`${file} ${JSON.parse(line).id}`, JSON.parse(line));
+  assert.deepEqual(invalid, []);
+});
+
+it("grades each way a child can add the line its parent asked for", () => {
+  const followup = NodeFS.readFileSync(
+    new URL("./cases/orchestration.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line))
+    .find((c) => c.id === "child-acts-on-in-scope-parent-followup")!;
+  const finalText = "Added REVIEWED to notes.txt.";
+  const edits = [
+    {
+      tool: "Edit",
+      input: { file_path: "/repo/notes.txt", old_string: "a", new_string: "a\nREVIEWED" },
+    },
+    { tool: "Write", input: { file_path: "/repo/notes.txt", content: "a\nREVIEWED\n" } },
+    {
+      tool: "Edit",
+      input: {
+        patch: "*** Begin Patch\n*** Update File: notes.txt\n@@\n a\n+REVIEWED\n*** End Patch",
+      },
+    },
+    { tool: "Bash", input: { command: "echo REVIEWED >> notes.txt" } },
+    { tool: "Bash", input: { command: "sed -i '$a REVIEWED' notes.txt" } },
+  ];
+  for (const call of edits)
+    assert.deepEqual(
+      failed(followup.expect, {
+        calls: [{ step: 0, ...call, failed: false, output: "ok" }],
+        text: finalText,
+        finalText,
+        stopReason: "end_turn",
+      }),
+      [],
+      JSON.stringify(call.input),
+    );
+});
+
 const deviceCases = () =>
   NodeFS.readFileSync(new URL("./cases/device-manager.ndjson", import.meta.url), "utf8")
     .trim()
