@@ -53,6 +53,11 @@ export function threadFolderOf(tags: ReadonlyArray<string> | undefined): ThreadF
 /** Marks a fork made independent: it is no longer drawn under the thread it came from. */
 const THREAD_INDEPENDENT_TAG = `${THREAD_PARENT_TAG_PREFIX}none`;
 
+/** The tags a fork inherits: all of its source's, except the mark that made the source independent. */
+export function threadForkTags(tags: ReadonlyArray<string>): Array<string> {
+  return tags.filter((tag) => tag !== THREAD_INDEPENDENT_TAG);
+}
+
 export function threadParentTagOf(tags: ReadonlyArray<string> | undefined): string | null {
   for (let index = (tags?.length ?? 0) - 1; index >= 0; index -= 1) {
     const tag = tags![index]!;

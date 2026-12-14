@@ -57,6 +57,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   planThreadFolderTagChanges,
   threadFolderOf,
+  planThreadDetachTagChanges,
+  threadDrawnParentOf,
   threadParentTag,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -9066,6 +9068,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const grandchild = fixture.id("grandchild");
       const greatGrandchild = fixture.id("great-grandchild");
       const archivedBefore = fixture.id("archived-before");
+      const archivedMiddle = fixture.id("archived-middle");
+      const belowArchived = fixture.id("below-archived");
       const fork = fixture.id("fork");
       const kept = fixture.id("kept");
       const keptChild = fixture.id("kept-child");
@@ -9074,10 +9078,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* fixture.create(grandchild, [threadParentTag(child)]);
       yield* fixture.create(greatGrandchild, [threadParentTag(grandchild)]);
       yield* fixture.create(archivedBefore, [threadParentTag(grandchild)]);
+      yield* fixture.create(archivedMiddle, [threadParentTag(child)]);
+      yield* fixture.create(belowArchived, [threadParentTag(archivedMiddle)]);
       yield* fixture.create(kept);
       yield* fixture.create(keptChild, [threadParentTag(kept)]);
       let task: ThreadId | undefined;
-      for (const id of [child, grandchild, greatGrandchild, archivedBefore, kept, keptChild]) {
+      for (const id of [
+        child,
+        grandchild,
+        greatGrandchild,
+        archivedBefore,
+        archivedMiddle,
+        belowArchived,
+        kept,
+        keptChild,
+      ]) {
         yield* fixture.send(id, "first");
         if (id === grandchild) {
           task = yield* fixture.finishedDelegatedTask(grandchild, "task", {
@@ -9103,7 +9118,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         creationSource: "web",
       });
       yield* fixture.archive(archivedBefore);
-      const taken = [child, grandchild, greatGrandchild, task!, fork];
+      // Archived on its own, it leaves the session below it open; the close reaches that one.
+      yield* fixture.archive(archivedMiddle);
+      assert.isNull(yield* fixture.archivedAt(belowArchived));
+      const taken = [child, grandchild, greatGrandchild, task!, fork, belowArchived];
 
       const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
       assert.deepEqual(
@@ -9123,6 +9141,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }
       // A session archived on its own before the close stays archived.
       assert.isNotNull(yield* fixture.archivedAt(archivedBefore));
+      assert.isNotNull(yield* fixture.archivedAt(archivedMiddle));
 
       // Archiving a thread itself leaves its child sessions as they are.
       yield* fixture.orchestrator.dispatch({
@@ -9133,6 +9152,97 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNotNull(yield* fixture.archivedAt(kept));
       assert.isNull(yield* fixture.archivedAt(keptChild));
     }),
+  );
+
+  it.effect(
+    "draws a fork of a detached fork under it, and closes a fork detached mid-close apart",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* archiveFixture("close-detached-fork");
+        const parent = fixture.id("parent");
+        const child = fixture.id("child");
+        const detached = fixture.id("detached");
+        const forkOfDetached = fixture.id("fork-of-detached");
+        const late = fixture.id("late");
+        yield* fixture.create(parent);
+        yield* fixture.create(child, [threadParentTag(parent)]);
+        yield* fixture.send(child, "first");
+        yield* fixture.completeRun(child);
+        yield* fixture.orchestrator.dispatch({
+          type: "thread.visit",
+          threadId: child,
+          commandId: CommandId.make(`${child}:visited`),
+          visitedAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        const childRunId = (yield* fixture.projection(child)).runs[0]!.id;
+        const fork = (source: ThreadId, target: ThreadId, runId: RunId) =>
+          fixture.orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`${target}:fork`),
+            sourceThreadId: source,
+            targetThreadId: target,
+            sourcePoint: { type: "run", runId },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        const detach = (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            const { thread } = yield* fixture.projection(threadId);
+            for (const change of planThreadDetachTagChanges(thread)) {
+              yield* fixture.orchestrator.dispatch({
+                type: "thread.tag.set",
+                commandId: CommandId.make(`${threadId}:detach:${change.tag}`),
+                threadId,
+                ...change,
+              });
+            }
+          });
+        yield* fork(child, detached, childRunId);
+        yield* detach(detached);
+        yield* fixture.send(detached, "first");
+        yield* fixture.completeRun(detached);
+        yield* fork(
+          detached,
+          forkOfDetached,
+          (yield* fixture.projection(detached)).runs.at(-1)!.id,
+        );
+        assert.equal(
+          threadDrawnParentOf((yield* fixture.projection(forkOfDetached)).thread),
+          detached,
+        );
+
+        // A fork the close listed, then detached before the close locks it, is left open.
+        yield* fork(child, late, childRunId);
+        const ready = yield* Deferred.make<void>();
+        const proceed = yield* Deferred.make<void>();
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const read = projections.listChildSessionIds;
+        let paused = false;
+        const spy = vi
+          .spyOn(projections, "listChildSessionIds")
+          .mockImplementation((threadId, includeForks) => {
+            if (threadId !== child || paused) return read(threadId, includeForks);
+            paused = true;
+            return read(threadId, includeForks).pipe(
+              Effect.tap(() =>
+                Deferred.succeed(ready, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+              ),
+            );
+          });
+        yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+        const close = yield* fixture.orchestrator
+          .closeFinishedChildren(parent)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(Deferred.await(ready), Fiber.await(close));
+        yield* detach(late);
+        yield* Deferred.succeed(proceed, undefined);
+        const { children } = yield* Fiber.join(close);
+        assert.deepEqual(
+          children.map((entry) => [entry.threadId, entry.status]),
+          [[child, "archived"]],
+        );
+        assert.isNull(yield* fixture.archivedAt(late));
+      }),
   );
 
   it.effect.each(["page read", "continued card"] as const)(

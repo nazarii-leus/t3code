@@ -18492,18 +18492,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : null;
         yield* dispatchThreadMutation(command, events, effects);
         // Archive takes the finished threads under it and records its command on each; unarchive
-        // brings back only the threads still archived by that command.
-        const taken = new Set([command.threadId]);
+        // brings back only the threads still archived by that command. A close goes by where each
+        // thread is drawn now, so one detached meanwhile stays, and passes through one archived earlier.
+        const reached = new Set([command.threadId]);
         for (const threadId of cascadeIds) {
           const child = yield* findThread(threadId);
           if (child === null) continue;
-          const drawnParent = close === undefined ? null : threadDrawnParentOf(child);
+          const parentId =
+            child.lineage.relationshipToParent === "subagent" || child.lineage.sideChat === true
+              ? child.lineage.parentThreadId
+              : close === undefined
+                ? null
+                : threadDrawnParentOf(child);
+          const under = parentId !== null && reached.has(ThreadId.make(parentId));
+          if (
+            close !== undefined &&
+            command.type === "thread.archive" &&
+            under &&
+            child.archivedAt !== null
+          ) {
+            reached.add(threadId);
+            continue;
+          }
           const follows =
             command.type === "thread.archive"
               ? child.archivedAt === null &&
-                ((child.lineage.parentThreadId !== null &&
-                  taken.has(child.lineage.parentThreadId)) ||
-                  (drawnParent !== null && taken.has(ThreadId.make(drawnParent)))) &&
+                under &&
                 (yield* archiveBlocker(threadId, check)) === null
               : child.archivedAt !== null &&
                 (parent?.archiveCommandId !== undefined
@@ -18511,7 +18525,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   : legacyArchiveCommandId !== null &&
                     (yield* lastArchiveCommandId(threadId)) === legacyArchiveCommandId);
           if (!follows) continue;
-          taken.add(threadId);
+          reached.add(threadId);
           yield* dispatchThreadMutation(
             {
               ...command,
