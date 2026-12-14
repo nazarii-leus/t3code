@@ -536,6 +536,139 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
+it("readThread marks a child's answer read once a paged read reaches its end", async () => {
+  const runId = RunId.make("run-mcp-child-answer");
+  const answer = "x".repeat(30);
+  const childProjection = {
+    thread: {
+      ...baseThread({
+        threadId: childThreadId,
+        title: "Child",
+        instanceId: parentInstanceId,
+        model: "gpt-5.4",
+      }),
+      tags: [`parent:${parentThreadId}`],
+    },
+    runs: [makeRun({ id: runId, ordinal: 1, status: "completed" })],
+    visibleTurnItems: [
+      {
+        position: 0,
+        visibility: "visible",
+        sourceThreadId: childThreadId,
+        sourceItemId: "item-answer",
+        item: {
+          id: "item-answer",
+          type: "assistant_message",
+          messageId: "answer-child",
+          runId,
+          status: "completed",
+          title: null,
+          text: answer,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ],
+    providerTurns: [],
+    runtimeRequests: [],
+    messages: [
+      {
+        id: "answer-child",
+        role: "assistant",
+        runId,
+        text: answer,
+        createdBy: "agent",
+        creationSource: "provider",
+      },
+    ],
+    contextTransfers: [],
+    subagents: [],
+    updatedAt: now,
+  } as unknown as OrchestrationV2ThreadProjection;
+  const parentProjection = {
+    ...childProjection,
+    thread: baseThread({
+      threadId: parentThreadId,
+      title: "Parent",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    }),
+    runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+    visibleTurnItems: [],
+    messages: [],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const layer = (stateDir: string) =>
+    layerOrchestratorService.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId) =>
+              threadId === childThreadId
+                ? Effect.succeed(childProjection)
+                : threadId === parentThreadId
+                  ? Effect.succeed(parentProjection)
+                  : Effect.die(`unexpected thread ${threadId}`),
+            getProjectThreadRecords: () => Effect.succeed(childProjection),
+            getThreadShell: (threadId) =>
+              Effect.succeed(
+                threadId === childThreadId
+                  ? (childProjection.thread as unknown as OrchestrationV2ThreadShell)
+                  : null,
+              ),
+            getTimelinePage: () =>
+              Effect.succeed({
+                items: childProjection.visibleTurnItems,
+                totalItems: 1,
+                hasMore: false,
+                hasEarlier: false,
+              }),
+            getRunCount: () => Effect.succeed(1),
+          } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+          } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+            list: () => Effect.succeed({ tasks: [] }),
+          } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            list: () => Effect.succeed([]),
+          } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+          NodeCrypto.layer,
+          ServerConfig.layerTest(process.cwd(), stateDir).pipe(
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      ),
+    );
+
+  await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const stateDir = yield* fs.makeTempDirectory({ prefix: "t3-reply-read-" });
+    const settled = `${stateDir}/userdata/child-replies/settled`;
+    yield* Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const read = (textOffset: number) =>
+        service.readThread(makeScope(), {
+          threadId: childThreadId,
+          view: "activity",
+          itemId: TurnItemId.make("item-answer"),
+          textOffset,
+          maxCharsPerItem: 20,
+        });
+      const first = yield* read(0);
+      expect(first.items[0]).toMatchObject({ textTruncated: true, nextTextOffset: 20 });
+      expect(yield* fs.exists(settled)).toBe(false);
+      const rest = yield* read(20);
+      expect(rest.items[0]).toMatchObject({ text: "x".repeat(10), textTruncated: false });
+      expect(yield* fs.readDirectory(settled)).toHaveLength(1);
+    }).pipe(Effect.provide(layer(stateDir)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);
+});
+
 it("readThread returns the newest items that fit the response budget", async () => {
   const projection = {
     thread: baseThread({

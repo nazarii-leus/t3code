@@ -4250,12 +4250,8 @@ const make = Effect.gen(function* () {
         })),
         newestFirst,
       );
-      if (
-        acknowledgeResults &&
-        acknowledgeReply !== undefined &&
-        scope.thread !== undefined &&
-        (input.textOffset ?? 0) === 0
-      ) {
+      // An answer counts as read once a read reaches its end, in one page or the last of several.
+      if (acknowledgeResults && acknowledgeReply !== undefined && scope.thread !== undefined) {
         const answers = items.flatMap((item) =>
           item.sourceThreadId === target.thread.id &&
           item.type === "assistant_message" &&
