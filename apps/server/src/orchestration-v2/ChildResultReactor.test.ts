@@ -744,6 +744,77 @@ it.effect("sends a later answer the app woke the child for, as its own card", ()
   }),
 );
 
+it.effect("gives a new question read in a later wake its own card after the first answer", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const wake: Message = {
+      id: "m2",
+      role: "user",
+      runId: "r2",
+      text: "A helper finished.",
+      createdBy: "agent",
+      creationSource: "server",
+      notification: { source: { kind: "subagent" }, sourceRunId: "r1" },
+    };
+    const runs = [run("r1", "completed")];
+    const messages = [fromLead("m1", "r1"), answer("r1", "First.")];
+    const requesterRuns: Array<Run> = [];
+    const later = harness(runs, messages, {
+      stateDir: yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" }),
+      requesterRuns,
+    });
+    yield* later.ended("r1", "completed");
+    runs.push(run("r2", "completed"));
+    messages.push(wake, fromLead("m3", "r2"), answer("r2", "Second."));
+    yield* later.ended("r2", "completed");
+    expect(cards(later.dispatched)).toEqual([
+      ["server:child-result:child:r1:lead", expect.stringContaining("First.")],
+      ["server:child-result:child:r2:lead", expect.stringContaining("Second.")],
+    ]);
+    requesterRuns.forEach((card, index) => {
+      requesterRuns[index] = {
+        ...card,
+        status: "completed",
+        startedAt: "2026-12-10T00:00:00.000Z",
+      };
+    });
+    expect(yield* later.closeOwed).toBe(false);
+
+    // A follow-up steered into the turn that continues a stopped one shares its single card,
+    // which answers both messages.
+    // Run ids are encoded in a card's key.
+    const continued = "run:r2";
+    const restartRuns = [
+      run("r1", "cancelled"),
+      { ...run("r2", "completed", { restartContinuationOfRunId: "r1" }), id: continued },
+    ];
+    const restartRequester: Array<Run> = [];
+    const restart = harness(
+      restartRuns,
+      [
+        fromLead("m1", "r1"),
+        fromApp("m2", continued, "system"),
+        fromLead("m3", continued),
+        answer(continued, "Both done."),
+      ],
+      {
+        stateDir: yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-result-" }),
+        requesterRuns: restartRequester,
+      },
+    );
+    yield* restart.ended(continued, "completed");
+    expect(restart.dispatched).toHaveLength(1);
+    restartRequester.forEach((card, index) => {
+      restartRequester[index] = {
+        ...card,
+        status: "completed",
+        startedAt: "2026-12-10T00:00:00.000Z",
+      };
+    });
+    expect(yield* restart.closeOwed).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect(
   "answers the parent's turn when the user or another turn of the parent waits behind it",
   () =>

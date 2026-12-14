@@ -177,6 +177,13 @@ const make = Effect.gen(function* () {
     }
     const requesters = new Map(work.flatMap((run) => [...(requestsByRun.get(run.id) ?? [])]));
     if (requesters.size === 0 || work[0] === undefined) return null;
+    // A card is named by the last turn here that read its sender's message, so a new question
+    // read in a later wake is not taken for an answer already sent.
+    const askedIn = new Map(
+      work.flatMap((run) =>
+        [...(requestsByRun.get(run.id)?.keys() ?? [])].map((id) => [id, run.id]),
+      ),
+    );
     // A held message waits for the user, who may never release it.
     if (
       byOrdinal.some(
@@ -233,7 +240,6 @@ const make = Effect.gen(function* () {
             .at(-1)
             ?.text.trim() ?? "")
         : "";
-    const resultKey = work[0].id;
     const legacyResultRunId = work.find(
       (run, index) => work[index + 1]?.usageLimitContinuationOfRunId === run.id,
     )?.id;
@@ -266,7 +272,9 @@ const make = Effect.gen(function* () {
         source: thread.id,
         runId: result.id,
         requester: ThreadId.make(requester),
-        key: [thread.id, resultKey, requester].map(encodeURIComponent).join(":"),
+        key: [thread.id, askedIn.get(requester) ?? work[0].id, requester]
+          .map(encodeURIComponent)
+          .join(":"),
         agentHop: nextAgentHop(startingMessages.get(result.userMessageId)),
         ...(legacyResultRunId === undefined ? {} : { legacyResultRunId }),
         ...(requesterRunId === undefined ? {} : { requesterRunId }),

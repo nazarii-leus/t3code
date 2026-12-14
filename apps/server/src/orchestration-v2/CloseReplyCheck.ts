@@ -147,7 +147,8 @@ export const makeCloseReplyCheck = <E>(
       continuations.add(run.id);
       if (yield* explicitlyRead(run.id)) return true;
       const legacy = `${source}:${run.id}`;
-      oldKeys.push(legacy, `${legacy}:${requester}`);
+      // A later message read in the continuation names the one card that answers both.
+      oldKeys.push(canonicalKey(run.id), legacy, `${legacy}:${requester}`);
     }
     return oldKeys.length > 0 && (yield* cardWasRead(source, requester, oldKeys));
   });
