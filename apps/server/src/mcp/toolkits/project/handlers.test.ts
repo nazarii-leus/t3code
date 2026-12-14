@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   EnvironmentId,
   ProjectId,
   ServerSettingsError,
@@ -36,6 +37,7 @@ import * as ThreadImportService from "../../../orchestration-v2/ThreadImportServ
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
+import { createPendingAttachmentId, resolveAttachmentPath } from "../../../attachmentStore.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -233,6 +235,7 @@ const clientLaunchHarness = (input: {
               modelSelection: launch.modelSelection,
             },
             runs: [],
+            messages: [],
           },
           resumed: false,
         } as unknown as ThreadLaunch.ThreadLaunchResult);
@@ -527,6 +530,85 @@ it.effect("a worker launched by a thread starts with that thread's tool override
 
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
   }),
+);
+
+it.effect(
+  "a launch keeps the reply wish of a child session and of an attachment-only message",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const lead = ThreadId.make("thread:lead");
+      const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: {
+          id: lead,
+          projectId: ProjectId.make("project:client-target"),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus",
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          activeRunId: "run:lead",
+          tags: [],
+          lineage: { relationshipToParent: null, parentThreadId: null },
+          archivedAt: null,
+          deletedAt: null,
+        } as unknown as OrchestrationV2ThreadShell,
+      });
+      const context = yield* Layer.build(dependencies);
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(Layer.succeedContext(context)),
+          ),
+        ),
+      );
+      const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(context));
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      const image = Effect.fn("image")(function* () {
+        const attachment = {
+          type: "image" as const,
+          id: ChatAttachmentId.make(createPendingAttachmentId()),
+          name: "image.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+        };
+        const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
+        yield* fs.writeFile(path!, new Uint8Array([1, 2, 3, 4]));
+        return attachment;
+      });
+      const launch = (input: {
+        readonly parent?: "self";
+        readonly message?: string;
+        readonly attachments?: ReadonlyArray<Effect.Success<ReturnType<typeof image>>>;
+        readonly reply?: boolean;
+      }) =>
+        toolkit
+          .handle("t3_thread_launch", { projectId, title: "Work", modelSelection, ...input })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(context));
+      yield* launch({ message: "Answer me", reply: true });
+      // A child session answers the thread that started it unless told not to, as a send does.
+      yield* launch({ parent: "self", message: "Look into it" });
+      yield* launch({ attachments: [yield* image()], reply: true });
+      yield* launch({ parent: "self", attachments: [yield* image()], reply: false });
+      yield* launch({ message: "Not mine to answer" });
+
+      const text = yield* fs
+        .readFileString(`${config.stateDir}/reply-requests.jsonl`)
+        .pipe(Effect.orElseSucceed(() => ""));
+      const recorded = text
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => JSON.parse(line) as { receiver: string; sender: string; reply: boolean });
+      expect(launched).toHaveLength(5);
+      expect(recorded.map(({ receiver, sender, reply }) => [receiver, sender, reply])).toEqual(
+        launched.slice(0, 4).map((input, index) => [input.threadId, lead, index !== 3]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>

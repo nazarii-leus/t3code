@@ -665,15 +665,16 @@ const launchesThread = McpToolAccess.startsThreads(
         parent: input.parent,
         caller,
       });
+      // A child session answers the thread that started it unless told not to, as a send does.
       if (
-        input.reply !== undefined &&
+        (input.reply !== undefined || input.parent === "self") &&
         caller !== undefined &&
-        input.message?.trim() &&
+        (input.message?.trim() || attachments.length > 0) &&
         !(yield* recordReplyRequest({
           messageId,
           receiver: threadId,
           sender: caller.id,
-          reply: input.reply,
+          reply: input.reply ?? true,
         }))
       ) {
         return yield* new OrchestratorMcpFailure({
