@@ -109,7 +109,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import * as ServerConfig from "../config.ts";
 import { makeCloseReplyCheck } from "./CloseReplyCheck.ts";
-import { makeReplyDeliveries } from "./ReplyDeliveries.ts";
+import { makeReplyDeliveries, replyContinuationOf } from "./ReplyDeliveries.ts";
 import { makeReplyRequestReader } from "./ReplyRequests.ts";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -2507,34 +2507,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const visitedAt = records.thread.lastVisitedAt;
       if (
         latest?.completedAt != null &&
-        latest.status !== "cancelled" &&
-        latest.status !== "interrupted" &&
         visitedAt != null &&
         DateTime.isGreaterThan(latest.completedAt, visitedAt)
       ) {
         // An agent's question is answered when its reply is read, checked below; an answer to
-        // the user's own message waits for the user.
-        const { messages } = yield* projectionStore
-          .getThreadRecords(threadId, ["messages"], { messageRoles: ["user"] })
+        // the user's own message waits for the user, also one a resumed or woken turn finished.
+        const { runs, messages } = yield* projectionStore
+          .getThreadRecords(threadId, ["runs", "messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-        const typedRunIds = messages.flatMap((message) =>
-          message.createdBy === "user" && message.runId !== null ? [message.runId] : [],
+        const typed = new Set(
+          messages.flatMap((message) =>
+            message.createdBy === "user" && message.runId !== null ? [message.runId] : [],
+          ),
         );
-        if (typedRunIds.length > 0) {
-          const { runs } = yield* projectionStore
-            .getThreadRecords(threadId, ["runs"], { runIds: typedRunIds })
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-          if (
-            runs.some(
-              (run) =>
-                run.completedAt != null &&
-                run.status !== "cancelled" &&
-                run.status !== "interrupted" &&
-                DateTime.isGreaterThan(run.completedAt, visitedAt),
-            )
+        const startedBy = new Map(messages.map((message) => [message.id, message]));
+        const byId = new Map(runs.map((run) => [run.id, run]));
+        const answersUser = (run: OrchestrationV2Run) => {
+          const seen = new Set<RunId>();
+          for (let current: OrchestrationV2Run | undefined = run; current !== undefined;) {
+            if (typed.has(current.id)) return true;
+            if (seen.has(current.id)) return false;
+            seen.add(current.id);
+            const source = replyContinuationOf(current, startedBy.get(current.userMessageId));
+            current = source === undefined ? undefined : byId.get(source);
+          }
+          return false;
+        };
+        if (
+          typed.size > 0 &&
+          runs.some(
+            (run) =>
+              run.completedAt != null &&
+              run.status !== "cancelled" &&
+              run.status !== "interrupted" &&
+              DateTime.isGreaterThan(run.completedAt, visitedAt) &&
+              answersUser(run),
           )
-            return blocked("has an unread result.");
-        }
+        )
+          return blocked("has an unread result.");
       }
       if (
         yield* check.readsReplies.pipe(

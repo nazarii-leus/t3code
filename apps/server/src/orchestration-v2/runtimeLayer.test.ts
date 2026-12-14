@@ -8929,27 +8929,47 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const typed = fixture.id("typed");
       const typedThenAsked = fixture.id("typed-then-asked");
       const seenThenAsked = fixture.id("seen-then-asked");
+      const typedThenStopped = fixture.id("typed-then-stopped");
+      const typedThenContinued = fixture.id("typed-then-continued");
+      const peer = fixture.id("peer");
       yield* fixture.create(parent);
+      yield* fixture.create(peer);
       yield* fixture.create(child, [threadParentTag(parent)]);
       yield* fixture.create(grandchild, [threadParentTag(child)]);
-      for (const id of [typed, typedThenAsked, seenThenAsked]) {
+      for (const id of [
+        typed,
+        typedThenAsked,
+        seenThenAsked,
+        typedThenStopped,
+        typedThenContinued,
+      ]) {
         yield* fixture.create(id, [threadParentTag(parent)]);
       }
       // Ends the thread's newest run; the clock moves on so each run ends later than the last.
-      const finish = (threadId: ThreadId) =>
+      const finish = (threadId: ThreadId, status: "completed" | "interrupted" = "completed") =>
         Effect.gen(function* () {
           const run = (yield* fixture.projection(threadId)).runs.at(-1)!;
           const now = yield* DateTime.now;
           yield* fixture.write([
             {
-              id: EventId.make(`${run.id}:completed`),
+              id: EventId.make(`${run.id}:${status}`),
               type: "run.updated",
               threadId,
               runId: run.id,
               occurredAt: now,
-              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              payload: { ...run, status, startedAt: now, completedAt: now },
             },
           ]);
+          yield* TestClock.adjust("1 second");
+        });
+      const visit = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          yield* fixture.orchestrator.dispatch({
+            type: "thread.visit",
+            threadId,
+            commandId: CommandId.make(`${threadId}:visited`),
+            visitedAt: DateTime.formatIso(yield* DateTime.now),
+          });
           yield* TestClock.adjust("1 second");
         });
       const ask = (receiver: ThreadId, sender: ThreadId) =>
@@ -8993,16 +9013,37 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       // The user opened the answer to their own message before the agent asked.
       yield* fixture.send(seenThenAsked, "first");
       yield* finish(seenThenAsked);
-      yield* fixture.orchestrator.dispatch({
-        type: "thread.visit",
-        threadId: seenThenAsked,
-        commandId: CommandId.make(`${seenThenAsked}:visited`),
-        visitedAt: DateTime.formatIso(yield* DateTime.now),
-      });
-      yield* TestClock.adjust("1 second");
+      yield* visit(seenThenAsked);
       yield* ask(seenThenAsked, parent);
       yield* finish(seenThenAsked);
       yield* readAnswer(seenThenAsked, parent);
+      // A later turn for another thread was stopped; the user's answer before it stays unread.
+      yield* fixture.send(typedThenStopped, "first");
+      yield* finish(typedThenStopped);
+      yield* ask(typedThenStopped, peer);
+      yield* finish(typedThenStopped, "interrupted");
+      // The user saw the turn end, then a wake carried that turn on to its answer.
+      yield* fixture.send(typedThenContinued, "first");
+      yield* finish(typedThenContinued);
+      yield* visit(typedThenContinued);
+      yield* fixture.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${typedThenContinued}:wake`),
+        threadId: typedThenContinued,
+        messageId: MessageId.make(`${typedThenContinued}:wake`),
+        text: "The command finished.",
+        attachments: [],
+        notification: {
+          source: { kind: "background_task" },
+          sourceRunId: (yield* fixture.projection(typedThenContinued)).runs.at(-1)!.id,
+          outcome: "updated",
+          summary: "Command finished",
+        },
+        createdBy: "agent",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* finish(typedThenContinued);
 
       const closable = yield* fixture.orchestrator.countClosableChildren(parent);
       const { children } = yield* fixture.orchestrator.closeFinishedChildren(parent);
@@ -9010,7 +9051,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(byThread.get(child)?.status, "archived");
       assert.isNotNull(yield* fixture.archivedAt(grandchild));
       assert.equal(byThread.get(seenThenAsked)?.status, "archived");
-      for (const id of [typed, typedThenAsked]) {
+      for (const id of [typed, typedThenAsked, typedThenStopped, typedThenContinued]) {
         assert.equal(byThread.get(id)?.reason, `Thread ${id} has an unread result.`);
       }
       assert.equal(closable, 2);
