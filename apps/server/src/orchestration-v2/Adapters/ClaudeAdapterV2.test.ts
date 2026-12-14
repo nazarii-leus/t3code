@@ -3908,6 +3908,39 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(layers)),
     );
 
+    it.effect("checks the T3 permissions again on a later hook after a failed read", () =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const harness = yield* makeWakeHarnessWithOptions({
+          mcp: {
+            ...mcp,
+            listPermissionRules: Effect.suspend(() =>
+              ++reads === 1
+                ? Effect.fail(
+                    new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                      method: "listPermissionRules",
+                      cause: new Error("Claude is busy"),
+                    }),
+                  )
+                : Effect.succeed([{ behavior: "deny", rule: send, source: "userSettings" }]),
+            ) as never,
+          },
+        });
+        const turn = makeTurn(harness);
+        yield* registerT3(turn);
+        yield* harness.runtime.startTurn(turn);
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        assert.isFalse((yield* sessions.threadsWithDeniedSend).has(turn.threadId));
+        const context = yield* runHook(harness.getOpenedOptions(), {
+          ...hookBase,
+          hook_event_name: "PostToolBatch",
+          tool_calls: [],
+        });
+        assert.include(JSON.stringify(context ?? {}), "Claude user settings");
+        assert.isTrue((yield* sessions.threadsWithDeniedSend).has(turn.threadId));
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+    );
+
     it.effect("refreshes the T3 permission notice after a settings reload and on resume", () =>
       Effect.gen(function* () {
         let rules: ReadonlyArray<ClaudeAdapterV2.ClaudePermissionRule> = [];

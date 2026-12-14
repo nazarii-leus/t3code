@@ -6172,6 +6172,7 @@ interface ClaudeLiveQueryContext {
         readonly endpoint: string;
         revision: number;
         checked: number;
+        failures: { revision: number; count: number };
         context: string | undefined;
         sent: string | undefined;
       }
@@ -10236,15 +10237,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (yield* Ref.get(queryContext)) !== liveQuery
           )
             return;
-          if (Option.isNone(snapshot)) {
-            check.checked = revision;
+          const server = Option.isSome(snapshot)
+            ? snapshot.value[1].find(({ name }) => name === CLAUDE_T3_MCP_SERVER)
+            : undefined;
+          if (Option.isNone(snapshot) || server === undefined) {
+            // A failed read, or one that does not list the T3 server yet, is tried again by later hooks.
+            const count = check.failures.revision === revision ? check.failures.count + 1 : 1;
+            check.failures = { revision, count };
+            if (count >= 3) check.checked = revision;
             return;
           }
-          const [rules, servers] = snapshot.value;
-          const server = servers.find(({ name }) => name === CLAUDE_T3_MCP_SERVER);
-          if (server?.status !== "pending") check.checked = revision;
+          const [rules] = snapshot.value;
+          if (server.status !== "pending") check.checked = revision;
           if (
-            (server?.status !== "connected" && server?.status !== "pending") ||
+            (server.status !== "connected" && server.status !== "pending") ||
             (server.config !== undefined &&
               (!("url" in server.config) || server.config.url !== check.endpoint))
           )
@@ -15402,6 +15408,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   endpoint: mcpSession.endpoint,
                   revision: 0,
                   checked: 0,
+                  failures: { revision: 0, count: 0 },
                   context: undefined,
                   sent: undefined,
                 };
