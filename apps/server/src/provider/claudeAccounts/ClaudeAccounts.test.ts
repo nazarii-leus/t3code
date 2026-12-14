@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeClaudeAccounts, pickAccountSwitchTarget } from "./ClaudeAccounts.ts";
+import { claudeUsageResponseToLimits } from "../claudeUsageLimits.ts";
 import { ClaudeAccountStoreError } from "./ClaudeAccountStore.ts";
 import type { StoredAccountProbe } from "./ClaudeAccounts.ts";
 
@@ -117,6 +118,28 @@ describe("pickAccountSwitchTarget", () => {
     const checked = account("checked", [{ id: "five_hour", kind: "session", used: 50 }]);
     expect(pick([failed, checked])).toBe("checked");
     expect(pick([failed])).toBe("failed");
+  });
+
+  it("lets a model-scoped weekly window, as Claude reports it, block only its own model", () => {
+    const fableOut = account("fable-out", [], {
+      usageLimits: claudeUsageResponseToLimits({
+        checkedAt: "2026-11-21T11:59:00.000Z",
+        response: {
+          rate_limits_available: true,
+          rate_limits: {
+            five_hour: { utilization: 10, resets_at: "2026-11-21T14:00:00Z" },
+            seven_day: { utilization: 20, resets_at: "2026-11-25T00:00:00Z" },
+            ...({
+              model_scoped: [
+                { display_name: "Fable", utilization: 100, resets_at: "2026-11-25T00:00:00Z" },
+              ],
+            } as object),
+          },
+        },
+      }).limits,
+    });
+    expect(pick([fableOut], { modelsInUse: ["claude-sonnet-5-5"] })).toBe("fable-out");
+    expect(pick([fableOut], { modelsInUse: ["claude-fable-5-2"] })).toBeUndefined();
   });
 
   it("treats an exhausted per-model window as no room", () => {

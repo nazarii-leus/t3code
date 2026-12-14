@@ -21,6 +21,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { ProviderAccountsController } from "@t3tools/provider-core/server/driver";
 
+import { windowLimitsModel } from "../claudeUsageLimits.ts";
+
 import {
   ClaudeAccountStoreError,
   describeLogin,
@@ -152,9 +154,13 @@ const exhaustedWindow = (
   (limits?.windows ?? []).find(
     (window) =>
       window.usedPercent >= 100 &&
-      (window.modelIds === undefined ||
-        models.length === 0 ||
-        models.some((model) => window.modelIds?.includes(model))) &&
+      // Claude names a model's own weekly allowance in its id, not in modelIds.
+      (models.length === 0 ||
+        models.some((model) =>
+          window.modelIds === undefined
+            ? windowLimitsModel(window, model)
+            : window.modelIds.includes(model),
+        )) &&
       (window.resetsAt === undefined || Date.parse(window.resetsAt) > now),
   );
 
