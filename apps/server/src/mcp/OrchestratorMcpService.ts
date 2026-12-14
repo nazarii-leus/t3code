@@ -3979,7 +3979,8 @@ const make = Effect.gen(function* () {
           },
           { concurrency: 1 },
         );
-        // A batch that created no thread fails as a whole; a created thread is always returned.
+        // A batch that created no thread fails as a whole; a created thread is returned unless it
+        // could not be read back, and then a retry of the same batch returns it as replayed.
         const [first] = rows;
         if (
           first?.status === "failed" &&
