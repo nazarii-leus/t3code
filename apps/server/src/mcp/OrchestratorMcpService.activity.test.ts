@@ -659,6 +659,9 @@ it("readThread marks a child's answer read once a paged read reaches its end", a
           textOffset,
           maxCharsPerItem: 20,
         });
+      // A read that starts past the end saw none of the answer.
+      yield* read(100);
+      expect(yield* fs.exists(settled)).toBe(false);
       const first = yield* read(0);
       expect(first.items[0]).toMatchObject({ textTruncated: true, nextTextOffset: 20 });
       expect(yield* fs.exists(settled)).toBe(false);

@@ -4250,8 +4250,15 @@ const make = Effect.gen(function* () {
         })),
         newestFirst,
       );
+      // A page that starts past the end of the text showed none of it.
+      const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
       // An answer counts as read once a read reaches its end, in one page or the last of several.
-      if (acknowledgeResults && acknowledgeReply !== undefined && scope.thread !== undefined) {
+      if (
+        acknowledgeResults &&
+        acknowledgeReply !== undefined &&
+        scope.thread !== undefined &&
+        !readPastEnd
+      ) {
         const answers = items.flatMap((item) =>
           item.sourceThreadId === target.thread.id &&
           item.type === "assistant_message" &&
@@ -4283,7 +4290,6 @@ const make = Effect.gen(function* () {
               returnedRunIds,
             );
       // A read past the end of an item's text shows the agent nothing to acknowledge.
-      const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, target, task);
